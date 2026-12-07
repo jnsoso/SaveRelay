@@ -8,6 +8,7 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+#include <sys/select.h>
 
 static int connect_server(const char *server, HttpResult *res) {
     char host[64];
@@ -27,9 +28,16 @@ static int connect_server(const char *server, HttpResult *res) {
     int s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s < 0) { snprintf(res->error, sizeof(res->error), "socket() failed"); return -1; }
 
+    // Timeouts so a hub that disappears mid-transfer can't freeze the app.
+    // (The Wii U's socket library doesn't define these, so only use them where they exist.)
     struct timeval tv = { 15, 0 };
+    (void)tv;
+#ifdef SO_RCVTIMEO
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+#endif
+#ifdef SO_SNDTIMEO
     setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+#endif
 
     if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         snprintf(res->error, sizeof(res->error), "can't reach hub at %s", server);
@@ -163,8 +171,6 @@ int hub_discover(char *out, size_t outsz, int timeout_ms) {
     if (s < 0) return -1;
     int yes = 1;
     setsockopt(s, SOL_SOCKET, SO_BROADCAST, &yes, sizeof(yes));
-    struct timeval tv = { timeout_ms / 1000, (timeout_ms % 1000) * 1000 };
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
     struct sockaddr_in to;
     memset(&to, 0, sizeof(to));
@@ -177,6 +183,12 @@ int hub_discover(char *out, size_t outsz, int timeout_ms) {
         char buf[64];
         struct sockaddr_in from;
         socklen_t fl = sizeof(from);
+        // wait for an answer with select() (works everywhere, including the Wii U)
+        fd_set rd;
+        FD_ZERO(&rd);
+        FD_SET(s, &rd);
+        struct timeval wait = { timeout_ms / 1000, (timeout_ms % 1000) * 1000 };
+        if (select(s + 1, &rd, NULL, NULL, &wait) <= 0) continue;
         ssize_t r = recvfrom(s, buf, sizeof(buf) - 1, 0, (struct sockaddr *)&from, &fl);
         if (r > 0) {
             buf[r] = 0;

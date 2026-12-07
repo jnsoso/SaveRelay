@@ -96,6 +96,7 @@ fun stateLabel(s: SyncState): Pair<String, Color> = when (s) {
     SyncState.HUB_NEWER -> "Hub is newer" to C.Accent
     SyncState.LOCAL_NEWER -> "This is newer" to C.Amber
     SyncState.HUB_ONLY -> "Only on hub" to C.Accent
+    SyncState.SENT_TO_YOU -> "Sent to you" to C.Accent
     SyncState.LOCAL_ONLY -> "Not on hub" to C.Faint
     SyncState.CONFLICT -> "Both changed" to C.Red
 }

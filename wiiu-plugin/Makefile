@@ -13,6 +13,7 @@ include $(DEVKITPRO)/wups/share/wups_rules
 
 WUT_ROOT  := $(DEVKITPRO)/wut
 WUPS_ROOT := $(DEVKITPRO)/wups
+WUMS_ROOT := $(DEVKITPRO)/wums
 
 TARGET   := SaveRelayAutoBackup
 BUILD    := build
@@ -28,7 +29,7 @@ ASFLAGS  := -g $(ARCH)
 LDFLAGS   = -g $(ARCH) $(RPXSPECS) -Wl,-Map,$(notdir $*.map) $(WUPSSPECS)
 
 LIBS     := -lwups -lnotifications -lmocha -lwut
-LIBDIRS  := $(PORTLIBS) $(WUPS_ROOT) $(WUT_ROOT) $(WUT_ROOT)/usr
+LIBDIRS  := $(PORTLIBS) $(WUPS_ROOT) $(WUMS_ROOT) $(WUT_ROOT) $(WUT_ROOT)/usr
 
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 

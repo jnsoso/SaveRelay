@@ -2,6 +2,8 @@
 
 Thanks for helping! Bug reports, new consoles/emulators and translations are all welcome.
 
+Heads up: SaveRelay was built with the help of an AI assistant, so reviews from experienced homebrew developers are especially appreciated. If something looks wrong, it probably is, so please say so!
+
 ## Reporting bugs
 Use the **Bug report** form on the Issues tab. The most useful things to include: which device, the app
 version (shown in the corner of every app), what you expected, and what happened instead. A photo of the screen helps.

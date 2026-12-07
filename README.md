@@ -29,6 +29,12 @@ play, then send it back. Every upload is kept as a version, so you can always ro
 | **Xbox 360 (Aurora)** | |
 | ![Xbox 360](docs/screenshots/xbox360.png) | |
 
+
+> **About this project:** SaveRelay is a fan-made, non-commercial homebrew project. It was **vibecoded**: the idea,
+> direction and testing are mine ([@jnsoso](https://github.com/jnsoso)), and the code, docs and screenshots were
+> written with the help of an AI assistant (Claude by Anthropic). I'm sharing it because I think it's useful.
+> It's a beta, so please report bugs, and contributions from people who know this stuff better are very welcome!
+
 ## Features
 - **Send to:** when you upload, choose where the save goes: *Keep on the hub*, *Ayn Thor*, *Wii U*,
   or *Cemu on this PC* (it goes straight into Cemu's folder on your PC).
