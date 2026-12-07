@@ -126,6 +126,7 @@ private fun Home(vm: AppViewModel) {
     }
     val platforms = vm.rows.map { it.platform }.distinct()
     Column(Modifier.fillMaxSize()) {
+        UpdateBanner(vm)
         vm.nowPlaying.firstOrNull()?.let { (device, game, start) ->
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(14.dp))
@@ -289,6 +290,19 @@ internal fun DetailPanel(vm: AppViewModel, modifier: Modifier) {
             Btn("Download", Modifier.weight(1f), primary = st == SyncState.HUB_NEWER || st == SyncState.HUB_ONLY,
                 enabled = hubOk && row.hub != null) { vm.askDownload(row) }
         }
+    }
+}
+
+@Composable
+internal fun UpdateBanner(vm: AppViewModel) {
+    val v = vm.updateVersion ?: return
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(14.dp))
+            .background(C.Accent.copy(alpha = 0.14f)).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("SaveRelay $v is available", style = T.body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
+        Btn("Update", primary = true) { vm.installUpdate() }
     }
 }
 

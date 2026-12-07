@@ -108,6 +108,14 @@ class HubClient(private val address: String) {
     fun download(platform: String, gameId: String, version: Int? = null, device: String = ""): ByteArray =
         request("/api/save/$platform/$gameId" + (version?.let { "/$it" } ?: "") + "?device=${enc(device)}")
 
+    /** Returns the newer version's number, or null if this app is up to date. */
+    fun checkUpdate(target: String, have: String): String? {
+        val reply = String(request("/api/update?target=${enc(target)}&have=${enc(have)}")).trim()
+        return if (reply.startsWith("UPDATE ")) reply.removePrefix("UPDATE ").substringBefore('|') else null
+    }
+
+    fun downloadUpdate(target: String): ByteArray = request("/api/update/$target")
+
     /** What's being played right now on other devices: (device label, game name, start time). */
     fun nowPlaying(): List<Triple<String, String, Long>> =
         String(request("/api/nowplaying")).lines().mapNotNull { line ->

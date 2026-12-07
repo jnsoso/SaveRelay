@@ -302,6 +302,37 @@ class HubTest(unittest.TestCase):
         finally:
             hub.CONFIG["x360_ftp_port"] = 21
 
+    def test_updates(self):
+        # pretend GitHub has a newer release (no real network in tests)
+        import zipfile
+        z = io.BytesIO()
+        with zipfile.ZipFile(z, "w") as zf:
+            zf.writestr("SaveRelay/main.lua", "-- new script")
+        saved = dict(hub.UPDATE)
+        hub.UPDATE.update(checked=time.time(), tag="v9.0.0", version="9.0.0", notes="Faster syncing\nmore",
+                          assets={"saverelay.wuhb": "x", "SaveRelay-Xbox360-Aurora.zip": "y"})
+        hub.UPDATE_CACHE.clear()
+        hub.UPDATE_CACHE[("v9.0.0", "saverelay.wuhb")] = b"WUHB"
+        hub.UPDATE_CACHE[("v9.0.0", "SaveRelay-Xbox360-Aurora.zip")] = z.getvalue()
+        try:
+            self.assertEqual(self.get("/api/update?target=wiiu&have=1.0.0-beta.1").decode(), "UPDATE 9.0.0|Faster syncing\n")
+            self.assertTrue(self.get("/api/update?target=wiiu&have=9.0.0").decode().startswith("OK"))
+            # no APK in this release, so Android isn't offered it
+            self.assertTrue(self.get("/api/update?target=android&have=1.0.0").decode().startswith("OK"))
+            self.assertEqual(self.get("/api/update/wiiu"), b"WUHB")
+            self.assertEqual(self.get("/api/update/x360"), b"-- new script")
+            self.assertIn("9.0.0 is available", self.get("/").decode())
+            self.assertEqual(self.get_err("/api/update?target=toaster&have=1")[0], 400)
+        finally:
+            hub.UPDATE.clear(); hub.UPDATE.update(saved); hub.UPDATE_CACHE.clear()
+
+    def test_version_order(self):
+        order = ["0.9.9", "1.0.0-beta.1", "1.0.0-beta.2", "1.0.0-beta.10", "1.0.0", "1.0.1", "1.1.0"]
+        for a, b in zip(order, order[1:]):
+            self.assertTrue(hub.is_newer(b, a), f"{b} should be newer than {a}")
+            self.assertFalse(hub.is_newer(a, b))
+        self.assertFalse(hub.is_newer("", "1.0.0"))
+
     def test_web_pages_render(self):
         for path in ("/", "/stats", f"/game/wiiu/{WW}"):
             body = self.get(path).decode()

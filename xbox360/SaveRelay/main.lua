@@ -335,6 +335,35 @@ local function download(game, xuid, hubinfo)
   return true
 end
 
+---------------------------------------------------------------- updates
+
+local function check_update()
+  local body = http_text("/api/update?target=x360&have=" .. urlencode(APP_VERSION))
+  if body and body:sub(1, 7) == "UPDATE " then
+    return trim(body:sub(8)):match("^([^|]+)")
+  end
+  return nil
+end
+
+local function install_update(version)
+  Script.SetStatus("Downloading SaveRelay " .. version .. "...")
+  Script.SetProgress(30)
+  Script.CreateDirectory("Downloads")
+  local ok, r = pcall(Http.Get, hub_url("/api/update/x360"), "Downloads\\main.lua")
+  if not ok or r == nil or not r.Success then
+    msgbox("Update failed", "Couldn't download the update from the hub.", "OK")
+    return
+  end
+  local from = r.OutputPath or (base .. "Downloads\\main.lua")
+  if not FileSystem.CopyFile(from, base .. "main.lua", true) then
+    msgbox("Update failed", "Couldn't replace the script file.", "OK")
+    return
+  end
+  pcall(FileSystem.DeleteFile, from)
+  Script.SetProgress(100)
+  msgbox("Updated!", "SaveRelay " .. version .. " is installed. Run SaveRelay again to use it.", "OK")
+end
+
 ---------------------------------------------------------------- menus
 
 local function game_menu(game, xuid, hubinfo, now)
@@ -376,6 +405,7 @@ function main()
   pcall(function() gamertag = Profile.GetGamerTag(0) or "" end)
 
   local db_names = game_names_from_db()
+  local new_version = check_update()
   while true do
     Script.SetStatus("Reading your saves...")
     Script.SetProgress(10)
@@ -405,6 +435,10 @@ function main()
     end
     table.insert(items, hub and ("Settings  (hub " .. cfg.server .. ")") or ("Hub offline - change address (" .. cfg.server .. ")"))
     table.insert(kinds, "settings")
+    if new_version then
+      table.insert(items, "Update SaveRelay to " .. new_version)
+      table.insert(kinds, "update")
+    end
     table.insert(items, "Exit")
     table.insert(kinds, "exit")
 
@@ -413,6 +447,7 @@ function main()
     if r == nil or r.Canceled then return end
     local pick = kinds[r.Selected.Key]
     if pick == "exit" then return
+    elseif pick == "update" then install_update(new_version); return
     elseif pick == "settings" then ask_server()
     elseif type(pick) == "table" then
       if not hub then

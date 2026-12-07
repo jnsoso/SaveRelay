@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+
+- **In-app updates.** The hub checks GitHub for new releases. The Wii U app, the
+  Android app and the Xbox 360 script offer updates through the hub, and the hub can
+  update itself from its web page.
+- Official Android builds are signed with one key, so updates install over the old app.
+- Release tags set the version number everywhere automatically.
+
+## Unreleased
 - Conflict protection: "Both changed" on every app, with a choice of which save to keep.
 - Android: Play button (newest save, open emulator, upload after playing, play time).
 - Hub: weekly recap and milestones; Docker / Raspberry Pi / NAS support.

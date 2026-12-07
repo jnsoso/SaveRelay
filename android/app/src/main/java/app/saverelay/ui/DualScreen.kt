@@ -158,6 +158,7 @@ fun BottomScreen(vm: AppViewModel) {
                     Btn("Open settings", primary = true) { vm.showSettings = true }
                 }
             } else {
+                UpdateBanner(vm)
                 val rows = vm.visibleRows()
                 val state = rememberLazyListState()
                 val selIndex = rows.indexOfFirst { it.key == vm.selected?.key }

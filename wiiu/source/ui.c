@@ -371,7 +371,7 @@ static void draw_confirm(Canvas *c, App *a) {
     int h = 40 + 56 + 20 + body_h + 40 + 58 + 40;
     int x, y;
     card(c, w, h, &x, &y);
-    int up = a->pending != ACT_DOWNLOAD;
+    int up = a->pending != ACT_DOWNLOAD && a->pending != ACT_UPDATE;
     uint32_t ic = a->pending == ACT_FORCE_UPLOAD ? C_AMBER : C_ACCENT;
     gfx_circle(c, x + 64, y + 68, 28, ic, 40);
     if (a->pending == ACT_FORCE_UPLOAD) {

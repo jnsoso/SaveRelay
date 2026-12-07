@@ -25,6 +25,8 @@
 #define APP_VERSION  "v1.0.0-beta.1"
 #define SD_DIR       "fs:/vol/external01/wiiu/saverelay"
 #define CONFIG_PATH  SD_DIR "/config.txt"
+#define APP_PATH     "fs:/vol/external01/wiiu/apps/saverelay.wuhb"
+#define PLUGIN_PATH  "fs:/vol/external01/wiiu/environments/aroma/plugins/SaveRelayAutoBackup.wps"
 #define BACKUP_DIR   SD_DIR "/backups"
 #define MLC_SAVES    "storage_mlc01:/usr/save/00050000"
 #define USB_SAVES    "storage_usb01:/usr/save/00050000"
@@ -542,6 +544,79 @@ static void open_history(Game *g) {
     g_app.view = VIEW_HISTORY;
 }
 
+// ---------------------------------------------------------------- updates
+// The hub checks GitHub for new releases; the Wii U downloads them from the hub.
+
+static char g_update_version[40];
+
+static void check_for_update(void) {
+    g_update_version[0] = 0;
+    if (g_app.hub_state != HUB_ONLINE) return;
+    char path[160];
+    snprintf(path, sizeof(path), "/api/update?target=wiiu&have=%s", APP_VERSION + 1);   // skip the 'v'
+    HttpResult r;
+    if (http_get(g_app.hub_addr, path, &r) == 0 && !strncmp((const char *)r.body.data, "UPDATE ", 7)) {
+        sscanf((const char *)r.body.data + 7, "%39[^|\n]", g_update_version);
+    }
+    http_result_free(&r);
+    if (!g_update_version[0]) return;
+    snprintf(g_app.dlg_title, sizeof(g_app.dlg_title), "Update available");
+    snprintf(g_app.dlg_body, sizeof(g_app.dlg_body),
+             "SaveRelay %s is out (you have %s). Download it now? It takes a few seconds, then you reopen SaveRelay.",
+             g_update_version, APP_VERSION + 1);
+    snprintf(g_app.dlg_ok, sizeof(g_app.dlg_ok), "Update");
+    g_app.pending = ACT_UPDATE;
+    g_app.view = VIEW_CONFIRM;
+}
+
+static int file_exists(const char *p) {
+    struct stat st;
+    return stat(p, &st) == 0;
+}
+
+// Write next to the old file first, then swap, so a failed download never breaks the app.
+static int replace_file(const char *dest, const uint8_t *data, size_t len) {
+    char tmp[300];
+    snprintf(tmp, sizeof(tmp), "%s.download", dest);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return -1;
+    size_t w = fwrite(data, 1, len, f);
+    fclose(f);
+    if (w != len) { remove(tmp); return -1; }
+    remove(dest);
+    return rename(tmp, dest);
+}
+
+static void do_update(void) {
+    HttpResult r;
+    busy("Downloading the update...", 20);
+    if (http_get(g_app.hub_addr, "/api/update/wiiu", &r) != 0) {
+        message(0, "Update failed", r.error);
+        http_result_free(&r);
+        return;
+    }
+    busy("Installing...", 60);
+    int ok = replace_file(APP_PATH, r.body.data, r.body.len) == 0;
+    http_result_free(&r);
+    if (!ok) {
+        message(0, "Update failed", "Couldn't write to the SD card. Is it full or locked?");
+        return;
+    }
+    // Update the auto-backup plugin too, if it's installed.
+    int plugin = 0;
+    if (file_exists(PLUGIN_PATH)) {
+        busy("Updating the auto-backup plugin...", 85);
+        if (http_get(g_app.hub_addr, "/api/update/wiiu-plugin", &r) == 0)
+            plugin = replace_file(PLUGIN_PATH, r.body.data, r.body.len) == 0;
+        http_result_free(&r);
+    }
+    char m[300];
+    snprintf(m, sizeof(m), "SaveRelay %s is installed%s. Press HOME to close SaveRelay, then open it again.%s",
+             g_update_version, plugin ? " (and the auto-backup plugin)" : "",
+             plugin ? " The plugin update takes effect after a restart." : "");
+    message(1, "Updated!", m);
+}
+
 // ---------------------------------------------------------------- main
 
 int main(void) {
@@ -574,6 +649,7 @@ int main(void) {
         busy("Connecting to the hub...", -1);
         refresh_hub();
         g_app.view = VIEW_LIST;
+        check_for_update();
         int waiting = 0, first = -1;
         for (int i = 0; i < g_app.count; i++)
             if (ui_sync_state(&g_games[i]) == ST_SENT_TO_YOU) { waiting++; if (first < 0) first = i; }
@@ -685,7 +761,8 @@ int main(void) {
 
             case VIEW_CONFIRM:
                 if (trig & VPAD_BUTTON_A) {
-                    if (g_app.pending == ACT_BACKUP_ALL) do_backup_all();
+                    if (g_app.pending == ACT_UPDATE) do_update();
+                    else if (g_app.pending == ACT_BACKUP_ALL) do_backup_all();
                     else if (g_app.pending == ACT_FORCE_UPLOAD) do_upload(&g_games[g_app.sel], g_retry_target, 1);
                     else if (g_app.pending == ACT_UPLOAD) do_upload(&g_games[g_app.sel], "", 0);
                     else do_download(&g_games[g_app.sel], g_app.pending_version);

@@ -50,6 +50,10 @@ PLATFORMS = {
     "pc": ("PC", "#fbbf24"),
 }
 
+# Where official releases come from. Forks: change this to your own "user/repo".
+UPDATE_REPO = "jnsoso/SaveRelay"
+UPDATE_CHECK_EVERY = 6 * 3600
+
 lock = threading.Lock()
 DATA_DIR = "saverelay_data"
 CONFIG = {"x360_ftp_user": "xboxftp", "x360_ftp_pass": "xboxftp", "x360_ftp_port": 21, "pc_cemu_mlc": ""}
@@ -324,6 +328,124 @@ def fmt_duration(sec):
     if h == 0:
         return f"{m} min"
     return f"{h} h {m} min" if m else f"{h} h"
+
+
+# ============================================================ updates
+# The hub checks GitHub for a newer release and passes the files on to the apps over
+# your home network (consoles can't do HTTPS themselves).
+
+UPDATE = {"checked": 0, "tag": "", "version": "", "notes": "", "assets": {}, "error": ""}
+UPDATE_CACHE = {}
+
+
+def version_key(v):
+    """'1.0.0-beta.2' -> comparable tuple. A release sorts after its betas."""
+    v = v.strip().lstrip("vV")
+    main, _, pre = v.partition("-")
+    nums = [int(x) for x in re.findall(r"\d+", main)[:3]]
+    nums += [0] * (3 - len(nums))
+    if not pre:
+        return tuple(nums) + (1, 0)
+    pre_num = re.findall(r"\d+", pre)
+    return tuple(nums) + (0, int(pre_num[0]) if pre_num else 0)
+
+
+def is_newer(latest, have):
+    try:
+        return bool(latest) and version_key(latest) > version_key(have or "0")
+    except (ValueError, IndexError):
+        return False
+
+
+def check_for_update(force=False):
+    import urllib.request
+    if not UPDATE_REPO or (not force and time.time() - UPDATE["checked"] < UPDATE_CHECK_EVERY):
+        return UPDATE
+    UPDATE["checked"] = time.time()
+    try:
+        req = urllib.request.Request(f"https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=5",
+                                     headers={"Accept": "application/vnd.github+json", "User-Agent": "SaveRelay-Hub"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            releases = json.loads(r.read())
+        rel = next((x for x in releases if not x.get("draft")), None)
+        if rel:
+            UPDATE.update(tag=rel["tag_name"], version=rel["tag_name"].lstrip("vV"), notes=(rel.get("body") or "")[:2000],
+                          assets={a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}, error="")
+    except Exception as e:                    # offline, rate limited... try again later
+        UPDATE["error"] = str(e)
+    return UPDATE
+
+
+def update_asset(name):
+    """Download (once) and return an asset from the latest release."""
+    import urllib.request
+    url = UPDATE["assets"].get(name)
+    if not url:
+        return None
+    key = (UPDATE["tag"], name)
+    if key not in UPDATE_CACHE:
+        req = urllib.request.Request(url, headers={"User-Agent": "SaveRelay-Hub"})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            data = r.read()
+        for old in [k for k in UPDATE_CACHE if k[0] != UPDATE["tag"]]:
+            del UPDATE_CACHE[old]
+        UPDATE_CACHE[key] = data
+    return UPDATE_CACHE[key]
+
+
+# Which release file each app needs, and the file inside it (for zips).
+UPDATE_TARGETS = {
+    "wiiu": ("saverelay.wuhb", None),
+    "wiiu-plugin": ("SaveRelayAutoBackup.wps", None),
+    "android": ("SaveRelay-Android.apk", None),
+    "x360": ("SaveRelay-Xbox360-Aurora.zip", "SaveRelay/main.lua"),
+    "hub": ("SaveRelay-Hub.zip", "saverelay_hub.py"),
+}
+
+
+def update_file(target):
+    asset, inner = UPDATE_TARGETS[target]
+    data = update_asset(asset)
+    if data is None or inner is None:
+        return data
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for n in z.namelist():
+            if n.endswith(inner):
+                return z.read(n)
+    return None
+
+
+def self_update():
+    """Replace this file with the newest hub and restart."""
+    import sys
+    new = update_file("hub")
+    if not new or b"SaveRelay Hub" not in new:
+        raise ValueError("the release has no hub file")
+    me = os.path.abspath(__file__)
+    with open(me + ".old", "wb") as f, open(me, "rb") as cur:
+        f.write(cur.read())
+    with open(me + ".new", "wb") as f:
+        f.write(new)
+    os.replace(me + ".new", me)
+
+    def restart():
+        time.sleep(1.5)
+        os.execv(sys.executable, [sys.executable] + sys.argv)
+    threading.Thread(target=restart, daemon=True).start()
+
+
+def update_loop():
+    while True:
+        check_for_update()
+        # Download new files ahead of time so consoles don't wait on GitHub.
+        if is_newer(UPDATE["version"], HUB_VERSION):
+            for asset, _ in UPDATE_TARGETS.values():
+                try:
+                    update_asset(asset)
+                except Exception:
+                    pass
+        time.sleep(600)
 
 
 # ============================================================ storage
@@ -620,7 +742,7 @@ def page(title, body, addr):
 <header><div class="logo">{LOGO_SVG}</div><h1>SaveRelay <span class="sub">Hub</span></h1>
 <nav style="display:flex;gap:6px;margin-left:18px"><a class="tab" href="/">Saves</a><a class="tab" href="/stats">Play time</a></nav>
 <div class="pill"><span class="dot"></span>Running at {html.escape(addr)}</div></header>
-{body}</div></body></html>"""
+{body}<p class="meta" style="margin-top:40px;text-align:center">SaveRelay Hub {HUB_VERSION}</p></div></body></html>"""
 
 
 def played(g):
@@ -651,6 +773,20 @@ def now_playing_html():
 <div class="name trunc" style="font-size:18px;margin-top:2px">{html.escape(e['name'])}</div></div>
 <div style="text-align:right"><b>{fmt_duration(mins) if mins >= 60 else "just started"}</b><div class="meta">so far</div></div></a>""")
     return '<div class="list" style="margin-bottom:22px">' + "".join(cards) + "</div>"
+
+
+def update_banner():
+    u = UPDATE
+    if not is_newer(u["version"], HUB_VERSION):
+        return ""
+    can_self = "SaveRelay-Hub.zip" in u["assets"]
+    btn = ('<form method="post" action="/update-hub" style="margin:0"><button class="btn p" style="cursor:pointer">Update hub</button></form>'
+           if can_self else f'<a class="btn p" href="https://github.com/{UPDATE_REPO}/releases/latest">Download</a>')
+    return (f'<div class="card" style="display:flex;gap:16px;align-items:center;margin-bottom:18px;border-color:#5b8cff">'
+            f'<div class="grow"><b>SaveRelay {html.escape(u["version"])} is available</b> '
+            f'<span class="meta">(you have {HUB_VERSION})</span><div class="meta">Your consoles and Android devices will offer '
+            f'the update the next time you open SaveRelay on them. '
+            f'<a href="https://github.com/{UPDATE_REPO}/releases/latest" style="color:#5b8cff">What\'s new</a></div></div>{btn}</div>')
 
 
 def render_index(addr):
@@ -710,7 +846,7 @@ style="flex:1;background:var(--s2);border:1px solid var(--b);border-radius:12px;
 document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
 document.querySelectorAll('.row[data-p]').forEach(r=>r.style.display=(t.dataset.p=='all'||r.dataset.p==t.dataset.p)?'':'none')});
 setTimeout(()=>{if(!document.activeElement||document.activeElement.tagName!=='INPUT')location.reload()},20000)</script>"""
-    return page("SaveRelay Hub", now_playing_html() + stats + tabs + listing + settings + script, addr)
+    return page("SaveRelay Hub", update_banner() + now_playing_html() + stats + tabs + listing + settings + script, addr)
 
 
 def render_game(platform, game, addr, notice=""):
@@ -891,6 +1027,26 @@ class Handler(BaseHTTPRequestHandler):
 
         if p == ["ping"]:
             return self.send(200, f"SAVERELAY {API_VERSION}\n")
+
+        # update check:  /api/update?target=wiiu&have=1.0.0-beta.1  ->  "UPDATE <version>|<size>" or "OK <latest>"
+        if p == ["update"]:
+            target = qv("target")
+            if target not in UPDATE_TARGETS:
+                return self.err(400, "unknown target")
+            check_for_update()
+            if is_newer(UPDATE["version"], qv("have")) and UPDATE_TARGETS[target][0] in UPDATE["assets"]:
+                return self.send(200, f"UPDATE {UPDATE['version']}|{UPDATE['notes'].splitlines()[0][:100] if UPDATE['notes'] else ''}\n")
+            return self.send(200, f"OK {UPDATE['version'] or qv('have')}\n")
+
+        # the update file itself, fetched from GitHub by the hub
+        if len(p) == 2 and p[0] == "update" and p[1] in UPDATE_TARGETS:
+            try:
+                data = update_file(p[1])
+            except Exception as e:
+                return self.err(502, f"couldn't download the update: {e}")
+            if not data:
+                return self.err(404, "no update file in the latest release")
+            return self.send(200, data, "application/octet-stream")
         if p == ["games"]:
             return self.send(200, json.dumps(all_games()), "application/json")
 
@@ -1131,6 +1287,14 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError, tarfile.TarError) as e:
                 notice = f"Couldn't send it: {e}"
             return self.send(200, render_game(p[1], p[2], self.addr, notice), "text/html; charset=utf-8")
+        if p == ["update-hub"]:
+            try:
+                self_update()
+                body = page("Updating", '<div class="card"><b>Updating the hub...</b><p class="meta">It restarts by itself. '
+                            'This page reloads in a few seconds.</p></div><script>setTimeout(()=>location.href="/",6000)</script>', self.addr)
+                return self.send(200, body, "text/html; charset=utf-8")
+            except Exception as e:
+                return self.err(500, f"update failed: {e}")
         if p == ["settings"]:
             length = min(int(self.headers.get("Content-Length", "0") or 0), 8192)
             form = parse_qs(self.rfile.read(length).decode("utf-8", "ignore"))
@@ -1245,6 +1409,7 @@ def main():
     srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     srv.public_ip = lan_ip()
     threading.Thread(target=discovery_loop, args=(args.port,), daemon=True).start()
+    threading.Thread(target=update_loop, daemon=True).start()
     ip = srv.public_ip
     print("")
     print("  SaveRelay Hub " + HUB_VERSION)

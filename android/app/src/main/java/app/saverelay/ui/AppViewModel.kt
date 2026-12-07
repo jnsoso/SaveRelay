@@ -72,6 +72,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var toast by mutableStateOf<String?>(null)
     var versions by mutableStateOf<List<HubVersion>>(emptyList()); private set
     var showSettings by mutableStateOf(false)
+    var updateVersion by mutableStateOf<String?>(null); private set
     var nowPlaying by mutableStateOf<List<Triple<String, String, Long>>>(emptyList()); private set
     var sendTo by mutableStateOf<SendTo?>(null)
     var dualScreen by mutableStateOf(false)
@@ -144,6 +145,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val play = if (hubState == HubState.ONLINE) withContext(Dispatchers.IO) {
                 runCatching { HubClient(settings.hub).playtime() }.getOrDefault(emptyMap())
             } else emptyMap()
+            if (hubState == HubState.ONLINE && updateVersion == null) {
+                updateVersion = withContext(Dispatchers.IO) {
+                    runCatching { HubClient(settings.hub).checkUpdate("android", appVersion()) }.getOrNull()
+                }
+            }
             nowPlaying = if (hubState == HubState.ONLINE) withContext(Dispatchers.IO) {
                 runCatching { HubClient(settings.hub).nowPlaying() }.getOrDefault(emptyList())
             } else emptyList()
@@ -271,6 +277,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 else Message(false, "Some saves didn't upload", "$ok of ${todo.size} uploaded. Check that the hub is running and try again.")
                 refresh()
             }
+        }
+    }
+
+    // ------------------------------------------------------------ Updates
+
+    fun appVersion(): String = runCatching {
+        val app = getApplication<Application>()
+        app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "0"
+    }.getOrDefault("0")
+
+    /** Download the new APK through the hub and hand it to Android's installer. */
+    fun installUpdate() {
+        val app = getApplication<Application>()
+        if (android.os.Build.VERSION.SDK_INT >= 26 && !app.packageManager.canRequestPackageInstalls()) {
+            message = Message(true, "One-time permission",
+                "Android needs your OK for SaveRelay to install its own updates. Turn on \"Allow from this source\", " +
+                    "then come back and tap Update again.", "Open settings") {
+                runCatching {
+                    app.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${app.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
+            return
+        }
+        viewModelScope.launch {
+            busy = "Downloading SaveRelay ${updateVersion ?: ""}..."
+            val file = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = java.io.File(app.cacheDir, "updates").apply { mkdirs() }
+                    val f = java.io.File(dir, "SaveRelay-update.apk")
+                    f.writeBytes(HubClient(settings.hub).downloadUpdate("android"))
+                    f
+                }
+            }
+            busy = null
+            file.onSuccess { f ->
+                val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.updates", f)
+                val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { app.startActivity(intent) }
+                    .onFailure { message = Message(false, "Update failed", "Couldn't open the installer.") }
+            }.onFailure { message = Message(false, "Update failed", it.message ?: "Couldn't download the update.") }
         }
     }
 

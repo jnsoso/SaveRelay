@@ -204,6 +204,12 @@ Everything talks to the same small HTTP API (documented at the top of `hub/saver
 On Android, a new emulator is one more `Connector` class (`android/.../data/Connectors.kt`).
 Pull requests are welcome, especially for PS3 (webMAN), PS4 (GoldHEN), 3DS (Checkpoint folders) and Switch.
 
+## Updates
+
+SaveRelay updates itself. When a new version comes out, the hub page shows an
+**Update hub** button, and the Wii U, Android and Xbox 360 apps offer the update
+the next time you open them. No need to come back to GitHub.
+
 ## Credits & thanks
 SaveRelay stands on the shoulders of the homebrew community:
 
