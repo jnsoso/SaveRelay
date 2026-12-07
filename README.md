@@ -2,8 +2,8 @@
 <h1 align="center">SaveRelay</h1>
 <p align="center"><b>Pass your game saves between every console and handheld you own. No USB sticks.</b></p>
 <p align="center">
-<a href="../../actions/workflows/build.yml"><img src="https://github.com/OWNER/SaveRelay/actions/workflows/build.yml/badge.svg" alt="Build"></a>
-<a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/OWNER/SaveRelay?include_prereleases&label=download" alt="Download"></a>
+<a href="../../actions/workflows/build.yml"><img src="https://github.com/jnsoso/SaveRelay/actions/workflows/build.yml/badge.svg" alt="Build"></a>
+<a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/jnsoso/SaveRelay?include_prereleases&label=download" alt="Download"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5b8cff" alt="MIT license"></a>
 </p>
 <p align="center">
