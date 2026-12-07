@@ -1,0 +1,110 @@
+name: Build SaveRelay
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    name: Tests (hub, Wii U save code, Xbox 360 script)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Lua
+        run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+
+  wiiu:
+    name: Wii U app (.wuhb)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build in devkitPro container
+        run: |
+          docker build -t saverelay-wiiu wiiu
+          docker run --rm -v "$PWD/wiiu":/project saverelay-wiiu make -j4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SaveRelay-WiiU
+          path: |
+            wiiu/saverelay.wuhb
+            wiiu/saverelay.rpx
+
+  plugin:
+    name: Wii U auto-backup plugin (.wps)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build in devkitPro container
+        run: |
+          docker build -t saverelay-plugin wiiu-plugin
+          docker run --rm -v "$PWD":/project -w /project/wiiu-plugin saverelay-plugin make -j4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SaveRelay-WiiU-AutoBackup
+          path: wiiu-plugin/SaveRelayAutoBackup.wps
+
+  android:
+    name: Android app (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew testReleaseUnitTest assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk ../SaveRelay-Android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SaveRelay-Android
+          path: SaveRelay-Android.apk
+
+  bundles:
+    name: Hub + Xbox 360 script
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Zip
+        run: |
+          (cd hub && zip -r ../SaveRelay-Hub.zip saverelay_hub.py "Start SaveRelay Hub.bat" "Start SaveRelay Hub (no window).vbs" "Start with Windows (on-off).bat" start_hub.sh README.md)
+          (cd xbox360 && zip -r ../SaveRelay-Xbox360-Aurora.zip SaveRelay)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SaveRelay-Hub-and-Xbox360
+          path: |
+            SaveRelay-Hub.zip
+            SaveRelay-Xbox360-Aurora.zip
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [tests, wiiu, plugin, android, bundles]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/saverelay.wuhb
+            dist/SaveRelayAutoBackup.wps
+            dist/SaveRelay-Android.apk
+            dist/SaveRelay-Hub.zip
+            dist/SaveRelay-Xbox360-Aurora.zip
