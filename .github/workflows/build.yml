@@ -13,6 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Use the release's version number
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python3 tools/set_version.py "${GITHUB_REF_NAME}"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -26,6 +29,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Use the release's version number
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python3 tools/set_version.py "${GITHUB_REF_NAME}"
       - name: Build in devkitPro container
         run: |
           docker build -t saverelay-wiiu wiiu
@@ -42,6 +48,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Use the release's version number
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python3 tools/set_version.py "${GITHUB_REF_NAME}"
       - name: Build in devkitPro container
         run: |
           docker build -t saverelay-plugin wiiu-plugin
@@ -56,6 +65,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Use the release's version number
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python3 tools/set_version.py "${GITHUB_REF_NAME}"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -63,7 +75,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build APK
         working-directory: android
+        env:
+          SIGNING_KEY: ${{ secrets.SAVERELAY_SIGNING_KEY }}
         run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/saverelay.jks"
+            export SAVERELAY_KEYSTORE="$RUNNER_TEMP/saverelay.jks"
+          else
+            echo "::warning::No SAVERELAY_SIGNING_KEY secret, so this APK uses a throwaway key and can't update older installs."
+          fi
           chmod +x gradlew
           ./gradlew testReleaseUnitTest assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk ../SaveRelay-Android.apk
@@ -77,6 +97,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Use the release's version number
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python3 tools/set_version.py "${GITHUB_REF_NAME}"
       - name: Zip
         run: |
           (cd hub && zip -r ../SaveRelay-Hub.zip saverelay_hub.py "Start SaveRelay Hub.bat" "Start SaveRelay Hub (no window).vbs" "Start with Windows (on-off).bat" start_hub.sh README.md)
