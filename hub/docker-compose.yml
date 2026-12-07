@@ -1,0 +1,9 @@
+# docker compose up -d
+services:
+  saverelay:
+    build: .
+    container_name: saverelay
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./saverelay_data:/data

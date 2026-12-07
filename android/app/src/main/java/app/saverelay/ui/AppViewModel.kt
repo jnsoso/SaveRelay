@@ -1,0 +1,535 @@
+package app.saverelay.ui
+
+import android.app.Application
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import app.saverelay.data.CemuConnector
+import app.saverelay.data.Destination
+import app.saverelay.data.Connector
+import app.saverelay.data.FolderConnector
+import app.saverelay.data.FolderSetup
+import app.saverelay.data.HubClient
+import app.saverelay.data.HubException
+import app.saverelay.data.HubSave
+import app.saverelay.data.HubVersion
+import app.saverelay.data.LocalSave
+import app.saverelay.data.Settings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class HubState { CHECKING, ONLINE, OFFLINE, NOT_SET }
+enum class SyncState { LOCAL_ONLY, HUB_ONLY, IN_SYNC, HUB_NEWER, LOCAL_NEWER, SENT_TO_YOU, CONFLICT }
+
+data class GameRow(
+    val platform: String,
+    val gameId: String,
+    val name: String,
+    val local: LocalSave?,
+    val hub: HubSave?,
+    val connector: Connector?,
+    val hubIcon: Bitmap? = null,
+    val playSeconds: Long = 0,
+) {
+    val key get() = "$platform/$gameId"
+    val icon: Bitmap? get() = local?.icon ?: hubIcon
+    val state: SyncState
+        get() = when {
+            hub != null && local == null && hub.forMe -> SyncState.SENT_TO_YOU
+            local == null -> SyncState.HUB_ONLY
+            hub == null -> SyncState.LOCAL_ONLY
+            hub.hash.isNotEmpty() && hub.hash == local.hash -> SyncState.IN_SYNC
+            // both changed since this device last synced
+            hub.baseHash.isNotEmpty() && local.hash != hub.baseHash && hub.hash != hub.baseHash -> SyncState.CONFLICT
+            hub.forMe -> SyncState.SENT_TO_YOU
+            hub.time > local.lastModified + 60 -> SyncState.HUB_NEWER
+            else -> SyncState.LOCAL_NEWER
+        }
+}
+
+data class Confirm(val title: String, val body: String, val ok: String, val action: () -> Unit)
+data class Message(val ok: Boolean, val title: String, val body: String, val actionLabel: String? = null, val action: (() -> Unit)? = null)
+data class SendTo(val row: GameRow, val options: List<Destination>, val selected: Int, val label: String = "")
+
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+    val settings = Settings(app)
+
+    var hubState by mutableStateOf(HubState.CHECKING); private set
+    var hubAddress by mutableStateOf(settings.hub); private set
+    var rows by mutableStateOf<List<GameRow>>(emptyList()); private set
+    var loading by mutableStateOf(false); private set
+    var selectedKey by mutableStateOf<String?>(null)
+    var filter by mutableStateOf("all")
+    var busy by mutableStateOf<String?>(null); private set
+    var confirm by mutableStateOf<Confirm?>(null)
+    var message by mutableStateOf<Message?>(null)
+    var toast by mutableStateOf<String?>(null)
+    var versions by mutableStateOf<List<HubVersion>>(emptyList()); private set
+    var showSettings by mutableStateOf(false)
+    var nowPlaying by mutableStateOf<List<Triple<String, String, Long>>>(emptyList()); private set
+    var sendTo by mutableStateOf<SendTo?>(null)
+    var dualScreen by mutableStateOf(false)
+    var onDualSettingChanged: (() -> Unit)? = null
+    private val iconCache = HashMap<String, Bitmap?>()
+    private var playSession: Pair<String, Long>? = null   // game key + when you started playing
+
+    val selected: GameRow? get() = rows.firstOrNull { it.key == selectedKey } ?: visibleRows().firstOrNull()
+
+    fun visibleRows(): List<GameRow> = if (filter == "all") rows else rows.filter { it.platform == filter }
+
+    fun connectors(): List<Connector> {
+        val ctx = getApplication<Application>()
+        val list = ArrayList<Connector>()
+        settings.cemuRoot?.let { list.add(CemuConnector(ctx, it)) }
+        settings.folders.forEach { list.add(FolderConnector(ctx, Uri.parse(it.uri), it.platform, it.label)) }
+        return list
+    }
+
+    val hasConnectors get() = settings.cemuRoot != null || settings.folders.isNotEmpty()
+
+    init {
+        refresh(discoverIfMissing = true)
+    }
+
+    fun refresh(discoverIfMissing: Boolean = false) {
+        if (loading) return
+        loading = true
+        viewModelScope.launch {
+            if (settings.hub.isEmpty() && discoverIfMissing) {
+                hubState = HubState.CHECKING
+                withContext(Dispatchers.IO) { HubClient.discover() }?.let { setHub(it, refreshAfter = false) }
+            }
+            val conns = connectors()
+            val locals = withContext(Dispatchers.IO) {
+                conns.flatMap { c -> runCatching { c.scan().map { it to c } }.getOrDefault(emptyList()) }
+            }
+            val platforms = (conns.map { it.platform } + listOf("wiiu")).distinct()
+            var hubSaves: List<HubSave> = emptyList()
+            if (settings.hub.isEmpty()) {
+                hubState = HubState.NOT_SET
+            } else {
+                hubState = HubState.CHECKING
+                hubSaves = withContext(Dispatchers.IO) {
+                    try {
+                        val c = HubClient(settings.hub)
+                        c.hello(settings.device, conns.map { it.platform }.distinct(), android.os.Build.MODEL ?: "Android")
+                        val all = platforms.flatMap { c.list(it, settings.device) }
+                        hubState = HubState.ONLINE
+                        all
+                    } catch (e: HubException) {
+                        hubState = HubState.OFFLINE
+                        emptyList()
+                    }
+                }
+            }
+            val byKey = LinkedHashMap<String, GameRow>()
+            for ((l, c) in locals) {
+                val h = hubSaves.firstOrNull { it.platform == l.platform && it.gameId.equals(l.gameId, true) }
+                byKey["${l.platform}/${l.gameId.lowercase()}"] = GameRow(l.platform, l.gameId, l.name, l, h, c)
+            }
+            // Saves on the hub that this device can take (it has a connector for that system).
+            for (h in hubSaves) {
+                val k = "${h.platform}/${h.gameId.lowercase()}"
+                if (k in byKey) continue
+                val c = conns.firstOrNull { it.platform == h.platform } ?: continue
+                byKey[k] = GameRow(h.platform, h.gameId, h.name, null, h, c)
+            }
+            // real icons from the hub for games that don't have one here, plus play time
+            val play = if (hubState == HubState.ONLINE) withContext(Dispatchers.IO) {
+                runCatching { HubClient(settings.hub).playtime() }.getOrDefault(emptyMap())
+            } else emptyMap()
+            nowPlaying = if (hubState == HubState.ONLINE) withContext(Dispatchers.IO) {
+                runCatching { HubClient(settings.hub).nowPlaying() }.getOrDefault(emptyList())
+            } else emptyList()
+            val needIcons = byKey.values.filter { it.local?.icon == null && it.hub != null && it.key.lowercase() !in iconCache }
+            if (needIcons.isNotEmpty()) withContext(Dispatchers.IO) {
+                val c = HubClient(settings.hub)
+                for (r in needIcons) {
+                    val bytes = c.icon(r.platform, r.gameId)
+                    iconCache[r.key.lowercase()] = bytes?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+                }
+            }
+            for ((k, r) in byKey.toList()) {
+                byKey[k] = r.copy(hubIcon = iconCache[r.key.lowercase()], playSeconds = play[k] ?: 0L)
+            }
+            rows = byKey.values.sortedWith(compareBy<GameRow>(
+                { it.state != SyncState.SENT_TO_YOU }, { it.state != SyncState.HUB_NEWER }, { it.name.lowercase() }))
+            loading = false
+            loadVersions()
+            if (playSession != null) finishPlaySession()
+            else if (settings.autoInstall) autoInstall()
+        }
+    }
+
+    fun select(row: GameRow) {
+        selectedKey = row.key
+        loadVersions()
+    }
+
+    private fun loadVersions() {
+        val row = selected
+        versions = emptyList()
+        if (row?.hub == null || hubState != HubState.ONLINE) return
+        viewModelScope.launch {
+            versions = withContext(Dispatchers.IO) {
+                runCatching { HubClient(settings.hub).versions(row.platform, row.gameId) }.getOrDefault(emptyList())
+            }
+        }
+    }
+
+    fun setHub(address: String, refreshAfter: Boolean = true) {
+        var a = address.trim().removePrefix("http://").trimEnd('/')
+        if (a.isNotEmpty() && !a.contains(':')) a += ":8642"
+        settings.hub = a
+        hubAddress = a
+        if (refreshAfter) refresh()
+    }
+
+    fun discover(onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) { HubClient.discover(2000) }
+            onResult(found)
+        }
+    }
+
+    fun setCemuRoot(uri: Uri) {
+        takePermission(uri)
+        settings.cemuRoot = uri
+        refresh()
+    }
+
+    fun removeCemu() {
+        settings.cemuRoot = null
+        refresh()
+    }
+
+    fun addFolder(uri: Uri, platform: String, label: String) {
+        takePermission(uri)
+        settings.folders = settings.folders.filter { it.platform != platform } + FolderSetup(uri.toString(), platform, label)
+        refresh()
+    }
+
+    fun removeFolder(platform: String) {
+        settings.folders = settings.folders.filter { it.platform != platform }
+        refresh()
+    }
+
+    private fun takePermission(uri: Uri) {
+        runCatching {
+            getApplication<Application>().contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+    }
+
+    // ------------------------------------------------------------ actions
+
+    /** Upload: first ask where it should go (keep on hub / another device / Cemu on the PC). */
+    fun askUpload(row: GameRow) {
+        viewModelScope.launch {
+            busy = "Checking where it can go..."
+            val dests = withContext(Dispatchers.IO) {
+                runCatching { HubClient(settings.hub).destinations(row.platform, settings.device) }.getOrDefault(emptyList())
+            }
+            busy = null
+            val options = listOf(Destination("", "Keep on the hub", "hub")) + dests
+            sendTo = SendTo(row, options, if (options.size > 1) 1 else 0)
+        }
+    }
+
+    fun confirmSendTo() {
+        val s = sendTo ?: return
+        sendTo = null
+        upload(s.row, s.options[s.selected], s.label.trim())
+    }
+
+    val unsyncedCount get() = rows.count { it.state == SyncState.LOCAL_ONLY || it.state == SyncState.LOCAL_NEWER }
+
+    /** Upload every save that isn't on the hub yet or changed since. Nothing local changes. */
+    fun askBackupAll() {
+        val todo = rows.filter { it.state == SyncState.LOCAL_ONLY || it.state == SyncState.LOCAL_NEWER }
+        if (todo.isEmpty()) { toast = "Everything is already backed up"; return }
+        confirm = Confirm("Back up all?",
+            "Upload the ${todo.size} save${if (todo.size == 1) "" else "s"} that aren't on the hub yet or changed since the last upload.",
+            "Back up") {
+            viewModelScope.launch {
+                var ok = 0
+                for (r in todo) {
+                    val c = r.connector ?: continue
+                    busy = "Backing up ${r.name}..."
+                    if (withContext(Dispatchers.IO) {
+                            runCatching { HubClient(settings.hub).upload(r.platform, r.gameId, r.name, settings.device, c.pack(r.gameId)) }.isSuccess
+                        }) ok++
+                }
+                busy = null
+                message = if (ok == todo.size) Message(true, "All backed up", "$ok save${if (ok == 1) "" else "s"} uploaded to the hub.")
+                else Message(false, "Some saves didn't upload", "$ok of ${todo.size} uploaded. Check that the hub is running and try again.")
+                refresh()
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ Play
+
+    fun canPlay(row: GameRow): Boolean {
+        val pkg = row.connector?.launchPackage ?: return false
+        return getApplication<Application>().packageManager.getLaunchIntentForPackage(pkg) != null
+    }
+
+    /** Play: make sure the newest save is in place, open the emulator, upload when you come back. */
+    fun play(row: GameRow) {
+        val c = row.connector ?: return
+        val intent = c.launchPackage?.let { getApplication<Application>().packageManager.getLaunchIntentForPackage(it) }
+        if (intent == null) {
+            toast = "${c.label} isn't installed"
+            return
+        }
+        if (row.state == SyncState.CONFLICT) {
+            message = Message(false, "Choose first", "${row.name} changed here and on ${row.hub?.device}. " +
+                "Upload or download first so you play the right save.")
+            return
+        }
+        viewModelScope.launch {
+            val needsDownload = hubState == HubState.ONLINE &&
+                row.state in setOf(SyncState.HUB_NEWER, SyncState.HUB_ONLY, SyncState.SENT_TO_YOU)
+            if (needsDownload) {
+                busy = "Getting the newest save..."
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val tar = HubClient(settings.hub).download(row.platform, row.gameId, null, settings.device)
+                        if (row.local != null) check(c.backup(row.gameId, null))
+                        c.restore(row.gameId, tar)
+                    }
+                }
+                busy = null
+                if (ok.isFailure) {
+                    message = Message(false, "Couldn't get the newest save", (ok.exceptionOrNull()?.message ?: "") +
+                        "\nNothing was changed.")
+                    return@launch
+                }
+            }
+            playSession = row.key to System.currentTimeMillis() / 1000
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { getApplication<Application>().startActivity(intent) }
+                .onFailure { playSession = null; toast = "Couldn't open ${c.label}" }
+        }
+    }
+
+    /** Back from playing: log the play time and upload the new progress. */
+    private fun finishPlaySession() {
+        val (key, start) = playSession ?: return
+        playSession = null
+        val row = rows.firstOrNull { it.key == key } ?: return
+        val seconds = System.currentTimeMillis() / 1000 - start
+        if (seconds < 20) return   // just bounced back
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { HubClient(settings.hub).playtime(row.platform, row.gameId, settings.device, start, seconds) }
+            }
+            val changed = row.state == SyncState.LOCAL_NEWER || row.state == SyncState.LOCAL_ONLY
+            if (changed && settings.uploadAfterPlaying && hubState == HubState.ONLINE) {
+                val c = row.connector ?: return@launch
+                busy = "Saving your progress to the hub..."
+                val r = withContext(Dispatchers.IO) {
+                    runCatching { HubClient(settings.hub).upload(row.platform, row.gameId, row.name, settings.device, c.pack(row.gameId)) }
+                }
+                busy = null
+                toast = if (r.isSuccess) "Progress saved to the hub (${formatDuration(seconds)} played)"
+                else "Couldn't upload your progress - tap Upload to try again"
+                refresh()
+            } else if (seconds >= 60) {
+                toast = "${formatDuration(seconds)} played"
+            }
+        }
+    }
+
+    /** Saves sent to this device get installed by themselves - unless you've played since. */
+    private fun autoInstall() {
+        val todo = rows.filter { r ->
+            val hub = r.hub
+            val local = r.local
+            hub != null && hub.forMe && r.connector != null &&
+                (local == null || r.state == SyncState.SENT_TO_YOU && hub.time >= local.lastModified - 60)
+        }
+        if (todo.isEmpty()) return
+        viewModelScope.launch {
+            var done = 0
+            for (r in todo) {
+                val c = r.connector ?: continue
+                busy = "Installing ${r.name}..."
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val tar = HubClient(settings.hub).download(r.platform, r.gameId, null, settings.device)
+                        if (r.local != null) check(c.backup(r.gameId, null))
+                        c.restore(r.gameId, tar)
+                    }.isSuccess
+                }
+                if (ok) done++
+            }
+            busy = null
+            if (done > 0) {
+                toast = if (done == 1) "${todo.first().name} was sent here and is ready to play" else "$done saves were sent here and are ready to play"
+                refresh()
+            }
+        }
+    }
+
+    /** Controller buttons (used for the Thor's top screen and any gamepad). Returns true if handled. */
+    fun onKey(key: String): Boolean {
+        sendTo?.let { s ->
+            when (key) {
+                "up" -> sendTo = s.copy(selected = maxOf(0, s.selected - 1))
+                "down" -> sendTo = s.copy(selected = minOf(s.options.size - 1, s.selected + 1))
+                "a" -> confirmSendTo()
+                "b" -> sendTo = null
+                else -> return false
+            }
+            return true
+        }
+        confirm?.let { c ->
+            when (key) {
+                "a" -> { confirm = null; c.action() }
+                "b" -> confirm = null
+                else -> return false
+            }
+            return true
+        }
+        if (message != null) {
+            if (key == "a" || key == "b") { message = null; return true }
+            return false
+        }
+        if (busy != null || showSettings) return false
+        val list = visibleRows()
+        val i = list.indexOfFirst { it.key == selected?.key }.coerceAtLeast(0)
+        when (key) {
+            "up" -> list.getOrNull(i - 1)?.let { select(it) }
+            "down" -> list.getOrNull(i + 1)?.let { select(it) }
+            "x" -> selected?.let { if (it.local != null && hubState == HubState.ONLINE) askUpload(it) }
+            "y" -> selected?.let { if (it.hub != null && hubState == HubState.ONLINE) askDownload(it) }
+            "start" -> selected?.let { if (canPlay(it)) play(it) }
+            "a" -> selected?.let {
+                if (hubState != HubState.ONLINE) return true
+                when (it.state) {
+                    SyncState.HUB_NEWER, SyncState.HUB_ONLY, SyncState.SENT_TO_YOU -> askDownload(it)
+                    SyncState.LOCAL_ONLY, SyncState.LOCAL_NEWER -> askUpload(it)
+                    SyncState.IN_SYNC -> { toast = "Already in sync" }
+                    SyncState.CONFLICT -> askUpload(it)
+                }
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    fun askDownload(row: GameRow, version: HubVersion? = null) {
+        val h = row.hub ?: return
+        val v = version?.id ?: h.version
+        val dev = version?.device ?: h.device
+        val time = version?.time ?: h.time
+        val conflict = row.state == SyncState.CONFLICT && version == null
+        val body = when {
+            conflict -> "You've played ${row.name} here since this device last synced, and $dev changed it too " +
+                "(v$v, ${formatAgo(time)}).\nDownloading replaces this device's progress. It's backed up first."
+            row.local != null -> "Replace the ${row.name} save in ${row.connector?.label} with version $v from $dev (${formatAgo(time)}).\n" +
+                "Your current save is backed up first."
+            else -> "Put version $v of ${row.name} from $dev into ${row.connector?.label}."
+        }
+        confirm = Confirm(if (conflict) "Replace your progress?" else "Download save?", body, "Download") { download(row, version?.id) }
+    }
+
+    private fun upload(row: GameRow, dest: Destination, label: String = "", force: Boolean = false) {
+        val c = row.connector ?: return
+        viewModelScope.launch {
+            busy = if (dest.id.isEmpty()) "Uploading ${row.name}..." else "Sending ${row.name} to ${dest.label}..."
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    HubClient(settings.hub).upload(row.platform, row.gameId, row.name, settings.device, c.pack(row.gameId),
+                        dest.id, label, force)
+                }
+            }
+            busy = null
+            val err = result.exceptionOrNull()?.message ?: ""
+            if (err.startsWith("CONFLICT|")) {
+                // Another device uploaded since this one last synced - let the player decide.
+                val f = err.split('|')
+                val who = f.getOrElse(2) { "another device" }
+                val ver = f.getOrElse(1) { "?" }
+                val time = f.getOrElse(3) { "0" }.toLongOrNull() ?: 0L
+                confirm = Confirm("Both changed",
+                    "$who uploaded a different ${row.name} save (v$ver, ${formatAgo(time)}) since this device last synced.\n" +
+                        "Keep this device's save? The other one stays on the hub - you can restore it from the history.",
+                    "Keep this one") { upload(row, dest, label, force = true) }
+                return@launch
+            }
+            result.onSuccess {
+                toast = if (dest.id.isEmpty()) "Uploaded ${row.name} (v$it)" else "Sent ${row.name} to ${dest.label}"
+                refresh()
+            }
+                .onFailure { message = Message(false, "Upload failed", it.message ?: "Something went wrong.") }
+        }
+    }
+
+    private fun download(row: GameRow, version: Int?) {
+        val c = row.connector ?: return
+        viewModelScope.launch {
+            busy = "Downloading ${row.name}..."
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val tar = HubClient(settings.hub).download(row.platform, row.gameId, version, settings.device)
+                    if (row.local != null) {
+                        busy = "Backing up your current save..."
+                        check(c.backup(row.gameId, null)) { "Couldn't back up the current save, so nothing was changed." }
+                    }
+                    busy = "Writing the save..."
+                    c.restore(row.gameId, tar)
+                }
+            }
+            busy = null
+            result.onSuccess {
+                val launch = c.launchPackage?.let { pkg ->
+                    getApplication<Application>().packageManager.getLaunchIntentForPackage(pkg)
+                }
+                message = Message(true, "Save downloaded",
+                    "${row.name} is ready to play in ${c.label}." +
+                        if (row.local != null) " Your old save is in the \"SaveRelay backups\" folder." else "",
+                    actionLabel = if (launch != null) "Play in ${c.label}" else null,
+                    action = launch?.let { intent ->
+                        {
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { getApplication<Application>().startActivity(intent) }
+                            Unit
+                        }
+                    })
+                refresh()
+            }.onFailure { message = Message(false, "Download failed", it.message ?: "Something went wrong.") }
+        }
+    }
+}
+
+fun formatAgo(t: Long): String {
+    if (t <= 0) return "unknown"
+    val d = maxOf(0L, System.currentTimeMillis() / 1000 - t)
+    return when {
+        d < 60 -> "just now"
+        d < 3600 -> "${d / 60} min ago"
+        d < 86400 -> "${d / 3600} h ago"
+        d < 86400 * 7 -> "${d / 86400} day${if (d / 86400 == 1L) "" else "s"} ago"
+        else -> java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault()).format(java.util.Date(t * 1000))
+    }
+}
+
+fun formatDuration(sec: Long): String {
+    if (sec < 60) return "under a minute"
+    val h = sec / 3600
+    val m = (sec % 3600) / 60
+    return when {
+        h == 0L -> "$m min"
+        m == 0L -> "$h h"
+        else -> "$h h $m min"
+    }
+}

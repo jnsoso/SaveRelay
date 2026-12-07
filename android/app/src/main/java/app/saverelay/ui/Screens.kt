@@ -1,0 +1,634 @@
+package app.saverelay.ui
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.saverelay.data.FOLDER_SYSTEMS
+import app.saverelay.data.PLATFORM_NAMES
+import kotlinx.coroutines.delay
+
+/** Single screen (phones, tablets, or the Thor with dual-screen mode off). */
+@Composable
+fun App(vm: AppViewModel) {
+    if (vm.dualScreen) {
+        TopScreen(vm)
+        return
+    }
+    Box(Modifier.fillMaxSize().background(C.Bg).systemBarsPadding()) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+            Header(vm)
+            if (vm.showSettings) SettingsScreen(vm) else Home(vm)
+        }
+        Overlays(vm)
+    }
+}
+
+/** Dialogs, drawn inside the window (so they appear on whichever screen you're touching). */
+@Composable
+fun Overlays(vm: AppViewModel) {
+    vm.sendTo?.let { SendToDialog(vm, it) }
+    vm.busy?.let { BusyDialog(it) }
+    vm.confirm?.let { c ->
+        ConfirmDialog(c, onCancel = { vm.confirm = null }, onOk = { vm.confirm = null; c.action() })
+    }
+    vm.message?.let { m -> MessageDialog(m) { vm.message = null } }
+    Toast(vm)
+}
+
+// ---------------------------------------------------------------- header
+
+@Composable
+internal fun Header(vm: AppViewModel) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Logo(42.dp)
+        Spacer(Modifier.width(14.dp))
+        Text("SaveRelay", style = T.title)
+        Spacer(Modifier.width(10.dp))
+        Text("for Android", style = T.muted.copy(color = C.Faint))
+        Spacer(Modifier.weight(1f))
+        val (label, color) = when (vm.hubState) {
+            HubState.ONLINE -> "Hub connected  ${vm.hubAddress}" to C.Green
+            HubState.OFFLINE -> "Hub offline  ${vm.hubAddress}" to C.Red
+            HubState.NOT_SET -> "No hub set" to C.Amber
+            HubState.CHECKING -> "Looking for hub..." to C.Muted
+        }
+        val pill = RoundedCornerShape(50)
+        Row(
+            Modifier.clip(pill).background(C.Surface).focusRing(pill)
+                .clickable { vm.showSettings = !vm.showSettings }
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(9.dp).clip(CircleShape).background(color))
+            Spacer(Modifier.width(9.dp))
+            Text(label, style = T.small.copy(color = C.Text), maxLines = 1)
+        }
+        Spacer(Modifier.width(10.dp))
+        Btn(if (vm.showSettings) "Done" else "Settings") { vm.showSettings = !vm.showSettings }
+    }
+}
+
+// ---------------------------------------------------------------- home
+
+@Composable
+private fun Home(vm: AppViewModel) {
+    if (!vm.hasConnectors) {
+        Welcome(vm)
+        return
+    }
+    val platforms = vm.rows.map { it.platform }.distinct()
+    Column(Modifier.fillMaxSize()) {
+        vm.nowPlaying.firstOrNull()?.let { (device, game, start) ->
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(14.dp))
+                    .background(C.Green.copy(alpha = 0.10f)).padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(9.dp).clip(CircleShape).background(C.Green))
+                Spacer(Modifier.width(10.dp))
+                Text("Now playing on $device: ", style = T.small.copy(color = C.Green, fontWeight = FontWeight.SemiBold))
+                Text(game, style = T.body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                val mins = (System.currentTimeMillis() / 1000 - start)
+                Text(if (mins >= 60) formatDuration(mins) else "just started", style = T.small)
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (platforms.size > 1) {
+                    FilterChip("All", vm.filter == "all") { vm.filter = "all" }
+                    platforms.forEach { p -> FilterChip(PLATFORM_NAMES[p] ?: p, vm.filter == p) { vm.filter = p } }
+                }
+            }
+            val n = vm.unsyncedCount
+            if (n > 0 && vm.hubState == HubState.ONLINE) FilterChip("Back up all ($n)", false) { vm.askBackupAll() }
+        }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val wide = maxWidth >= 720.dp
+            var detailOpen by remember { mutableStateOf(false) }
+            if (wide) {
+                Row(Modifier.fillMaxSize()) {
+                    GameList(vm, Modifier.weight(0.58f)) { vm.select(it) }
+                    Spacer(Modifier.width(16.dp))
+                    DetailPanel(vm, Modifier.weight(0.42f).fillMaxHeight())
+                }
+            } else if (detailOpen && vm.selected != null) {
+                BackHandler { detailOpen = false }
+                DetailPanel(vm, Modifier.fillMaxSize())
+            } else {
+                GameList(vm, Modifier.fillMaxSize()) { vm.select(it); detailOpen = true }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterChip(text: String, on: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(50)
+    Box(
+        Modifier.clip(shape).background(if (on) C.Accent else C.Surface).focusRing(shape)
+            .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Text(text, color = if (on) Color.White else C.Muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+internal fun GameList(vm: AppViewModel, modifier: Modifier, onPick: (GameRow) -> Unit) {
+    val rows = vm.visibleRows()
+    if (rows.isEmpty()) {
+        Box(modifier.clip(RoundedCornerShape(20.dp)).background(C.Surface), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (vm.loading) CircularProgressIndicator(color = C.Accent)
+                else {
+                    Text("No saves found", style = T.h2)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Play a game and save once, then refresh.", style = T.muted)
+                    Spacer(Modifier.height(16.dp))
+                    Btn("Refresh") { vm.refresh() }
+                }
+            }
+        }
+        return
+    }
+    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(rows, key = { it.key }) { row ->
+            val selected = row.key == vm.selected?.key
+            val shape = RoundedCornerShape(16.dp)
+            Row(
+                Modifier.fillMaxWidth().clip(shape).background(if (selected) C.Surface2 else C.Surface)
+                    .focusRing(shape, selected).clickable { onPick(row) }.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GameTile(row.name, row.gameId, row.icon, 48.dp)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(row.name, style = T.body.copy(fontWeight = FontWeight.SemiBold, fontSize = 17.sp),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val where = (PLATFORM_NAMES[row.platform] ?: row.platform) + "  -  " +
+                        (row.local?.let { "saved ${formatAgo(it.lastModified)}" } ?: "not on this device yet")
+                    Text(where, style = T.small, maxLines = 1)
+                }
+                Spacer(Modifier.width(10.dp))
+                val (label, color) = stateLabel(row.state)
+                Chip(label, color)
+            }
+        }
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+internal fun DetailPanel(vm: AppViewModel, modifier: Modifier) {
+    val row = vm.selected ?: return
+    val hubOk = vm.hubState == HubState.ONLINE
+    Column(modifier.clip(RoundedCornerShape(20.dp)).background(C.Surface).padding(22.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GameTile(row.name, row.gameId, row.icon, 72.dp)
+                Spacer(Modifier.width(16.dp))
+                Column {
+                    Text(row.gameId, style = T.small.copy(color = C.Faint))
+                    Spacer(Modifier.height(8.dp))
+                    val (label, color) = stateLabel(row.state)
+                    Chip(label, color)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(row.name, style = T.h2.copy(fontSize = 21.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+
+            SectionLabel("On this device")
+            if (row.local != null) {
+                KV("Last saved", formatAgo(row.local.lastModified))
+                KV("Emulator", row.connector?.label ?: "-")
+            } else Text("Not here yet - download it from the hub.", style = T.muted)
+
+            if (row.playSeconds >= 60) KV("Played", formatDuration(row.playSeconds))
+            SectionLabel("On the hub")
+            if (row.hub != null) {
+                KV("Uploaded", formatAgo(row.hub.time))
+                KV("Version", "v${row.hub.version} from ${row.hub.device}")
+            } else Text(if (hubOk) "Not uploaded yet" else "Hub not connected", style = T.muted)
+
+            if (vm.versions.size > 1) {
+                SectionLabel("Older versions")
+                vm.versions.drop(1).take(6).forEach { v ->
+                    val shape = RoundedCornerShape(12.dp)
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(shape).focusRing(shape)
+                            .clickable(enabled = hubOk) { vm.askDownload(row, v) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("v${v.id}", style = T.body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.width(48.dp))
+                        Column(Modifier.weight(1f)) {
+                            if (v.label.isNotEmpty()) Text(v.label, style = T.body.copy(color = C.Amber), maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Text("${formatAgo(v.time)} from ${v.device}", style = T.muted, maxLines = 1)
+                        }
+                        Text("Restore", style = T.small.copy(color = C.Accent, fontWeight = FontWeight.SemiBold))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        if (vm.canPlay(row)) {
+            Btn("Play in ${row.connector?.label}", Modifier.fillMaxWidth(), primary = row.state != SyncState.CONFLICT) { vm.play(row) }
+            Spacer(Modifier.height(10.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val st = row.state
+            Btn("Upload", Modifier.weight(1f), primary = st == SyncState.LOCAL_ONLY || st == SyncState.LOCAL_NEWER,
+                enabled = hubOk && row.local != null) { vm.askUpload(row) }
+            Btn("Download", Modifier.weight(1f), primary = st == SyncState.HUB_NEWER || st == SyncState.HUB_ONLY,
+                enabled = hubOk && row.hub != null) { vm.askDownload(row) }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- first run
+
+@Composable
+private fun Welcome(vm: AppViewModel) {
+    val cemuPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        uri?.let { vm.setCemuRoot(it) }
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.widthIn(max = 620.dp).clip(RoundedCornerShape(24.dp)).background(C.Surface).padding(32.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Text("Let's find your saves", style = T.title)
+            Spacer(Modifier.height(8.dp))
+            Text("Tell SaveRelay where your emulators keep their saves. You can add more later in Settings.", style = T.muted)
+            Spacer(Modifier.height(22.dp))
+            StepRow("1", "In Cemu, open Settings > General > Data storage and choose a custom root folder (for example CEMU on your SD card).")
+            StepRow("2", "Tap the button below and pick that same folder.")
+            Spacer(Modifier.height(20.dp))
+            Btn("Pick the Cemu folder", Modifier.fillMaxWidth(), primary = true) { cemuPicker.launch(null) }
+            Spacer(Modifier.height(10.dp))
+            Btn("Other emulators (Settings)", Modifier.fillMaxWidth()) { vm.showSettings = true }
+        }
+    }
+}
+
+@Composable
+private fun StepRow(n: String, text: String) {
+    Row(Modifier.padding(vertical = 6.dp)) {
+        Box(Modifier.size(28.dp).clip(CircleShape).background(C.Surface2), contentAlignment = Alignment.Center) {
+            Text(n, style = T.small.copy(color = C.Text, fontWeight = FontWeight.Bold))
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(text, style = T.body, modifier = Modifier.padding(top = 3.dp))
+    }
+}
+
+// ---------------------------------------------------------------- settings
+
+@Composable
+internal fun SettingsScreen(vm: AppViewModel) {
+    var hub by remember { mutableStateOf(vm.hubAddress) }
+    var device by remember { mutableStateOf(vm.settings.device) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var pendingSystem by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val cemuPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        uri?.let { vm.setCemuRoot(it) }
+    }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        val sys = pendingSystem
+        if (uri != null && sys != null) vm.addFolder(uri, sys.first, sys.second)
+        pendingSystem = null
+    }
+    BackHandler { vm.showSettings = false }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Card {
+            Text("Hub", style = T.h2)
+            Text("The address shown in the SaveRelay Hub window on your PC.", style = T.muted)
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Field(hub, { hub = it }, "192.168.1.20:8642", Modifier.weight(1f), KeyboardType.Uri)
+                Spacer(Modifier.width(10.dp))
+                Btn("Find automatically") {
+                    status = "Searching your network..."
+                    vm.discover { found ->
+                        if (found != null) { hub = found; status = "Found a hub at $found" }
+                        else status = "No hub found. Is it running on your PC?"
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Btn("Save", primary = true) { vm.setHub(hub); status = "Saved" }
+            }
+            status?.let { Text(it, style = T.small, modifier = Modifier.padding(top = 8.dp)) }
+        }
+
+        Card {
+            Text("This device", style = T.h2)
+            Text("Shown on the hub next to saves you upload.", style = T.muted)
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Field(device, { device = it }, "ayn-thor", Modifier.weight(1f), KeyboardType.Text)
+                Spacer(Modifier.width(10.dp))
+                Btn("Save", primary = true) { vm.settings.device = device }
+            }
+        }
+
+        Card {
+            Text("Options", style = T.h2)
+            Spacer(Modifier.height(8.dp))
+            var auto by remember { mutableStateOf(vm.settings.autoInstall) }
+            ToggleRow("Install saves sent to this device automatically",
+                "Your current save is backed up first, and it's skipped if you've played since.", auto) {
+                auto = it; vm.settings.autoInstall = it
+            }
+            var upAfter by remember { mutableStateOf(vm.settings.uploadAfterPlaying) }
+            ToggleRow("Upload my progress after playing",
+                "When you start a game with Play, SaveRelay uploads your save when you come back.", upAfter) {
+                upAfter = it; vm.settings.uploadAfterPlaying = it
+            }
+            var dual by remember { mutableStateOf(vm.settings.dualScreen) }
+            ToggleRow("Use both screens (Ayn Thor and other dual-screen devices)",
+                "Game info on the top screen, touch controls on the bottom one.", dual) {
+                dual = it; vm.settings.dualScreen = it; vm.onDualSettingChanged?.invoke()
+            }
+        }
+
+        Card {
+            Text("Emulators", style = T.h2)
+            Text("Where SaveRelay looks for saves on this device.", style = T.muted)
+            Spacer(Modifier.height(12.dp))
+            ConnectorRow("Cemu", "Wii U", vm.settings.cemuRoot?.lastPathSegment,
+                onPick = { cemuPicker.launch(null) }, onRemove = { vm.removeCemu() })
+            vm.settings.folders.forEach { f ->
+                ConnectorRow(f.label, PLATFORM_NAMES[f.platform] ?: f.platform, Uri.parse(f.uri).lastPathSegment,
+                    onPick = { pendingSystem = f.platform to f.label; folderPicker.launch(null) },
+                    onRemove = { vm.removeFolder(f.platform) })
+            }
+            SectionLabel("Add a save folder")
+            Text("For emulators that keep one save file per game (Dolphin GC cards, PPSSPP, RetroArch .srm...).", style = T.small)
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FOLDER_SYSTEMS.filter { s -> vm.settings.folders.none { it.platform == s.first } }.forEach { s ->
+                    FilterChip("+ ${s.second}", false) { pendingSystem = s; folderPicker.launch(null) }
+                }
+            }
+        }
+        Text("SaveRelay 1.0.0-beta.1  -  saves never leave your home network.", style = T.small.copy(color = C.Faint),
+            modifier = Modifier.padding(vertical = 18.dp))
+    }
+}
+
+@Composable
+private fun ToggleRow(title: String, sub: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(shape).focusRing(shape)
+            .clickable { onChange(!on) }.padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = T.body.copy(fontWeight = FontWeight.SemiBold))
+            Text(sub, style = T.small)
+        }
+        Spacer(Modifier.width(12.dp))
+        Box(Modifier.size(width = 50.dp, height = 30.dp).clip(RoundedCornerShape(50)).background(if (on) C.Accent else C.Surface2)
+            .padding(3.dp), contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart) {
+            Box(Modifier.size(24.dp).clip(CircleShape).background(Color.White))
+        }
+    }
+}
+
+@Composable
+private fun Card(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp).clip(RoundedCornerShape(20.dp)).background(C.Surface).padding(22.dp)) {
+        content()
+    }
+}
+
+@Composable
+private fun Field(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier, type: KeyboardType) {
+    OutlinedTextField(
+        value, onChange, modifier, singleLine = true,
+        placeholder = { Text(hint, color = C.Faint) },
+        keyboardOptions = KeyboardOptions(keyboardType = type),
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = C.Accent, unfocusedBorderColor = C.Border,
+            focusedContainerColor = C.Surface2, unfocusedContainerColor = C.Surface2,
+            focusedTextColor = C.Text, unfocusedTextColor = C.Text, cursorColor = C.Accent,
+        ),
+    )
+}
+
+@Composable
+private fun ConnectorRow(name: String, system: String, folder: String?, onPick: () -> Unit, onRemove: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(14.dp)).background(C.Surface2).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("$name  -  $system", style = T.body.copy(fontWeight = FontWeight.SemiBold))
+            Text(folder?.substringAfter(':')?.let { "Folder: $it" } ?: "Not set up", style = T.small, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        }
+        Btn(if (folder == null) "Pick folder" else "Change", primary = folder == null, onClick = onPick)
+        if (folder != null) {
+            Spacer(Modifier.width(8.dp))
+            Btn("Remove", onClick = onRemove)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- dialogs
+
+@Composable
+private fun Scrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        Modifier.fillMaxSize().background(Color(0xB0000000))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.padding(20.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun DialogCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.widthIn(max = 520.dp).clip(RoundedCornerShape(24.dp)).background(C.Surface)
+            .border(1.dp, C.Border, RoundedCornerShape(24.dp)).padding(28.dp),
+    ) { content() }
+}
+
+@Composable
+private fun BusyDialog(text: String) {
+    Scrim({}) {
+        DialogCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(color = C.Accent, strokeWidth = 3.dp, modifier = Modifier.size(28.dp))
+                Spacer(Modifier.width(18.dp))
+                Text(text, style = T.h2)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmDialog(c: Confirm, onCancel: () -> Unit, onOk: () -> Unit) {
+    Scrim(onCancel) {
+        DialogCard {
+            Text(c.title, style = T.title)
+            Spacer(Modifier.height(12.dp))
+            Text(c.body, style = T.muted.copy(fontSize = 16.sp, lineHeight = 23.sp))
+            Spacer(Modifier.height(24.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Btn(c.ok, Modifier.weight(1f), primary = true, onClick = onOk)
+                Btn("Cancel", Modifier.weight(1f), onClick = onCancel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageDialog(m: Message, onDismiss: () -> Unit) {
+    Scrim(onDismiss) {
+        DialogCard {
+            val color = if (m.ok) C.Green else C.Red
+            Box(Modifier.size(56.dp).clip(CircleShape).background(color.copy(alpha = 0.16f)).align(Alignment.CenterHorizontally),
+                contentAlignment = Alignment.Center) {
+                Text(if (m.ok) "✓" else "!", color = color, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(m.title, style = T.title, modifier = Modifier.align(Alignment.CenterHorizontally))
+            Spacer(Modifier.height(10.dp))
+            Text(m.body, style = T.muted.copy(fontSize = 16.sp, lineHeight = 23.sp))
+            Spacer(Modifier.height(22.dp))
+            val act = m.action
+            if (act != null && m.actionLabel != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Btn(m.actionLabel, Modifier.weight(1f), primary = true) { onDismiss(); act() }
+                    Btn("OK", Modifier.weight(1f), onClick = onDismiss)
+                }
+            } else {
+                Btn("OK", Modifier.fillMaxWidth(), onClick = onDismiss)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SendToDialog(vm: AppViewModel, s: SendTo) {
+    Scrim({ vm.sendTo = null }) {
+        DialogCard {
+            Text("Send to...", style = T.title)
+            Spacer(Modifier.height(4.dp))
+            Text(s.row.name, style = T.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(16.dp))
+            s.options.forEachIndexed { i, d ->
+                val shape = RoundedCornerShape(16.dp)
+                val on = i == s.selected
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(shape)
+                        .background(if (on) C.Surface2 else C.Bg).focusRing(shape, on)
+                        .clickable { vm.sendTo = s.copy(selected = i) }.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val color = if (d.kind == "hub") C.Muted else C.Accent
+                    Box(Modifier.size(40.dp).clip(CircleShape).background(color.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                        Text(when (d.kind) { "hub" -> "\u25CF"; "pc" -> "\u25A3"; else -> "\u25AF" }, color = color, fontSize = 18.sp)
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(d.label, style = T.body.copy(fontWeight = FontWeight.SemiBold))
+                        Text(when (d.kind) {
+                            "hub" -> "Just back it up - nothing else changes"
+                            "pc" -> "Goes straight into Cemu on your PC"
+                            else -> "Shows up there as \"Sent to you\""
+                        }, style = T.small)
+                    }
+                }
+            }
+            if (s.options.size == 1) {
+                Text("Open SaveRelay on your other devices once and they'll show up here.", style = T.small,
+                    modifier = Modifier.padding(top = 6.dp))
+            }
+            Spacer(Modifier.height(12.dp))
+            Field(s.label, { vm.sendTo = s.copy(label = it.take(60)) }, "Name this save (optional) - e.g. Before final boss",
+                Modifier.fillMaxWidth(), KeyboardType.Text)
+            Text("Named saves are kept forever.", style = T.small, modifier = Modifier.padding(top = 6.dp))
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Btn(if (s.selected == 0) "Upload" else "Send", Modifier.weight(1f), primary = true) { vm.confirmSendTo() }
+                Btn("Cancel", Modifier.weight(1f)) { vm.sendTo = null }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Toast(vm: AppViewModel) {
+    val text = vm.toast ?: return
+    LaunchedEffect(text) {
+        delay(3000)
+        vm.toast = null
+    }
+    Box(Modifier.fillMaxSize().padding(bottom = 28.dp), contentAlignment = Alignment.BottomCenter) {
+        Row(
+            Modifier.clip(RoundedCornerShape(50)).background(C.Surface2).border(1.dp, C.Border, RoundedCornerShape(50))
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(9.dp).clip(CircleShape).background(C.Green))
+            Spacer(Modifier.width(10.dp))
+            Text(text, style = T.body)
+        }
+    }
+}

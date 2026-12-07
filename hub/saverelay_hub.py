@@ -1,0 +1,1268 @@
+#!/usr/bin/env python3
+"""
+SaveRelay Hub - the one place all your game saves live.
+
+    python saverelay_hub.py
+
+Every SaveRelay app (Wii U, Xbox 360 / Aurora, Android) talks to this.
+Pure Python standard library - nothing to install. Works on Windows, macOS, Linux.
+
+Saves are kept as plain .tar files (one per version) in ./saverelay_data/, so you
+can always open them with 7-Zip even without SaveRelay.
+
+Keep the hub on your home network only. It has no password, so never port-forward it.
+"""
+
+import argparse
+import ftplib
+import hashlib
+import html
+import io
+import json
+import os
+import re
+import socket
+import tarfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, urlparse
+
+HUB_VERSION = "1.0.0-beta.1"
+API_VERSION = 1
+DEFAULT_PORT = 8642
+DISCOVERY_PORT = 8643
+MAX_UPLOAD = 512 * 1024 * 1024
+KEEP_VERSIONS = 30
+
+ID_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+ACCOUNT_RE = re.compile(r"^user/(8[0-9a-fA-F]{7})(/.*)$")
+
+PLATFORMS = {
+    "wiiu": ("Wii U", "#38bdf8"),
+    "x360": ("Xbox 360", "#4ade80"),
+    "ps3": ("PS3", "#a78bfa"),
+    "ps4": ("PS4", "#60a5fa"),
+    "gc": ("GameCube", "#c084fc"),
+    "wii": ("Wii", "#e2e8f0"),
+    "3ds": ("3DS", "#f87171"),
+    "switch": ("Switch", "#fb7185"),
+    "pc": ("PC", "#fbbf24"),
+}
+
+lock = threading.Lock()
+DATA_DIR = "saverelay_data"
+CONFIG = {"x360_ftp_user": "xboxftp", "x360_ftp_pass": "xboxftp", "x360_ftp_port": 21, "pc_cemu_mlc": ""}
+CONFIG_PATH = ""
+PC_CEMU = "pc-cemu"   # the hub itself can deliver Wii U saves straight into Cemu on this PC
+
+
+# ============================================================ save fingerprints
+
+def content_hash(tar_bytes, platform):
+    """Same algorithm as the Wii U app (saves.c) and the Android app.
+    Wii U saves: only files under user/, with user/<account>/ rewritten to user/*/.
+    Other systems: every file."""
+    entries = []
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as t:
+        for m in t.getmembers():
+            if not m.isfile():
+                continue
+            name = m.name.lstrip("./")
+            if platform == "wiiu":
+                if not name.startswith("user/"):
+                    continue
+                mm = ACCOUNT_RE.match(name)
+                if mm:
+                    name = "user/*" + mm.group(2)
+            entries.append((name.encode("utf-8"), t.extractfile(m).read()))
+    entries.sort(key=lambda e: e[0])
+    h = hashlib.sha1()
+    for name, data in entries:
+        h.update(name + b"\0")
+        h.update(data)
+        h.update(b"\0")
+    return h.hexdigest(), len(entries)
+
+
+def stfs_title(data):
+    """Xbox 360 saves are STFS containers ("CON "/"LIVE"/"PIRS").
+    The game's name is stored as UTF-16BE at 0x1691, the save's name at 0x411."""
+    if len(data) < 0x1711 or data[:4] not in (b"CON ", b"LIVE", b"PIRS"):
+        return None, None
+
+    def u16(off, n):
+        try:
+            s = data[off:off + n].decode("utf-16-be", "ignore")
+            return s.split("\x00")[0].strip() or None
+        except Exception:
+            return None
+    return u16(0x1691, 0x80), u16(0x411, 0x80)
+
+
+# ============================================================ devices
+# Every app says hello with its name and which systems it can play, so other
+# devices can offer "Send to ayn-thor" and the hub knows where saves can go.
+
+def devices_path():
+    return os.path.join(DATA_DIR, "devices.json")
+
+
+def load_devices():
+    try:
+        with open(devices_path(), "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def register_device(name, platforms, label):
+    with lock:
+        d = load_devices()
+        d[name] = {"platforms": sorted(set(platforms)), "label": label or name, "seen": int(time.time())}
+        with open(devices_path(), "w", encoding="utf-8") as f:
+            json.dump(d, f, indent=2)
+
+
+def pc_cemu_saves_dir():
+    mlc = (CONFIG.get("pc_cemu_mlc") or "").strip().strip('"')
+    if not mlc:
+        return None
+    # accept either the Cemu folder or its mlc01 folder
+    for cand in (os.path.join(mlc, "usr", "save", "00050000"), os.path.join(mlc, "mlc01", "usr", "save", "00050000")):
+        if os.path.isdir(os.path.dirname(os.path.dirname(cand))):
+            return cand
+    return None
+
+
+def destinations(platform, exclude=""):
+    """Places a save for `platform` can be sent to."""
+    out = []
+    for name, info in sorted(load_devices().items(), key=lambda kv: -kv[1].get("seen", 0)):
+        if name != exclude and platform in info.get("platforms", []):
+            out.append((name, info.get("label", name), info.get("seen", 0), "device"))
+    if platform == "wiiu" and pc_cemu_saves_dir():
+        out.insert(0, (PC_CEMU, "Cemu on this PC", int(time.time()), "pc"))
+    return out
+
+
+def apply_to_pc_cemu(game, data):
+    """Write a Wii U save straight into Cemu's folder on the PC (backup first)."""
+    root = pc_cemu_saves_dir()
+    if not root:
+        raise ValueError("Cemu folder on the PC isn't set up (hub page > Settings)")
+    lo = game[-8:].lower()
+    gdir = os.path.join(root, lo)
+    # backup
+    if os.path.isdir(gdir):
+        files = []
+        for base, _, names in os.walk(gdir):
+            for n in names:
+                full = os.path.join(base, n)
+                with open(full, "rb") as f:
+                    files.append((os.path.relpath(full, gdir).replace(os.sep, "/"), f.read()))
+        if files:
+            bdir = os.path.join(DATA_DIR, "_pc_backups", "wiiu", game)
+            os.makedirs(bdir, exist_ok=True)
+            with open(os.path.join(bdir, time.strftime("%Y%m%d-%H%M%S") + ".tar"), "wb") as f:
+                f.write(build_tar(files))
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as t:
+        members = [m for m in t.getmembers() if m.isfile()]
+        names = [m.name.lstrip("./") for m in members]
+        arc = {mm.group(1) for n in names for mm in [ACCOUNT_RE.match(n)] if mm}
+        local = set()
+        if os.path.isdir(os.path.join(gdir, "user")):
+            local = {n for n in os.listdir(os.path.join(gdir, "user")) if re.match(r"^8[0-9a-fA-F]{7}$", n)}
+        src = dst = None
+        if len(arc) == 1:
+            a = next(iter(arc))
+            if a not in local:
+                src, dst = a, (min(local) if local else "80000001")
+        has_meta = os.path.isdir(os.path.join(gdir, "meta"))
+        written = 0
+        for m, name in zip(members, names):
+            if ".." in name.split("/"):
+                continue
+            if name.startswith("user/"):
+                if src and name.startswith(f"user/{src}/"):
+                    name = f"user/{dst}/" + name[len(f"user/{src}/"):]
+            elif not (name.startswith("meta/") and not has_meta):
+                continue
+            out = os.path.join(gdir, *name.split("/"))
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, "wb") as f:
+                f.write(t.extractfile(m).read())
+            written += 1
+    return written
+
+
+# ============================================================ game icons
+# Real icons come from the saves themselves: Wii U saves carry meta/iconTex.tga and
+# Xbox 360 saves (STFS) carry PNG thumbnails in their header.
+
+def png_rgba(w, h, rgba):
+    import struct
+    import zlib
+    raw = b"".join(b"\x00" + rgba[y * w * 4:(y + 1) * w * 4] for y in range(h))
+
+    def chunk(tag, data):
+        c = tag + data
+        return struct.pack(">I", len(data)) + c + struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def tga_to_png(data):
+    if len(data) < 18 or data[2] != 2 or data[16] not in (24, 32):
+        return None
+    w, h = data[12] | data[13] << 8, data[14] | data[15] << 8
+    bpp = data[16] // 8
+    top_down = data[17] & 0x20
+    off = 18 + data[0]
+    if w == 0 or h == 0 or w > 512 or h > 512 or len(data) < off + w * h * bpp:
+        return None
+    out = bytearray(w * h * 4)
+    for y in range(h):
+        sy = y if top_down else h - 1 - y
+        for x in range(w):
+            i = off + (sy * w + x) * bpp
+            o = (y * w + x) * 4
+            out[o], out[o + 1], out[o + 2] = data[i + 2], data[i + 1], data[i]
+            out[o + 3] = data[i + 3] if bpp == 4 else 255
+    return png_rgba(w, h, bytes(out))
+
+
+def stfs_icon(data):
+    import struct
+    if len(data) < 0x971A or data[:4] not in (b"CON ", b"LIVE", b"PIRS"):
+        return None
+    for size_off, img_off in ((0x1716, 0x571A), (0x1712, 0x171A)):   # title thumbnail, then content thumbnail
+        size = struct.unpack(">I", data[size_off:size_off + 4])[0]
+        if 0 < size <= 0x4000:
+            img = data[img_off:img_off + size]
+            if img[:8] == b"\x89PNG\r\n\x1a\n":
+                return img
+    return None
+
+
+def extract_icon(platform, tar_bytes):
+    try:
+        with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as t:
+            for m in t.getmembers():
+                if not m.isfile():
+                    continue
+                name = m.name.lstrip("./")
+                if platform == "wiiu" and name == "meta/iconTex.tga":
+                    return tga_to_png(t.extractfile(m).read())
+                if platform == "x360":
+                    icon = stfs_icon(t.extractfile(m).read())
+                    if icon:
+                        return icon
+    except (tarfile.TarError, OSError):
+        pass
+    return None
+
+
+def icon_path(platform, game):
+    return os.path.join(game_dir(platform, game), "icon.png")
+
+
+# ============================================================ play time & activity
+
+def stats_path():
+    return os.path.join(DATA_DIR, "playtime.json")
+
+
+def load_stats():
+    try:
+        with open(stats_path(), "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def add_playtime(platform, game, device, start, seconds):
+    if seconds <= 0 or seconds > 24 * 3600:
+        return
+    with lock:
+        st = load_stats()
+        g = st.setdefault(f"{platform}/{game}", {"total": 0, "sessions": []})
+        # ignore duplicates (same start from the same device)
+        if any(x["start"] == start and x["device"] == device for x in g["sessions"]):
+            return
+        g["total"] += seconds
+        g["sessions"].append({"start": start, "seconds": seconds, "device": device})
+        g["sessions"] = g["sessions"][-200:]
+        with open(stats_path(), "w", encoding="utf-8") as f:
+            json.dump(st, f)
+
+
+# What's being played right now, per device (kept in memory; old entries expire).
+NOW_PLAYING = {}
+NOW_PLAYING_MAX_AGE = 8 * 3600
+
+
+def now_playing_list():
+    now = int(time.time())
+    for dev in [d for d, e in NOW_PLAYING.items() if now - e["start"] > NOW_PLAYING_MAX_AGE]:
+        NOW_PLAYING.pop(dev, None)
+    names = {(g["platform"], g["game"].lower()): g["name"] for g in all_games()}
+    devs = load_devices()
+    out = []
+    for dev, e in sorted(NOW_PLAYING.items(), key=lambda kv: -kv[1]["start"]):
+        name = e.get("name") or names.get((e["platform"], e["game"].lower())) or f"{PLATFORMS.get(e['platform'], (e['platform'], ''))[0]} game {e['game']}"
+        out.append({"device": dev, "label": devs.get(dev, {}).get("label", dev), "platform": e["platform"],
+                    "game": e["game"], "name": name, "start": e["start"]})
+    return out
+
+
+def fmt_duration(sec):
+    sec = int(sec)
+    if sec < 60:
+        return "under a minute"
+    h, m = sec // 3600, (sec % 3600) // 60
+    if h == 0:
+        return f"{m} min"
+    return f"{h} h {m} min" if m else f"{h} h"
+
+
+# ============================================================ storage
+
+def game_dir(platform, game):
+    return os.path.join(DATA_DIR, platform, game)
+
+
+def load_meta(platform, game):
+    path = os.path.join(game_dir(platform, game), "meta.json")
+    if not os.path.exists(path):
+        return {"name": game, "versions": []}
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_meta(platform, game, meta):
+    d = game_dir(platform, game)
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, "meta.json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2)
+    os.replace(tmp, os.path.join(d, "meta.json"))
+
+
+def read_version(platform, game, version=None):
+    meta = load_meta(platform, game)
+    if not meta["versions"]:
+        return None, None
+    if version is None:
+        v = meta["versions"][-1]
+    else:
+        v = next((v for v in meta["versions"] if v["id"] == version), None)
+        if not v:
+            return None, None
+    with open(os.path.join(game_dir(platform, game), f"{v['id']}.tar"), "rb") as f:
+        return v, f.read()
+
+
+def store_save(platform, game, data, name="", device="", extra=None, target="", label="", check_conflict=False):
+    try:
+        chash, nfiles = content_hash(data, platform)
+    except tarfile.TarError as e:
+        raise ValueError(f"upload is not a valid tar: {e}")
+    if nfiles == 0:
+        raise ValueError("save archive contains no save files")
+
+    with lock:
+        meta = load_meta(platform, game)
+        if name:
+            meta["name"] = name
+        if meta["versions"] and meta["versions"][-1].get("hash") == chash:
+            if target:
+                meta.setdefault("inbox", {})[target] = meta["versions"][-1]["id"]
+            mark_synced(meta, device, meta["versions"][-1])
+            save_meta(platform, game, meta)
+            return meta["versions"][-1]["id"], False     # identical to latest
+        # Both changed? Someone else uploaded since this device last synced, and this upload
+        # isn't based on it. The app asks the player which one to keep.
+        if check_conflict and device and meta["versions"]:
+            latest = meta["versions"][-1]
+            base = meta.get("synced", {}).get(device, {}).get("id", 0)
+            if latest["device"] != device and latest["id"] > base:
+                raise Conflict(latest)
+        vid = (meta["versions"][-1]["id"] + 1) if meta["versions"] else 1
+        d = game_dir(platform, game)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, f"{vid}.tar"), "wb") as f:
+            f.write(data)
+        entry = {"id": vid, "time": int(time.time()), "device": device or "unknown",
+                 "size": len(data), "hash": chash, "files": nfiles}
+        if label:
+            entry["label"] = label[:60]
+        if extra:
+            entry.update(extra)
+        meta["versions"].append(entry)
+        mark_synced(meta, device, entry)
+        if target:
+            meta.setdefault("inbox", {})[target] = vid
+        # Keep the newest KEEP_VERSIONS plus every version you gave a name ("before final boss").
+        unnamed = [v for v in meta["versions"][:-1] if not v.get("label")]
+        while len(meta["versions"]) - sum(1 for v in meta["versions"] if v.get("label")) > KEEP_VERSIONS and unnamed:
+            old = unnamed.pop(0)
+            meta["versions"].remove(old)
+            try:
+                os.remove(os.path.join(d, f"{old['id']}.tar"))
+            except OSError:
+                pass
+        save_meta(platform, game, meta)
+        icon = extract_icon(platform, data)
+        if icon:
+            with open(icon_path(platform, game), "wb") as f:
+                f.write(icon)
+        return vid, True
+
+
+def list_platform(platform):
+    out = []
+    pdir = os.path.join(DATA_DIR, platform)
+    if not os.path.isdir(pdir):
+        return out
+    for game in sorted(os.listdir(pdir)):
+        if ID_RE.match(game):
+            meta = load_meta(platform, game)
+            if meta["versions"]:
+                out.append((game, meta))
+    return out
+
+
+def mark_synced(meta, device, version):
+    """Remember which version a device has, so we can tell when two devices both changed a save."""
+    if device and device not in ("unknown", "shared"):
+        meta.setdefault("synced", {})[device] = {"id": version["id"], "hash": version.get("hash", "")}
+
+
+def set_synced(platform, game, device, version):
+    with lock:
+        meta = load_meta(platform, game)
+        mark_synced(meta, device, version)
+        save_meta(platform, game, meta)
+
+
+class Conflict(Exception):
+    def __init__(self, latest):
+        super().__init__("both changed")
+        self.latest = latest
+
+
+def clear_inbox(platform, game, device):
+    with lock:
+        meta = load_meta(platform, game)
+        if meta.get("inbox", {}).pop(device, None) is not None:
+            save_meta(platform, game, meta)
+
+
+def all_games():
+    result = []
+    if not os.path.isdir(DATA_DIR):
+        return result
+    for platform in sorted(os.listdir(DATA_DIR)):
+        if not ID_RE.match(platform):
+            continue
+        for game, meta in list_platform(platform):
+            result.append({"platform": platform, "game": game, "name": meta["name"],
+                           "latest": meta["versions"][-1], "version_count": len(meta["versions"])})
+    return result
+
+
+def tar_members(data):
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as t:
+        return [(m.name, m.size) for m in t.getmembers() if m.isfile()]
+
+
+def tar_extract_one(data, path):
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as t:
+        for m in t.getmembers():
+            if m.isfile() and m.name == path:
+                return t.extractfile(m).read()
+    return None
+
+
+def build_tar(files):
+    """files: list of (path_in_tar, bytes)"""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as t:
+        for path, data in files:
+            ti = tarfile.TarInfo(path)
+            ti.size = len(data)
+            ti.mode = 0o644
+            t.addfile(ti, io.BytesIO(data))
+    return buf.getvalue()
+
+
+# ============================================================ Xbox 360 (Aurora FTP)
+
+def x360_pull(ip, title, xuid, files, name, device, force=True):
+    """Aurora can't upload big binary files itself, so the script asks the hub to
+    fetch them from the console's built-in FTP server."""
+    if not re.match(r"^\d{1,3}(\.\d{1,3}){3}$", ip):
+        raise ValueError("bad console IP")
+    if not re.match(r"^[0-9A-Fa-f]{8}$", title) or not re.match(r"^[0-9A-Fa-f]{16}$", xuid):
+        raise ValueError("bad title or profile id")
+    title, xuid = title.upper(), xuid.upper()
+    remote_dir = f"/Hdd1/Content/{xuid}/{title}/00000001"
+    got = []
+    ftp = ftplib.FTP()
+    ftp.connect(ip, int(CONFIG["x360_ftp_port"]), timeout=20)
+    try:
+        ftp.login(CONFIG["x360_ftp_user"], CONFIG["x360_ftp_pass"])
+        ftp.cwd(remote_dir)
+        wanted = [f for f in files if f and "/" not in f and "\\" not in f and ".." not in f]
+        if not wanted:
+            wanted = [n for n in ftp.nlst() if n not in (".", "..")]
+        for fname in wanted:
+            bio = io.BytesIO()
+            ftp.retrbinary(f"RETR {fname}", bio.write)
+            got.append((f"00000001/{fname}", bio.getvalue()))
+    finally:
+        try:
+            ftp.quit()
+        except Exception:
+            ftp.close()
+    if not got:
+        raise ValueError("no save files found on the console")
+    if not name:
+        for _, data in got:
+            t, _ = stfs_title(data)
+            if t:
+                name = t
+                break
+    return store_save("x360", title, build_tar(got), name or title, device, {"xuid": xuid}, check_conflict=not force)
+
+
+# ============================================================ web page
+
+CSS = """
+:root{--bg:#0e1014;--s1:#161a20;--s2:#1e232b;--b:#272d37;--t:#eceff4;--m:#8b93a1;--f:#5c6370;--a:#5b8cff;--g:#34d399}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:16px/1.45 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+a{color:inherit;text-decoration:none}.wrap{max-width:1080px;margin:0 auto;padding:28px 24px 60px}
+header{display:flex;align-items:center;gap:14px;margin-bottom:26px}
+.logo{width:44px;height:44px;border-radius:13px;background:var(--a);display:grid;place-items:center}
+h1{font-size:28px;margin:0;font-weight:700;letter-spacing:-.01em}.sub{color:var(--f);font-weight:500;font-size:16px}
+.pill{margin-left:auto;display:flex;align-items:center;gap:10px;background:var(--s1);border:1px solid var(--b);padding:8px 14px;border-radius:99px;font-size:14px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--g)}
+.live{animation:pulse 1.6s ease-in-out infinite}@keyframes pulse{0%,100%{box-shadow:0 0 0 0 #34d39988}50%{box-shadow:0 0 0 6px #34d39900}}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:22px}
+.stat{background:var(--s1);border:1px solid var(--b);border-radius:16px;padding:16px 18px}
+.stat b{display:block;font-size:26px}.stat span{color:var(--m);font-size:14px}
+.tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
+.tab{padding:7px 14px;border-radius:99px;background:var(--s1);border:1px solid var(--b);color:var(--m);font-size:14px;cursor:pointer}
+.tab.on{background:var(--a);border-color:var(--a);color:#fff}
+.list{display:flex;flex-direction:column;gap:8px}
+.row{display:flex;align-items:center;gap:16px;background:var(--s1);border:1px solid var(--b);border-radius:16px;padding:14px 16px}
+.row:hover{background:var(--s2)}
+.tile{width:48px;height:48px;border-radius:12px;display:grid;place-items:center;font-weight:700;flex:none}
+.name{font-weight:600}.meta{color:var(--m);font-size:14px}
+.badge{font-size:12px;font-weight:600;padding:3px 9px;border-radius:99px;background:color-mix(in srgb,var(--c) 18%,transparent);color:var(--c)}
+.grow{flex:1;min-width:0}.trunc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btn{padding:9px 14px;border-radius:12px;background:var(--s2);border:1px solid var(--b);font-weight:600;font-size:14px;white-space:nowrap}
+.btn.p{background:var(--a);border-color:var(--a);color:#fff}
+.empty{background:var(--s1);border:1px dashed var(--b);border-radius:16px;padding:40px;text-align:center;color:var(--m)}
+.card{background:var(--s1);border:1px solid var(--b);border-radius:18px;padding:22px}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:12px 10px;border-bottom:1px solid var(--b)}th{color:var(--f);font-size:12px;letter-spacing:.06em;font-weight:600}
+.back{color:var(--m);font-size:14px;display:inline-block;margin-bottom:14px}
+code{background:var(--s2);padding:2px 7px;border-radius:7px;font-size:14px}
+@media(max-width:640px){.stats{grid-template-columns:1fr 1fr}.hide-sm{display:none}}
+"""
+
+LOGO_SVG = ('<svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="#fff" stroke-width="2.6" '
+            'stroke-linecap="round"><path d="M5 9h15l-4-4M21 17H6l4 4"/></svg>')
+
+TILE_COLORS = ["#34456b", "#4a3a6b", "#2c5a4e", "#6a4a36", "#325a6b", "#5c3a55", "#4f5a2f"]
+
+
+def tile_color(gid):
+    h = 5381
+    for ch in gid:
+        h = (h * 33 + ord(ch)) & 0xFFFFFFFF
+    return TILE_COLORS[h % len(TILE_COLORS)]
+
+
+def initials(name):
+    words = [w for w in re.split(r"[^A-Za-z0-9']+", name) if w and w.lower() not in ("the", "of")]
+    return "".join(w[0].upper() for w in words[:2]) or "?"
+
+
+def tile_html(platform, game, name, size=48, radius=12, font=16):
+    if os.path.exists(icon_path(platform, game)):
+        return (f'<img class="tile" src="/api/icon/{quote(platform)}/{quote(game)}" alt="" '
+                f'style="width:{size}px;height:{size}px;border-radius:{radius}px;object-fit:cover">')
+    return (f'<div class="tile" style="width:{size}px;height:{size}px;border-radius:{radius}px;font-size:{font}px;'
+            f'background:{tile_color(game)}">{html.escape(initials(name))}</div>')
+
+
+def ago(t):
+    d = max(0, int(time.time()) - int(t))
+    if d < 60:
+        return "just now"
+    if d < 3600:
+        return f"{d // 60} min ago"
+    if d < 86400:
+        return f"{d // 3600} h ago"
+    if d < 86400 * 7:
+        n = d // 86400
+        return f"{n} day{'s' if n != 1 else ''} ago"
+    return time.strftime("%b %d, %Y", time.localtime(t))
+
+
+def page(title, body, addr):
+    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect width='26' height='26' rx='7' fill='%235b8cff'/%3E%3Cpath d='M5 9h15l-4-4M21 17H6l4 4' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>{CSS}</style></head><body><div class="wrap">
+<header><div class="logo">{LOGO_SVG}</div><h1>SaveRelay <span class="sub">Hub</span></h1>
+<nav style="display:flex;gap:6px;margin-left:18px"><a class="tab" href="/">Saves</a><a class="tab" href="/stats">Play time</a></nav>
+<div class="pill"><span class="dot"></span>Running at {html.escape(addr)}</div></header>
+{body}</div></body></html>"""
+
+
+def played(g):
+    st = load_stats().get(f"{g['platform']}/{g['game']}")
+    return f" &middot; {fmt_duration(st['total'])} played" if st and st["total"] >= 60 else ""
+
+
+def waiting(g):
+    meta = load_meta(g["platform"], g["game"])
+    devs = load_devices()
+    who = [devs.get(d, {}).get("label", d) for d, v in meta.get("inbox", {}).items() if v == g["latest"]["id"]]
+    if not who:
+        return ""
+    return f' &middot; <span style="color:#5b8cff">waiting on {html.escape(", ".join(who))}</span>'
+
+
+def now_playing_html():
+    items = now_playing_list()
+    if not items:
+        return ""
+    cards = []
+    for e in items:
+        mins = max(0, int(time.time()) - e["start"])
+        cards.append(f"""<a class="row" href="/game/{quote(e['platform'])}/{quote(e['game'])}" style="border-color:#34d39955;background:linear-gradient(90deg,#34d39914,var(--s1) 60%)">
+{tile_html(e['platform'], e['game'], e['name'], 56, 14, 18)}
+<div class="grow"><div class="meta" style="color:#34d399;font-weight:600;display:flex;align-items:center;gap:8px">
+<span class="dot live"></span>NOW PLAYING ON {html.escape(e['label'].upper())}</div>
+<div class="name trunc" style="font-size:18px;margin-top:2px">{html.escape(e['name'])}</div></div>
+<div style="text-align:right"><b>{fmt_duration(mins) if mins >= 60 else "just started"}</b><div class="meta">so far</div></div></a>""")
+    return '<div class="list" style="margin-bottom:22px">' + "".join(cards) + "</div>"
+
+
+def render_index(addr):
+    games = sorted(all_games(), key=lambda g: -g["latest"]["time"])
+    platforms = sorted({g["platform"] for g in games})
+    devices = {g["latest"]["device"] for g in games}
+    total = sum(g["version_count"] for g in games)
+    stats = (f'<div class="stats"><div class="stat"><b>{len(games)}</b><span>games backed up</span></div>'
+             f'<div class="stat"><b>{total}</b><span>save versions kept</span></div>'
+             f'<div class="stat"><b>{len(devices)}</b><span>devices synced</span></div></div>')
+    tabs = '<div class="tabs"><span class="tab on" data-p="all">All</span>' + "".join(
+        f'<span class="tab" data-p="{p}">{html.escape(PLATFORMS.get(p, (p, ""))[0])}</span>' for p in platforms) + "</div>"
+    rows = []
+    for g in games:
+        pname, pcol = PLATFORMS.get(g["platform"], (g["platform"], "#94a3b8"))
+        l = g["latest"]
+        link = f"/game/{quote(g['platform'])}/{quote(g['game'])}"
+        rows.append(f"""<a class="row" data-p="{g['platform']}" href="{link}">
+{tile_html(g['platform'], g['game'], g['name'])}
+<div class="grow"><div class="name trunc">{html.escape(g['name'])}</div>
+<div class="meta">v{l['id']} &middot; {ago(l['time'])} from {html.escape(l['device'])}{played(g)}{waiting(g)}</div></div>
+<span class="badge" style="--c:{pcol}">{html.escape(pname)}</span>
+<span class="btn hide-sm">History</span></a>""")
+    if rows:
+        listing = '<div class="list">' + "".join(rows) + "</div>"
+    else:
+        listing = ('<div class="empty"><b>No saves yet.</b><br>Open SaveRelay on a console or your Android '
+                   f'device and upload a save. Use hub address <code>{html.escape(addr)}</code>.</div>')
+    devs = load_devices()
+    dev_rows = "".join(
+        f'<div class="row" style="padding:10px 14px"><div class="grow"><div class="name">{html.escape(i.get("label", n))}</div>'
+        f'<div class="meta">{html.escape(n)} &middot; plays {", ".join(html.escape(PLATFORMS.get(p, (p, ""))[0]) for p in i.get("platforms", []))}</div></div>'
+        f'<span class="meta">seen {ago(i.get("seen", 0))}</span></div>' for n, i in sorted(devs.items(), key=lambda kv: -kv[1].get("seen", 0)))
+    cemu_val = html.escape(CONFIG.get("pc_cemu_mlc", ""))
+    cemu_ok = pc_cemu_saves_dir()
+    cemu_state = ('<span class="badge" style="--c:#34d399">connected</span>' if cemu_ok else
+                  ('<span class="badge" style="--c:#f87171">folder not found</span>' if cemu_val else ""))
+    settings = f"""<h2 style="font-size:20px;margin:34px 0 12px">Got a save from a friend?</h2>
+<div class="card" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div class="grow meta">Import a <code>.saverelay</code> file.
+It's added as a new version named "From ...". Then send it to your device from the game's page.</div>
+<label class="btn p" style="cursor:pointer">Choose file<input type="file" accept=".saverelay" id="imp" hidden></label>
+<span id="impmsg" class="meta"></span></div>
+<script>document.getElementById('imp').onchange=async e=>{{const f=e.target.files[0];if(!f)return;
+const m=document.getElementById('impmsg');m.textContent='Importing...';
+const r=await fetch('/api/import',{{method:'POST',body:await f.arrayBuffer()}});const t=await r.text();
+if(t.startsWith('OK ')){{const p=t.slice(3).trim().split('/');location.href='/game/'+p[0]+'/'+p[1]}}else m.textContent=t.replace('ERR ','')}}</script>
+<h2 style="font-size:20px;margin:34px 0 12px">Devices</h2>
+<div class="list">{dev_rows or '<div class="empty">No devices yet. Open SaveRelay on a console or phone.</div>'}</div>
+<h2 style="font-size:20px;margin:34px 0 12px">Cemu on this PC</h2>
+<form class="card" method="post" action="/settings">
+<div class="meta" style="margin-bottom:10px">Paste your Cemu folder (the one with <code>mlc01</code> inside). Then your Wii U and Thor can choose
+<b>Send to: Cemu on this PC</b> and the save goes straight into Cemu. Your old Cemu save is backed up first. {cemu_state}</div>
+<div style="display:flex;gap:10px"><input name="pc_cemu_mlc" value="{cemu_val}" placeholder="C:\\Users\\you\\AppData\\Roaming\\Cemu"
+style="flex:1;background:var(--s2);border:1px solid var(--b);border-radius:12px;padding:11px 14px;color:var(--t);font:inherit">
+<button class="btn p" style="cursor:pointer">Save</button></div></form>"""
+    script = """<script>document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
+document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
+document.querySelectorAll('.row[data-p]').forEach(r=>r.style.display=(t.dataset.p=='all'||r.dataset.p==t.dataset.p)?'':'none')});
+setTimeout(()=>{if(!document.activeElement||document.activeElement.tagName!=='INPUT')location.reload()},20000)</script>"""
+    return page("SaveRelay Hub", now_playing_html() + stats + tabs + listing + settings + script, addr)
+
+
+def render_game(platform, game, addr, notice=""):
+    meta = load_meta(platform, game)
+    dests = [("", "Just make it the latest")] + [(n, l) for n, l, _, _ in destinations(platform)]
+    opts = "".join(f'<option value="{html.escape(n)}">{html.escape(l)}</option>' for n, l in dests)
+    pname, pcol = PLATFORMS.get(platform, (platform, "#94a3b8"))
+    rows = []
+    for v in reversed(meta["versions"]):
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(v["time"]))
+        dl = f"/api/save/{quote(platform)}/{quote(game)}/{v['id']}"
+        latest = ' <span class="badge" style="--c:#34d399">latest</span>' if v is meta["versions"][-1] else ""
+        lab = v.get("label", "")
+        name_form = (f"<form method='post' action='/label/{quote(platform)}/{quote(game)}/{v['id']}' style='margin-top:6px'>"
+                     f"<input name='text' value='{html.escape(lab, quote=True)}' placeholder='Name this save...' maxlength='60' "
+                     f"style='background:transparent;border:1px dashed var(--b);border-radius:8px;padding:4px 8px;color:"
+                     f"{'#fbbf24' if lab else 'var(--m)'};font:inherit;font-size:13px;width:180px'></form>")
+        share = f"/api/share/{quote(platform)}/{quote(game)}/{v['id']}"
+        rows.append(f"<tr><td><b>v{v['id']}</b>{latest}{name_form}</td><td>{when}<div class='meta'>{ago(v['time'])}</div></td>"
+                    f"<td class='hide-sm'>{html.escape(v['device'])}</td><td class='hide-sm'>{v.get('files', '?')} file{'' if v.get('files') == 1 else 's'}, "
+                    f"{v['size'] / 1024:.0f} KB</td><td style='white-space:nowrap'>"
+                    f"<form method='post' action='/send/{quote(platform)}/{quote(game)}/{v['id']}' style='display:inline-flex;gap:6px'>"
+                    f"<select name='target' class='btn' style='color:var(--t)'>{opts}</select>"
+                    f"<button class='btn p' style='cursor:pointer'>Send</button></form> "
+                    f"<a class='btn' href='{dl}' title='Download .tar'>&darr;</a> "
+                    f"<a class='btn' href='{share}' title='Share file for a friend'>Share</a></td></tr>")
+    note = f'<div class="card" style="border-color:#34d399;margin-bottom:14px">{html.escape(notice)}</div>' if notice else ""
+    body = note + f"""<a class="back" href="/">&larr; All saves</a>
+<div class="card"><div style="display:flex;gap:16px;align-items:center;margin-bottom:18px">
+{tile_html(platform, game, meta['name'], 64, 16, 22)}
+<div class="grow"><div class="name" style="font-size:22px">{html.escape(meta['name'])}</div>
+<div class="meta">{html.escape(game)} &nbsp; <span class="badge" style="--c:{pcol}">{html.escape(pname)}</span></div></div></div>
+<table><tr><th>VERSION</th><th>UPLOADED</th><th class="hide-sm">FROM</th><th class="hide-sm">SIZE</th><th></th></tr>
+{''.join(rows) or '<tr><td colspan=5>No versions.</td></tr>'}</table>
+<p class="meta" style="margin-top:16px"><b>Name a save</b> (like "before final boss") by typing under its version and pressing Enter.
+Named saves are kept forever. <b>Share</b> makes a file a friend can import into their own hub.<br><b>Roll back or send:</b> pick where a version should go and press Send.
+It becomes the latest version and that device sees it as "Sent to you". The hub keeps the last {KEEP_VERSIONS} versions.</p></div>"""
+    return page(f"{meta['name']} - SaveRelay Hub", body, addr)
+
+
+def weekly_recap():
+    """This week at a glance: play time, most played, saves synced."""
+    now = int(time.time())
+    week = now - 7 * 86400
+    names = {(g["platform"], g["game"]): g["name"] for g in all_games()}
+    per_game, total, sessions = {}, 0, 0
+    for key, g in load_stats().items():
+        plat, _, game = key.partition("/")
+        for x in g["sessions"]:
+            if x["start"] + x["seconds"] >= week:
+                per_game[(plat, game)] = per_game.get((plat, game), 0) + x["seconds"]
+                total += x["seconds"]
+                sessions += 1
+    uploads = sum(1 for g in all_games() for v in load_meta(g["platform"], g["game"])["versions"] if v["time"] >= week)
+    if not total and not uploads:
+        return ""
+    top = max(per_game.items(), key=lambda kv: kv[1]) if per_game else None
+    top_html = ""
+    if top:
+        (plat, game), secs = top
+        name = names.get((plat, game), game)
+        top_html = (f'<div style="display:flex;gap:12px;align-items:center">{tile_html(plat, game, name, 44, 11, 15)}'
+                    f'<div><div class="meta">Most played</div><b>{html.escape(name)}</b></div></div>')
+    # milestones: crossing 10 / 25 / 50 / 100 hours in a game
+    badges = []
+    for key, g in load_stats().items():
+        plat, _, game = key.partition("/")
+        for h in (100, 50, 25, 10):
+            if g["total"] >= h * 3600:
+                badges.append(f'<span class="badge" style="--c:#fbbf24">{h} h in {html.escape(names.get((plat, game), game))}</span>')
+                break
+    return f"""<div class="card" style="margin-bottom:22px;background:linear-gradient(135deg,#5b8cff22,var(--s1) 55%)">
+<div class="meta" style="font-weight:600;letter-spacing:.06em;margin-bottom:12px">THIS WEEK</div>
+<div style="display:flex;gap:36px;flex-wrap:wrap;align-items:center">
+<div><b style="font-size:26px">{fmt_duration(total) if total else "0 min"}</b><div class="meta">played</div></div>
+<div><b style="font-size:26px">{sessions}</b><div class="meta">session{'s' if sessions != 1 else ''}</div></div>
+<div><b style="font-size:26px">{uploads}</b><div class="meta">save{'s' if uploads != 1 else ''} synced</div></div>
+{top_html}</div>
+{('<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">' + "".join(badges[:6]) + "</div>") if badges else ""}</div>"""
+
+
+def render_stats(addr):
+    st = load_stats()
+    names = {(g["platform"], g["game"]): g["name"] for g in all_games()}
+    games = []
+    for key, g in st.items():
+        plat, _, game = key.partition("/")
+        last = max((x["start"] + x["seconds"] for x in g["sessions"]), default=0)
+        games.append((g["total"], plat, game, names.get((plat, game), game), len(g["sessions"]), last))
+    games.sort(reverse=True)
+    total = sum(g[0] for g in games)
+    top = games[0][0] if games else 1
+    bars = []
+    for secs, plat, game, name, n, last in games[:25]:
+        pname, pcol = PLATFORMS.get(plat, (plat, "#94a3b8"))
+        pct = max(3, int(100 * secs / top))
+        bars.append(f"""<a class="row" href="/game/{quote(plat)}/{quote(game)}">{tile_html(plat, game, name, 44, 11, 15)}
+<div class="grow"><div style="display:flex;justify-content:space-between;gap:10px"><span class="name trunc">{html.escape(name)}</span>
+<b style="white-space:nowrap">{fmt_duration(secs)}</b></div>
+<div style="height:8px;border-radius:4px;background:var(--s2);margin:8px 0 6px"><div style="height:8px;border-radius:4px;width:{pct}%;background:{pcol}"></div></div>
+<div class="meta">{n} session{'s' if n != 1 else ''} &middot; last played {ago(last)} &middot; {html.escape(pname)}</div></div></a>""")
+    # recent activity: play sessions + uploads, newest first
+    events = []
+    for key, g in st.items():
+        plat, _, game = key.partition("/")
+        for x in g["sessions"]:
+            events.append((x["start"] + x["seconds"], f"Played <b>{html.escape(names.get((plat, game), game))}</b> for {fmt_duration(x['seconds'])}", x["device"]))
+    for g in all_games():
+        for v in load_meta(g["platform"], g["game"])["versions"]:
+            what = f"Uploaded <b>{html.escape(g['name'])}</b> v{v['id']}"
+            if v.get("label"):
+                what += f' <span style="color:#fbbf24">"{html.escape(v["label"])}"</span>'
+            events.append((v["time"], what, v["device"]))
+    events.sort(reverse=True)
+    feed = "".join(f'<div class="row" style="padding:10px 14px"><div class="grow">{w}</div>'
+                   f'<span class="meta" style="white-space:nowrap">{html.escape(d)} &middot; {ago(t)}</span></div>' for t, w, d in events[:20])
+    body = now_playing_html() + weekly_recap() + f"""<div class="stats"><div class="stat"><b>{fmt_duration(total) if total else "0 h"}</b><span>played in total</span></div>
+<div class="stat"><b>{len(games)}</b><span>games tracked</span></div>
+<div class="stat"><b>{sum(g[4] for g in games)}</b><span>play sessions</span></div></div>
+<h2 style="font-size:20px;margin:6px 0 12px">Most played</h2>
+<div class="list">{''.join(bars) or '<div class="empty">No play time yet. Install the SaveRelay auto-backup plugin on your Wii U and it records how long you play.</div>'}</div>
+<h2 style="font-size:20px;margin:34px 0 12px">Recent activity</h2><div class="list">{feed or '<div class="empty">Nothing yet.</div>'}</div>"""
+    return page("Play time - SaveRelay Hub", body, addr)
+
+
+# ============================================================ HTTP
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = f"SaveRelayHub/{HUB_VERSION}"
+    protocol_version = "HTTP/1.0"     # simplest possible for console clients
+
+    def log_message(self, fmt, *args):
+        print(f"  [{self.client_address[0]}] {fmt % args}")
+
+    def send(self, code, body, ctype="text/plain; charset=utf-8", extra=None):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def err(self, code, msg):
+        return self.send(code, f"ERR {msg}\n")
+
+    def parts(self):
+        u = urlparse(self.path)
+        return [x for x in u.path.split("/") if x], parse_qs(u.query)
+
+    def ids_ok(self, *ids):
+        if all(ID_RE.match(i) for i in ids):
+            return True
+        self.err(400, "bad id")
+        return False
+
+    @property
+    def addr(self):
+        return f"{self.server.public_ip}:{self.server.server_port}"
+
+    def do_GET(self):
+        p, q = self.parts()
+        qv = lambda k, d="": q.get(k, [d])[0]
+        version = int(qv("version")) if qv("version").isdigit() else None
+
+        if not p:
+            return self.send(200, render_index(self.addr), "text/html; charset=utf-8")
+        if p == ["stats"]:
+            return self.send(200, render_stats(self.addr), "text/html; charset=utf-8")
+        if p[0] == "game" and len(p) == 3 and self.ids_ok(p[1], p[2]):
+            return self.send(200, render_game(p[1], p[2], self.addr), "text/html; charset=utf-8")
+        if p[0] != "api":
+            return self.err(404, "not found")
+        p = p[1:]
+
+        if p == ["ping"]:
+            return self.send(200, f"SAVERELAY {API_VERSION}\n")
+        if p == ["games"]:
+            return self.send(200, json.dumps(all_games()), "application/json")
+
+        # text list for consoles:  game|name|version|time|size|device|hash|sent_to_you|your_last_synced_hash
+        if len(p) == 2 and p[0] == "list" and self.ids_ok(p[1]):
+            me = qv("device")
+            lines = []
+            for game, meta in list_platform(p[1]):
+                l = meta["versions"][-1]
+                name = meta["name"].replace("|", "/").replace("\n", " ")
+                mine = "1" if me and meta.get("inbox", {}).get(me) == l["id"] else "0"
+                base = meta.get("synced", {}).get(me, {}).get("hash", "") if me else ""
+                lines.append(f"{game}|{name}|{l['id']}|{l['time']}|{l['size']}|{l['device']}|{l.get('hash', '')}|{mine}|{base}")
+            return self.send(200, "".join(x + "\n" for x in lines))
+
+        # apps say hello:  /api/hello?device=ayn-thor&platforms=wiiu,gc&label=Ayn%20Thor
+        if p == ["hello"]:
+            dev = qv("device")
+            if not ID_RE.match(dev or "-bad-"):
+                return self.err(400, "bad device name")
+            plats = [x for x in qv("platforms").split(",") if ID_RE.match(x)]
+            register_device(dev, plats, qv("label")[:40])
+            return self.send(200, f"SAVERELAY {API_VERSION}\n")
+
+        # version history as text (newest first):  id|time|device|size|label
+        if len(p) == 3 and p[0] == "history" and self.ids_ok(p[1], p[2]):
+            meta = load_meta(p[1], p[2])
+            return self.send(200, "".join(
+                f"{v['id']}|{v['time']}|{v['device']}|{v['size']}|{v.get('label', '').replace('|', '/')}\n"
+                for v in reversed(meta["versions"])))
+
+        # the game's real icon (from the save itself), PNG
+        if len(p) == 3 and p[0] == "icon" and self.ids_ok(p[1], p[2]):
+            ip = icon_path(p[1], p[2])
+            if not os.path.exists(ip):
+                return self.err(404, "no icon")
+            with open(ip, "rb") as f:
+                return self.send(200, f.read(), "image/png", {"Cache-Control": "max-age=3600"})
+
+        # name a version:  /api/label/wiiu/<game>/<version>?text=before%20final%20boss  (empty text clears)
+        if len(p) == 4 and p[0] == "label" and self.ids_ok(p[1], p[2]) and p[3].isdigit():
+            with lock:
+                meta = load_meta(p[1], p[2])
+                v = next((v for v in meta["versions"] if v["id"] == int(p[3])), None)
+                if not v:
+                    return self.err(404, "no such version")
+                text = qv("text").strip()[:60]
+                if text:
+                    v["label"] = text
+                else:
+                    v.pop("label", None)
+                save_meta(p[1], p[2], meta)
+            return self.send(200, "OK\n")
+
+        # now playing:  /api/nowplaying?device=wiiu&platform=wiiu&game=<id>&start=<unix>   (&stop=1 to clear)
+        # with no device: list of what's playing,  device|label|platform|game|name|start
+        if p == ["nowplaying"]:
+            dev = qv("device")
+            if not dev:
+                return self.send(200, "".join(
+                    f"{e['device']}|{e['label']}|{e['platform']}|{e['game']}|{e['name'].replace('|', '/')}|{e['start']}\n"
+                    for e in now_playing_list()))
+            if not ID_RE.match(dev):
+                return self.err(400, "bad device")
+            if qv("stop"):
+                NOW_PLAYING.pop(dev, None)
+            else:
+                if not (ID_RE.match(qv("platform", "-")) and ID_RE.match(qv("game", "-"))):
+                    return self.err(400, "bad id")
+                start = int(qv("start")) if qv("start").isdigit() else int(time.time())
+                NOW_PLAYING[dev] = {"platform": qv("platform"), "game": qv("game"), "start": start,
+                                    "name": qv("name")[:100]}
+            return self.send(200, "OK\n")
+
+        # play time:  /api/playtime?platform=wiiu&game=...&device=wiiu&start=<unix>&seconds=1234
+        if p == ["playtime"]:
+            NOW_PLAYING.pop(qv("device"), None)   # the session is over
+            if not (ID_RE.match(qv("platform", "-")) and ID_RE.match(qv("game", "-")) and ID_RE.match(qv("device", "-"))):
+                return self.err(400, "bad id")
+            try:
+                add_playtime(qv("platform"), qv("game"), qv("device"), int(qv("start")), int(qv("seconds")))
+            except ValueError:
+                return self.err(400, "bad numbers")
+            return self.send(200, "OK\n")
+
+        # play time per game as text:  platform|game|total_seconds|sessions|last_played
+        if p == ["stats"]:
+            rows = []
+            for key, g in load_stats().items():
+                plat, _, game = key.partition("/")
+                last = max((x["start"] + x["seconds"] for x in g["sessions"]), default=0)
+                rows.append(f"{plat}|{game}|{g['total']}|{len(g['sessions'])}|{last}")
+            return self.send(200, "".join(r + "\n" for r in rows))
+
+        # a share file for a friend: a .saverelay file anyone can import into their own hub
+        if len(p) in (3, 4) and p[0] == "share" and self.ids_ok(p[1], p[2]):
+            v, data = read_version(p[1], p[2], int(p[3]) if len(p) == 4 and p[3].isdigit() else None)
+            if not v:
+                return self.err(404, "no save on hub")
+            meta = load_meta(p[1], p[2])
+            info = json.dumps({"saverelay": 1, "platform": p[1], "game": p[2], "name": meta["name"],
+                               "version": v["id"], "label": v.get("label", ""), "from": v["device"]}).encode()
+            share = build_tar([("saverelay-share.json", info), ("save.tar", data)])
+            safe = re.sub(r"[^A-Za-z0-9]+", "-", meta["name"]).strip("-")[:40] or p[2]
+            return self.send(200, share, "application/octet-stream",
+                             {"Content-Disposition": f'attachment; filename="{safe}.saverelay"'})
+
+
+
+        # where can a save go?   name|label|last_seen|kind
+        if p == ["devices"]:
+            rows = destinations(qv("platform"), qv("exclude"))
+            return self.send(200, "".join(f"{n}|{l.replace('|', '/')}|{t}|{k}\n" for n, l, t, k in rows))
+
+        # "I installed it" - clears the Sent to you flag
+        if len(p) == 4 and p[0] == "ack" and self.ids_ok(p[1], p[2], p[3]):
+            clear_inbox(p[1], p[2], p[3])
+            return self.send(200, "OK\n")
+
+        if len(p) == 3 and p[0] == "versions" and self.ids_ok(p[1], p[2]):
+            return self.send(200, json.dumps(load_meta(p[1], p[2])), "application/json")
+
+        if p[0] == "save" and len(p) in (3, 4) and self.ids_ok(p[1], p[2]):
+            if len(p) == 4:
+                if not p[3].isdigit():
+                    return self.err(400, "bad version")
+                version = int(p[3])
+            v, data = read_version(p[1], p[2], version)
+            if not v:
+                return self.err(404, "no save on hub")
+            if qv("device") and ID_RE.match(qv("device")):
+                clear_inbox(p[1], p[2], qv("device"))
+                set_synced(p[1], p[2], qv("device"), v)
+            return self.send(200, data, "application/x-tar", {
+                "X-Save-Version": str(v["id"]), "X-Save-Time": str(v["time"]),
+                "X-Save-Hash": v.get("hash", ""),
+                "Content-Disposition": f'attachment; filename="{p[2]}_v{v["id"]}.tar"'})
+
+        # list files in a save:  path|size   (used by the Aurora script)
+        if len(p) == 3 and p[0] == "files" and self.ids_ok(p[1], p[2]):
+            v, data = read_version(p[1], p[2], version)
+            if not v:
+                return self.err(404, "no save on hub")
+            extra = f"#version|{v['id']}|{v['time']}|{v.get('xuid', '')}\n"
+            return self.send(200, extra + "".join(f"{n}|{s}\n" for n, s in tar_members(data)))
+
+        # one file out of a save (used by the Aurora script)
+        if len(p) == 3 and p[0] == "file" and self.ids_ok(p[1], p[2]):
+            v, data = read_version(p[1], p[2], version)
+            if not v:
+                return self.err(404, "no save on hub")
+            one = tar_extract_one(data, qv("path"))
+            if one is None:
+                return self.err(404, "no such file in save")
+            return self.send(200, one, "application/octet-stream")
+
+        # Aurora: "please fetch my save over FTP"
+        if p == ["x360", "pull"]:
+            files = [f for f in qv("files").split(",") if f]
+            try:
+                vid, new = x360_pull(qv("ip"), qv("title"), qv("xuid"), files, qv("name"),
+                                     qv("device", "xbox360"), force=bool(qv("force")))
+            except Conflict as c:
+                l = c.latest
+                return self.send(409, f"ERR CONFLICT|{l['id']}|{l['device']}|{l['time']}\n")
+            except (OSError, ftplib.Error, ValueError, EOFError) as e:
+                return self.err(502, f"couldn't fetch from the Xbox: {e}")
+            print(f"  stored x360/{qv('title').upper()} v{vid}" + ("" if new else " (unchanged)"))
+            return self.send(200, f"OK {vid}\n")
+
+        return self.err(404, "not found")
+
+    def read_body(self, limit):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return None
+        if length <= 0 or length > limit:
+            return None
+        chunks, got = [], 0
+        while got < length:
+            c = self.rfile.read(min(1 << 16, length - got))
+            if not c:
+                return None
+            chunks.append(c)
+            got += len(c)
+        return b"".join(chunks)
+
+    def do_POST(self):
+        p, q = self.parts()
+        # import a .saverelay share file (sent as the raw request body by the hub page)
+        if p == ["api", "import"]:
+            body = self.read_body(MAX_UPLOAD)
+            if body is None:
+                return self.err(400, "bad upload")
+            try:
+                with tarfile.open(fileobj=io.BytesIO(body), mode="r:") as t:
+                    info = json.loads(t.extractfile("saverelay-share.json").read())
+                    save = t.extractfile("save.tar").read()
+                plat, game = info["platform"], info["game"]
+                if not (ID_RE.match(plat) and ID_RE.match(game)):
+                    raise ValueError("bad ids")
+                label = ("From " + str(info.get("from", "a friend")))[:60]
+                vid, _ = store_save(plat, game, save, str(info.get("name", ""))[:100], "shared", label=label)
+            except (KeyError, ValueError, tarfile.TarError, TypeError, AttributeError) as e:
+                return self.err(400, f"that isn't a SaveRelay share file ({e})")
+            return self.send(200, f"OK {plat}/{game}/{vid}\n")
+        if len(p) == 4 and p[0] == "label" and self.ids_ok(p[1], p[2]) and p[3].isdigit():
+            form = parse_qs((self.read_body(4096) or b"").decode("utf-8", "ignore"))
+            with lock:
+                meta = load_meta(p[1], p[2])
+                v = next((v for v in meta["versions"] if v["id"] == int(p[3])), None)
+                if v:
+                    text = form.get("text", [""])[0].strip()[:60]
+                    if text:
+                        v["label"] = text
+                    else:
+                        v.pop("label", None)
+                    save_meta(p[1], p[2], meta)
+            self.send_response(303)
+            self.send_header("Location", f"/game/{quote(p[1])}/{quote(p[2])}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if len(p) == 4 and p[0] == "send" and self.ids_ok(p[1], p[2]) and p[3].isdigit():
+            length = min(int(self.headers.get("Content-Length", "0") or 0), 4096)
+            form = parse_qs(self.rfile.read(length).decode("utf-8", "ignore"))
+            target = form.get("target", [""])[0]
+            v, data = read_version(p[1], p[2], int(p[3]))
+            if not v or (target and not ID_RE.match(target)):
+                return self.err(404, "no such version")
+            try:
+                vid, _ = store_save(p[1], p[2], data, "", v["device"], target="" if target == PC_CEMU else target)
+                if target == PC_CEMU and p[1] == "wiiu":
+                    apply_to_pc_cemu(p[2], data)
+                label = dict((n, l) for n, l, _, _ in destinations(p[1])).get(target, "")
+                notice = f"Version {p[3]} is now the latest (v{vid})" + (f" and was sent to {label}." if target else ".")
+            except (OSError, ValueError, tarfile.TarError) as e:
+                notice = f"Couldn't send it: {e}"
+            return self.send(200, render_game(p[1], p[2], self.addr, notice), "text/html; charset=utf-8")
+        if p == ["settings"]:
+            length = min(int(self.headers.get("Content-Length", "0") or 0), 8192)
+            form = parse_qs(self.rfile.read(length).decode("utf-8", "ignore"))
+            CONFIG["pc_cemu_mlc"] = form.get("pc_cemu_mlc", [""])[0].strip().strip('"')
+            save_config()
+            self.send_response(303)
+            self.send_header("Location", "/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if len(p) != 4 or p[0] != "api" or p[1] != "save":
+            return self.err(404, "not found")
+        if not self.ids_ok(p[2], p[3]):
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if length <= 0 or length > MAX_UPLOAD:
+            return self.err(400, "bad length")
+        chunks, got = [], 0
+        while got < length:
+            chunk = self.rfile.read(min(1 << 16, length - got))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            got += len(chunk)
+        if got != length:
+            return self.err(400, "upload cut off")
+        target = q.get("target", [""])[0]
+        if target and not ID_RE.match(target):
+            return self.err(400, "bad target")
+        data = b"".join(chunks)
+        try:
+            vid, new = store_save(p[2], p[3], data, q.get("name", [""])[0][:100],
+                                  q.get("device", [""])[0][:40], target=target if target != PC_CEMU else "",
+                                  label=q.get("label", [""])[0], check_conflict=not q.get("force", [""])[0])
+        except Conflict as c:
+            l = c.latest
+            return self.send(409, f"ERR CONFLICT|{l['id']}|{l['device']}|{l['time']}\n")
+        except ValueError as e:
+            return self.err(400, str(e))
+        print(f"  stored {p[2]}/{p[3]} v{vid}" + ("" if new else " (unchanged)") + (f" -> {target}" if target else ""))
+        if target == PC_CEMU and p[2] == "wiiu":
+            try:
+                n = apply_to_pc_cemu(p[3], data)
+                print(f"  put {n} files into Cemu on this PC")
+            except (OSError, ValueError, tarfile.TarError) as e:
+                return self.err(500, f"saved on hub, but couldn't put it in Cemu: {e}")
+        return self.send(200, f"OK {vid}\n")
+
+
+# ============================================================ discovery + main
+
+def discovery_loop(port):
+    """Answer "SAVERELAY?" broadcasts so apps can find the hub without typing an IP."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        s.bind(("", DISCOVERY_PORT))
+    except OSError as e:
+        print(f"  (auto-discovery off: {e})")
+        return
+    while True:
+        try:
+            data, addr = s.recvfrom(64)
+            if data.strip() == b"SAVERELAY?":
+                s.sendto(f"SAVERELAY {port}".encode(), addr)
+        except OSError:
+            time.sleep(1)
+
+
+def lan_ip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def save_config():
+    if CONFIG_PATH:
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(CONFIG, f, indent=2)
+
+
+def load_config(path):
+    global CONFIG_PATH
+    CONFIG_PATH = path
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            CONFIG.update(json.load(f))
+    else:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(CONFIG, f, indent=2)
+
+
+def main():
+    global DATA_DIR
+    here = os.path.dirname(os.path.abspath(__file__))
+    ap = argparse.ArgumentParser(description="SaveRelay Hub")
+    ap.add_argument("--port", type=int, default=DEFAULT_PORT)
+    ap.add_argument("--data", default=os.path.join(here, "saverelay_data"), help="where saves are stored")
+    args = ap.parse_args()
+    DATA_DIR = args.data
+    os.makedirs(DATA_DIR, exist_ok=True)
+    load_config(os.path.join(DATA_DIR, "hub_config.json"))
+
+    srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
+    srv.public_ip = lan_ip()
+    threading.Thread(target=discovery_loop, args=(args.port,), daemon=True).start()
+    ip = srv.public_ip
+    print("")
+    print("  SaveRelay Hub " + HUB_VERSION)
+    print("  ------------------------------------------------")
+    print(f"  Hub address   {ip}:{args.port}")
+    print(f"  Web page      http://{ip}:{args.port}/")
+    print(f"  Saves folder  {DATA_DIR}")
+    print("  ------------------------------------------------")
+    print("  Apps find the hub automatically. If one can't,")
+    print(f"  type in {ip}:{args.port} by hand.")
+    print("  Windows asks about the firewall the first time:")
+    print("  allow Python on Private networks.")
+    print("")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("  bye!")
+
+
+if __name__ == "__main__":
+    main()

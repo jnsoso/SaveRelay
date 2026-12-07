@@ -1,0 +1,46 @@
+// Small software renderer: anti-aliased rounded rects, circles and text into a 32-bit canvas.
+// Pure C, no console APIs, so the exact same UI can be rendered on a PC for screenshots.
+#pragma once
+#include <stdint.h>
+
+typedef struct {
+    int w, h;
+    uint32_t *px;      // 0x00RRGGBB
+} Canvas;
+
+typedef struct {
+    int off;           // offset into bits
+    int w, h;
+    int xoff, yoff;    // from pen position (top of line) to bitmap top-left
+    int adv;
+} Glyph;
+
+typedef struct {
+    int size;
+    int ascent;
+    int line_h;
+    const Glyph *glyphs;   // ASCII 32..126
+    const uint8_t *bits;
+} Font;
+
+extern const Font font_small, font_body, font_bold, font_title, font_huge;
+
+void gfx_clear(Canvas *c, uint32_t color);
+void gfx_rect(Canvas *c, int x, int y, int w, int h, uint32_t color, int alpha);
+void gfx_round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t color, int alpha);
+void gfx_round_rect_outline(Canvas *c, int x, int y, int w, int h, int r, int thick, uint32_t color, int alpha);
+void gfx_circle(Canvas *c, float cx, float cy, float r, uint32_t color, int alpha);
+void gfx_line(Canvas *c, float x0, float y0, float x1, float y1, float thick, uint32_t color, int alpha);
+
+// Text. y is the top of the line box. Returns the x after the last glyph.
+int  gfx_text(Canvas *c, const Font *f, int x, int y, const char *s, uint32_t color);
+int  gfx_text_width(const Font *f, const char *s);
+// Draw text cut to max_w pixels, adding "..." if it doesn't fit.
+void gfx_text_fit(Canvas *c, const Font *f, int x, int y, int max_w, const char *s, uint32_t color);
+void gfx_text_center(Canvas *c, const Font *f, int cx, int y, const char *s, uint32_t color);
+void gfx_text_right(Canvas *c, const Font *f, int rx, int y, const char *s, uint32_t color);
+// Word-wrapped text. Returns the height used.
+int  gfx_text_wrap(Canvas *c, const Font *f, int x, int y, int max_w, const char *s, uint32_t color);
+
+// Downscale a canvas into another (box filter) - used for the GamePad screen.
+void gfx_downscale(const Canvas *src, Canvas *dst);

@@ -1,0 +1,89 @@
+// SaveRelay UI - draws every screen into a 1280x720 canvas. No console APIs in here.
+#pragma once
+#include "gfx.h"
+#include "saves.h"
+
+#define UI_W 1280
+#define UI_H 720
+
+typedef enum { VIEW_LIST, VIEW_CONFIRM, VIEW_BUSY, VIEW_MESSAGE, VIEW_SETTINGS, VIEW_SENDTO, VIEW_HISTORY } View;
+
+typedef enum { HUB_CHECKING, HUB_ONLINE, HUB_OFFLINE, HUB_NOT_SET } HubState;
+
+typedef enum { ACT_NONE, ACT_UPLOAD, ACT_DOWNLOAD, ACT_BACKUP_ALL, ACT_FORCE_UPLOAD } Action;
+
+typedef struct {
+    Game    *games;
+    int      count;
+    int      sel;
+    int      scroll;
+    long     now;            // unix time, for "3 h ago"
+    unsigned frame;          // animation counter
+
+    HubState hub_state;
+    char     hub_addr[64];   // "192.168.1.20:8642"
+
+    View     view;
+
+    // confirm dialog
+    Action   pending;
+    char     dlg_title[80];
+    char     dlg_body[600];
+    char     dlg_ok[40];
+
+    // busy
+    char     busy_text[120];
+    int      busy_progress;  // 0..100, -1 = unknown
+
+    // message
+    int      msg_ok;
+    char     msg_title[80];
+    char     msg_body[600];
+
+    // settings
+    char     edit_digits[17];  // 12 IP digits + 4 port digits, e.g. "1921680010208642"
+    int      edit_cursor;      // 0..15
+
+    // "Send to" picker (index 0 = keep on hub only)
+    int      dest_count;
+    int      dest_sel;
+    char     dest_id[8][41];
+    char     dest_label[8][48];
+    char     dest_kind[8][8];     // "hub", "device", "pc"
+
+    // version history of the selected game (newest first)
+    int      hist_count;
+    int      hist_sel;
+    int      hist_id[12];
+    long     hist_time[12];
+    char     hist_dev[12][41];
+    char     hist_label[12][61];
+    int      pending_version;     // 0 = latest
+
+    // toast
+    char     toast[120];
+    int      toast_ok;
+    int      toast_frames;
+
+    const char *version;
+    const char *device_label;  // "Wii U"
+} App;
+
+// colours (exported so the app can reuse them)
+#define C_BG       0x0E1014
+#define C_SURFACE  0x161A20
+#define C_SURFACE2 0x1E232B
+#define C_BORDER   0x272D37
+#define C_TEXT     0xECEFF4
+#define C_MUTED    0x8B93A1
+#define C_FAINT    0x5C6370
+#define C_ACCENT   0x5B8CFF
+#define C_GREEN    0x34D399
+#define C_AMBER    0xFBBF24
+#define C_RED      0xF87171
+
+typedef enum { ST_LOCAL_ONLY, ST_IN_SYNC, ST_HUB_NEWER, ST_LOCAL_NEWER, ST_SENT_TO_YOU, ST_CONFLICT } SyncState;
+SyncState ui_sync_state(const Game *g);
+
+void ui_draw(Canvas *c, App *a);
+void ui_format_ago(long now, long t, char *out, size_t sz);

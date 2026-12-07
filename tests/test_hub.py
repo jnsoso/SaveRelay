@@ -1,0 +1,357 @@
+"""
+End-to-end tests for the SaveRelay Hub. Starts a real hub on a free port with a
+temporary data folder and talks to it over HTTP, the same way the apps do.
+
+    python -m unittest discover -s tests -v
+"""
+import ftplib
+import io
+import json
+import os
+import shutil
+import socket
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "hub"))
+import saverelay_hub as hub  # noqa: E402
+
+WW = "0005000010143500"   # an example Wii U title id
+
+
+def make_tar(files):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as t:
+        for path, data in files:
+            ti = tarfile.TarInfo(path)
+            ti.size = len(data)
+            t.addfile(ti, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def tga(w=4, h=4):
+    hdr = bytes([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, w, 0, h, 0, 32, 8])
+    return hdr + bytes([10, 20, 30, 255]) * (w * h)
+
+
+class FakeAuroraFTP(threading.Thread):
+    """Just enough of an FTP server to stand in for Aurora's."""
+    daemon = True
+
+    def __init__(self, files):
+        super().__init__()
+        self.files = files
+        self.sock = socket.socket()
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(5)
+        self.port = self.sock.getsockname()[1]
+
+    def run(self):
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.handle, args=(c,), daemon=True).start()
+
+    def handle(self, c):
+        f = c.makefile("rwb")
+
+        def w(s):
+            f.write((s + "\r\n").encode())
+            f.flush()
+        w("220 hi")
+        ds = None
+        while True:
+            line = f.readline().decode().strip()
+            if not line:
+                break
+            cmd, _, arg = line.partition(" ")
+            cmd = cmd.upper()
+            if cmd == "USER":
+                w("331 pw")
+            elif cmd == "PASS":
+                w("230 ok")
+            elif cmd == "TYPE":
+                w("200 ok")
+            elif cmd == "CWD":
+                w("250 ok" if arg.endswith("/00000001") else "550 no")
+            elif cmd == "PASV":
+                ds = socket.socket()
+                ds.bind(("127.0.0.1", 0))
+                ds.listen(1)
+                p = ds.getsockname()[1]
+                w(f"227 Entering Passive Mode (127,0,0,1,{p >> 8},{p & 255})")
+            elif cmd in ("RETR", "NLST"):
+                data = self.files.get(arg) if cmd == "RETR" else "\r\n".join(self.files).encode()
+                if data is None:
+                    w("550 nf")
+                    continue
+                w("150 go")
+                d, _ = ds.accept()
+                d.sendall(data)
+                d.close()
+                ds.close()
+                w("226 done")
+            elif cmd == "QUIT":
+                w("221 bye")
+                break
+            else:
+                w("502 no")
+        c.close()
+
+
+class HubTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="saverelay-test-")
+        hub.DATA_DIR = os.path.join(cls.tmp, "data")
+        os.makedirs(hub.DATA_DIR)
+        hub.load_config(os.path.join(hub.DATA_DIR, "hub_config.json"))
+        hub.Handler.log_message = lambda *a: None      # keep test output clean
+        hub.print = lambda *a, **k: None
+        cls.srv = hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Handler)
+        cls.srv.public_ip = "127.0.0.1"
+        cls.base = f"http://127.0.0.1:{cls.srv.server_port}"
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    # ---------------------------------------------------------- helpers
+    def get(self, path):
+        with urllib.request.urlopen(self.base + path) as r:
+            return r.read()
+
+    def get_err(self, path):
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.get(path)
+        return cm.exception.code, cm.exception.read().decode()
+
+    def post(self, path, data):
+        req = urllib.request.Request(self.base + path, data=data, method="POST")
+        with urllib.request.urlopen(req) as r:
+            return r.read().decode()
+
+    def upload(self, platform, game, files, **q):
+        return self.post(f"/api/save/{platform}/{game}?" + urllib.parse.urlencode(q), make_tar(files))
+
+    def lines(self, path):
+        return [l.split("|") for l in self.get(path).decode().splitlines() if l]
+
+    # ---------------------------------------------------------- tests
+    def test_ping(self):
+        self.assertTrue(self.get("/api/ping").startswith(b"SAVERELAY"))
+
+    def test_upload_list_download_and_dedupe(self):
+        files = [("user/80000001/save0.dat", b"hello"), ("meta/meta.xml", b"<x/>")]
+        self.assertEqual(self.upload("wiiu", WW, files, name="Wind Waker", device="wiiu"), "OK 1\n")
+        # identical content -> same version
+        self.assertEqual(self.upload("wiiu", WW, files, name="Wind Waker", device="wiiu"), "OK 1\n")
+        row = next(r for r in self.lines("/api/list/wiiu") if r[0] == WW)
+        self.assertEqual(row[1], "Wind Waker")
+        self.assertEqual(row[2], "1")
+        data = self.get(f"/api/save/wiiu/{WW}")
+        with tarfile.open(fileobj=io.BytesIO(data)) as t:
+            self.assertIn("user/80000001/save0.dat", t.getnames())
+
+    def test_content_hash_ignores_account_folder_and_meta(self):
+        a = make_tar([("user/80000001/s.dat", b"x"), ("meta/meta.xml", b"one")])
+        b = make_tar([("user/80000002/s.dat", b"x"), ("meta/meta.xml", b"two")])
+        self.assertEqual(hub.content_hash(a, "wiiu")[0], hub.content_hash(b, "wiiu")[0])
+        c = make_tar([("user/80000001/s.dat", b"y")])
+        self.assertNotEqual(hub.content_hash(a, "wiiu")[0], hub.content_hash(c, "wiiu")[0])
+
+    def test_rejects_bad_input(self):
+        code, _ = self.get_err("/api/list/..%2Fetc")
+        self.assertEqual(code, 400)
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.post("/api/save/wiiu/game1", b"not a tar at all" * 40)
+        self.assertEqual(cm.exception.code, 400)
+        code, _ = self.get_err("/api/save/wiiu/nothinghere")
+        self.assertEqual(code, 404)
+
+    def test_send_to_and_sent_to_you(self):
+        game = "0005000010101c00"
+        self.get("/api/hello?device=ayn-thor&platforms=wiiu,gc&label=Ayn%20Thor")
+        self.get("/api/hello?device=wiiu&platforms=wiiu&label=Wii%20U")
+        dests = self.lines("/api/devices?platform=wiiu&exclude=wiiu")
+        self.assertIn("ayn-thor", [d[0] for d in dests])
+        self.upload("wiiu", game, [("user/80000001/a", b"1")], device="wiiu", target="ayn-thor")
+        mine = {r[0]: r[7] for r in self.lines("/api/list/wiiu?device=ayn-thor")}
+        self.assertEqual(mine[game], "1")
+        theirs = {r[0]: r[7] for r in self.lines("/api/list/wiiu?device=wiiu")}
+        self.assertEqual(theirs[game], "0")
+        self.get(f"/api/save/wiiu/{game}?device=ayn-thor")       # downloading clears it
+        mine = {r[0]: r[7] for r in self.lines("/api/list/wiiu?device=ayn-thor")}
+        self.assertEqual(mine[game], "0")
+
+    def test_send_to_pc_cemu_remaps_account_and_backs_up(self):
+        game = "0005000010145d00"
+        cemu = os.path.join(self.tmp, "cemu")
+        save = os.path.join(cemu, "mlc01", "usr", "save", "00050000", "10145d00", "user", "80000001")
+        os.makedirs(save)
+        with open(os.path.join(save, "slot.dat"), "wb") as f:
+            f.write(b"old")
+        hub.CONFIG["pc_cemu_mlc"] = cemu
+        try:
+            self.upload("wiiu", game, [("user/80000002/slot.dat", b"new"), ("meta/meta.xml", b"<m/>")],
+                        device="wiiu", target="pc-cemu")
+            with open(os.path.join(save, "slot.dat"), "rb") as f:
+                self.assertEqual(f.read(), b"new")
+            self.assertTrue(os.listdir(os.path.join(hub.DATA_DIR, "_pc_backups", "wiiu", game)))
+        finally:
+            hub.CONFIG["pc_cemu_mlc"] = ""
+
+    def test_conflict_when_both_devices_changed(self):
+        game = "0005000010180600"
+        files = lambda t: [("user/80000001/s", t)]
+        self.upload("wiiu", game, files(b"start"), device="wiiu")                    # Wii U v1
+        self.get(f"/api/save/wiiu/{game}?device=ayn-thor")                           # Thor takes v1
+        self.upload("wiiu", game, files(b"thor progress"), device="ayn-thor")        # Thor uploads v2
+        # The Wii U kept playing from v1 and now uploads: both changed -> 409
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.upload("wiiu", game, files(b"wiiu progress"), device="wiiu")
+        self.assertEqual(cm.exception.code, 409)
+        body = cm.exception.read().decode()
+        self.assertTrue(body.startswith("ERR CONFLICT|2|ayn-thor|"), body)
+        # The list tells the Wii U what it last synced, so it can show "Both changed"
+        row = next(r for r in self.lines("/api/list/wiiu?device=wiiu") if r[0] == game)
+        self.assertEqual(row[8], hub.content_hash(make_tar(files(b"start")), "wiiu")[0])
+        # Choosing "keep this one" uploads anyway; nothing is lost
+        self.assertEqual(self.upload("wiiu", game, files(b"wiiu progress"), device="wiiu", force="1"), "OK 3\n")
+        self.assertEqual(len(self.lines(f"/api/history/wiiu/{game}")), 3)
+        # A device that's up to date uploads without any fuss
+        self.get(f"/api/save/wiiu/{game}?device=ayn-thor")
+        self.assertEqual(self.upload("wiiu", game, files(b"thor again"), device="ayn-thor"), "OK 4\n")
+
+    def test_labels_are_kept_forever(self):
+        game = "000500001012be00"
+        old = hub.KEEP_VERSIONS
+        hub.KEEP_VERSIONS = 3
+        try:
+            self.upload("wiiu", game, [("user/80000001/s", b"v1")], label="Before final boss")
+            for i in range(2, 8):
+                self.upload("wiiu", game, [("user/80000001/s", f"v{i}".encode())])
+            hist = self.lines(f"/api/history/wiiu/{game}")
+            ids = [int(h[0]) for h in hist]
+            self.assertIn(1, ids)                     # named one survived
+            self.assertEqual(hist[-1][4], "Before final boss")
+            self.assertEqual(len(ids), 4)             # 3 newest + the named one
+            self.get(f"/api/label/wiiu/{game}/7?text=Last%20one")
+            self.assertEqual(self.lines(f"/api/history/wiiu/{game}")[0][4], "Last one")
+        finally:
+            hub.KEEP_VERSIONS = old
+
+    def test_icon_from_wii_u_save(self):
+        game = "0005000010176900"
+        self.upload("wiiu", game, [("user/80000001/s", b"1"), ("meta/iconTex.tga", tga())])
+        png = self.get(f"/api/icon/wiiu/{game}")
+        self.assertTrue(png.startswith(b"\x89PNG"))
+
+    def test_playtime_and_now_playing(self):
+        game = "000500001010ec00"
+        self.get(f"/api/nowplaying?device=wiiu&platform=wiiu&game={game}&start={int(time.time()) - 600}")
+        playing = self.lines("/api/nowplaying")
+        self.assertEqual(playing[0][3], game)
+        self.get(f"/api/playtime?platform=wiiu&game={game}&device=wiiu&start={int(time.time()) - 600}&seconds=600")
+        self.assertEqual(self.lines("/api/nowplaying"), [])     # session over
+        stats = {r[1]: int(r[2]) for r in self.lines("/api/stats")}
+        self.assertEqual(stats[game], 600)
+        # the same session reported twice only counts once
+        self.get(f"/api/playtime?platform=wiiu&game={game}&device=wiiu&start={int(time.time()) - 600}&seconds=600")
+        stats = {r[1]: int(r[2]) for r in self.lines("/api/stats")}
+        self.assertEqual(stats[game], 600)
+
+    def test_share_file_roundtrip(self):
+        game = "0005000010110e00"
+        self.upload("wiiu", game, [("user/80000001/s", b"friend's 100% save")], name="Tropical Freeze", device="wiiu")
+        share = self.get(f"/api/share/wiiu/{game}")
+        shutil.rmtree(hub.game_dir("wiiu", game))
+        self.assertTrue(self.post("/api/import", share).startswith(f"OK wiiu/{game}/"))
+        hist = self.lines(f"/api/history/wiiu/{game}")
+        self.assertTrue(hist[0][4].startswith("From "))
+        with self.assertRaises(urllib.error.HTTPError):
+            self.post("/api/import", b"junk")
+
+    def test_xbox360_pull_over_ftp(self):
+        stfs = b"CON " + b"\0" * 0x168d + "Halo 3".encode("utf-16-be") + b"\0" * 0x9000
+        ftp = FakeAuroraFTP({"SaveData1": stfs, "Profile": b"p" * 300})
+        ftp.start()
+        hub.CONFIG["x360_ftp_port"] = ftp.port
+        try:
+            r = self.get("/api/x360/pull?ip=127.0.0.1&title=4d5307e6&xuid=E0000ABCDEF12345&files=SaveData1,Profile")
+            self.assertTrue(r.startswith(b"OK"))
+            row = next(r for r in self.lines("/api/list/x360") if r[0] == "4D5307E6")
+            self.assertEqual(row[1], "Halo 3")            # name read from the save itself
+            files = self.lines("/api/files/x360/4D5307E6")
+            self.assertEqual(files[0][3], "E0000ABCDEF12345")
+            one = self.get("/api/file/x360/4D5307E6?path=00000001/Profile")
+            self.assertEqual(one, b"p" * 300)
+        finally:
+            hub.CONFIG["x360_ftp_port"] = 21
+
+    def test_web_pages_render(self):
+        for path in ("/", "/stats", f"/game/wiiu/{WW}"):
+            body = self.get(path).decode()
+            self.assertIn("SaveRelay", body)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class WiiUSaveLogicTest(unittest.TestCase):
+    """Compiles the Wii U app's save code (plain C) and runs it against a real hub."""
+
+    def test_c_save_logic_against_hub(self):
+        import subprocess
+        cc = shutil.which("gcc") or shutil.which("cc")
+        if not cc:
+            self.skipTest("no C compiler")
+        tmp = tempfile.mkdtemp(prefix="saverelay-c-")
+        try:
+            src = os.path.join(HERE, "..", "wiiu", "source", "shared")
+            exe = os.path.join(tmp, "test_saves")
+            subprocess.run([cc, "-O1", "-w", "-I" + src, os.path.join(HERE, "c", "test_saves.c")] +
+                           [os.path.join(src, f) for f in ("saves.c", "tar.c", "http.c", "sha1.c")] +
+                           ["-o", exe], check=True)
+            hub.DATA_DIR = os.path.join(tmp, "data")
+            os.makedirs(hub.DATA_DIR)
+            srv = hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Handler)
+            srv.public_ip = "127.0.0.1"
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                out = subprocess.run([exe, tmp, f"127.0.0.1:{srv.server_port}"], capture_output=True, text=True, timeout=60)
+            finally:
+                srv.shutdown()
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertIn("ALL PASSED", out.stdout)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class AuroraScriptTest(unittest.TestCase):
+    """Runs the Xbox 360 Aurora script against a fake Aurora API (needs a `lua` binary)."""
+
+    def test_aurora_script(self):
+        import subprocess
+        lua = shutil.which("lua5.4") or shutil.which("lua5.1") or shutil.which("lua")
+        if not lua:
+            self.skipTest("no lua interpreter installed")
+        root = os.path.join(HERE, "..")
+        out = subprocess.run([lua, "tests/lua/test_aurora.lua", "xbox360/SaveRelay/main.lua"],
+                             cwd=root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("ALL PASSED", out.stdout)

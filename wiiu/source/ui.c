@@ -1,0 +1,598 @@
+#include "ui.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include <math.h>
+
+// ---------------------------------------------------------------- layout
+#define HEADER_H   100
+#define FOOTER_Y   652
+#define LIST_X     40
+#define LIST_W     740
+#define LIST_Y     112
+#define ROW_H      70
+#define ROW_GAP    6
+#define PANEL_X    804
+#define PANEL_W    436
+#define VISIBLE_ROWS 7
+
+static const uint32_t TILE_COLORS[] = { 0x34456B, 0x4A3A6B, 0x2C5A4E, 0x6A4A36, 0x325A6B, 0x5C3A55, 0x4F5A2F };
+
+SyncState ui_sync_state(const Game *g) {
+    if (!g->hub_version) return ST_LOCAL_ONLY;
+    if (g->hub_hash[0] && g->local_hash[0] && !strcmp(g->hub_hash, g->local_hash)) return ST_IN_SYNC;
+    // Both changed since this console last synced: someone has to choose.
+    if (g->base_hash[0] && g->local_hash[0] && strcmp(g->local_hash, g->base_hash) && strcmp(g->hub_hash, g->base_hash))
+        return ST_CONFLICT;
+    if (g->hub_for_me) return ST_SENT_TO_YOU;
+    if (g->hub_time > g->local_time + 60) return ST_HUB_NEWER;
+    return ST_LOCAL_NEWER;
+}
+
+void ui_format_ago(long now, long t, char *out, size_t sz) {
+    if (t <= 0) { snprintf(out, sz, "unknown"); return; }
+    long d = now - t;
+    if (d < 0) d = 0;
+    if (d < 60) snprintf(out, sz, "just now");
+    else if (d < 3600) snprintf(out, sz, "%ld min ago", d / 60);
+    else if (d < 86400) snprintf(out, sz, "%ld h ago", d / 3600);
+    else if (d < 86400 * 7) snprintf(out, sz, "%ld day%s ago", d / 86400, d / 86400 == 1 ? "" : "s");
+    else {
+        time_t tt = (time_t)t;
+        struct tm *tm = localtime(&tt);
+        strftime(out, sz, "%b %d, %Y", tm);
+    }
+}
+
+static uint32_t tile_color(const char *id) {
+    unsigned h = 5381;
+    for (; *id; id++) h = h * 33 + (unsigned char)*id;
+    return TILE_COLORS[h % (sizeof(TILE_COLORS) / sizeof(TILE_COLORS[0]))];
+}
+
+static void initials(const char *name, char out[3]) {
+    int n = 0;
+    int new_word = 1;
+    for (const char *p = name; *p && n < 2; p++) {
+        char ch = *p;
+        int alnum = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9');
+        if (alnum && new_word) {
+            // skip filler words
+            if (!strncmp(p, "The ", 4) || !strncmp(p, "of ", 3) || !strncmp(p, "the ", 4)) { new_word = 0; continue; }
+            out[n++] = (ch >= 'a' && ch <= 'z') ? ch - 32 : ch;
+        }
+        new_word = !alnum && ch != '\'';
+    }
+    out[n] = 0;
+}
+
+// Game tile: real icon if the app loaded one, otherwise a coloured tile with initials.
+static void draw_tile(Canvas *c, const Game *g, int x, int y, int size, int radius) {
+    if (g->icon) {
+        // icon is 64x64; scale with nearest-neighbour then mask the corners
+        for (int j = 0; j < size; j++)
+            for (int i = 0; i < size; i++) {
+                int px = x + i, py = y + j;
+                if ((unsigned)px >= (unsigned)c->w || (unsigned)py >= (unsigned)c->h) continue;
+                c->px[py * c->w + px] = g->icon[(j * 64 / size) * 64 + (i * 64 / size)];
+            }
+        gfx_round_rect_outline(c, x - 2, y - 2, size + 4, size + 4, radius + 2, 3, C_SURFACE, 255);
+        return;
+    }
+    gfx_round_rect(c, x, y, size, size, radius, tile_color(g->title_id), 255);
+    char ini[3];
+    initials(g->name, ini);
+    const Font *f = size >= 80 ? &font_title : &font_bold;
+    int tw = gfx_text_width(f, ini);
+    gfx_text(c, f, x + (size - tw) / 2, y + (size - f->line_h) / 2, ini, C_TEXT);
+}
+
+static void button_glyph(Canvas *c, int x, int y, const char *label) {
+    // x,y = centre
+    gfx_circle(c, x, y, 15, C_SURFACE2, 255);
+    gfx_round_rect_outline(c, x - 15, y - 15, 30, 30, 15, 2, C_BORDER, 255);
+    const Font *f = &font_small;
+    int tw = gfx_text_width(f, label);
+    gfx_text(c, f, x - tw / 2, y - f->line_h / 2, label, C_TEXT);
+}
+
+static int hint(Canvas *c, int x, int y, const char *btn, const char *label) {
+    int bw = strlen(btn) > 1 ? gfx_text_width(&font_small, btn) + 24 : 30;
+    if (bw == 30) button_glyph(c, x + 15, y, btn);
+    else {
+        gfx_round_rect(c, x, y - 15, bw, 30, 15, C_SURFACE2, 255);
+        gfx_round_rect_outline(c, x, y - 15, bw, 30, 15, 2, C_BORDER, 255);
+        int tw = gfx_text_width(&font_small, btn);
+        gfx_text(c, &font_small, x + (bw - tw) / 2, y - font_small.line_h / 2, btn, C_TEXT);
+    }
+    int tx = x + bw + 10;
+    return gfx_text(c, &font_body, tx, y - font_body.line_h / 2, label, C_MUTED) + 30;
+}
+
+static void arrow(Canvas *c, int cx, int cy, int up, uint32_t col) {
+    int d = up ? -1 : 1;
+    gfx_line(c, cx, cy - 9 * d, cx, cy + 9 * d, 3, col, 255);
+    gfx_line(c, cx, cy + 10 * d, cx - 7, cy + 3 * d, 3, col, 255);
+    gfx_line(c, cx, cy + 10 * d, cx + 7, cy + 3 * d, 3, col, 255);
+}
+
+static void check_mark(Canvas *c, int cx, int cy, int s, uint32_t col) {
+    gfx_line(c, cx - s, cy, cx - s / 3, cy + s * 2 / 3, 4, col, 255);
+    gfx_line(c, cx - s / 3, cy + s * 2 / 3, cx + s, cy - s * 2 / 3, 4, col, 255);
+}
+
+static void cross_mark(Canvas *c, int cx, int cy, int s, uint32_t col) {
+    gfx_line(c, cx - s, cy - s, cx + s, cy + s, 4, col, 255);
+    gfx_line(c, cx - s, cy + s, cx + s, cy - s, 4, col, 255);
+}
+
+static void chip(Canvas *c, int x, int y, const char *text, uint32_t col, int right_align) {
+    int tw = gfx_text_width(&font_small, text);
+    int w = tw + 34, h = 32;
+    if (right_align) x -= w;
+    gfx_round_rect(c, x, y, w, h, 16, col, 40);
+    gfx_circle(c, x + 15, y + h / 2, 4, col, 255);
+    gfx_text(c, &font_small, x + 25, y + (h - font_small.line_h) / 2, text, col);
+}
+
+static void state_text(SyncState s, const char **label, uint32_t *col) {
+    switch (s) {
+        case ST_IN_SYNC:     *label = "In sync";        *col = C_GREEN;  break;
+        case ST_HUB_NEWER:   *label = "Hub is newer";   *col = C_ACCENT; break;
+        case ST_LOCAL_NEWER: *label = "This is newer";  *col = C_AMBER;  break;
+        case ST_SENT_TO_YOU: *label = "Sent to you";    *col = C_ACCENT; break;
+        case ST_CONFLICT:    *label = "Both changed";   *col = C_RED;    break;
+        default:             *label = "Not on hub";     *col = C_FAINT;  break;
+    }
+}
+
+// ---------------------------------------------------------------- header / footer
+
+static void draw_logo(Canvas *c, int x, int y) {
+    gfx_round_rect(c, x, y, 48, 48, 14, C_ACCENT, 255);
+    // two arrows: -> on top, <- on bottom
+    gfx_line(c, x + 13, y + 18, x + 35, y + 18, 3.5f, 0xFFFFFF, 255);
+    gfx_line(c, x + 35, y + 18, x + 29, y + 12, 3.5f, 0xFFFFFF, 255);
+    gfx_line(c, x + 13, y + 30, x + 35, y + 30, 3.5f, 0xFFFFFF, 255);
+    gfx_line(c, x + 13, y + 30, x + 19, y + 36, 3.5f, 0xFFFFFF, 255);
+}
+
+static void draw_header(Canvas *c, App *a) {
+    draw_logo(c, 40, 28);
+    gfx_text(c, &font_title, 104, 30, "SaveRelay", C_TEXT);
+    int tx = 104 + gfx_text_width(&font_title, "SaveRelay") + 14;
+    gfx_text(c, &font_body, tx, 41, a->device_label, C_FAINT);
+
+    const char *label;
+    uint32_t col;
+    char buf[120];
+    switch (a->hub_state) {
+        case HUB_ONLINE:   snprintf(buf, sizeof(buf), "Hub connected  %s", a->hub_addr); col = C_GREEN; break;
+        case HUB_OFFLINE:  snprintf(buf, sizeof(buf), "Hub offline  %s", a->hub_addr);   col = C_RED;   break;
+        case HUB_NOT_SET:  snprintf(buf, sizeof(buf), "No hub set - press -");           col = C_AMBER; break;
+        default:           snprintf(buf, sizeof(buf), "Looking for hub...");             col = C_MUTED; break;
+    }
+    label = buf;
+    int tw = gfx_text_width(&font_small, label);
+    int w = tw + 44, x = UI_W - 40 - w, y = 36;
+    gfx_round_rect(c, x, y, w, 36, 18, C_SURFACE, 255);
+    gfx_round_rect_outline(c, x, y, w, 36, 18, 2, C_BORDER, 255);
+    gfx_circle(c, x + 20, y + 18, 5, col, 255);
+    if (a->hub_state == HUB_CHECKING) gfx_circle(c, x + 20, y + 18, 5 + (a->frame / 3) % 6, col, 60);
+    gfx_text(c, &font_small, x + 32, y + (36 - font_small.line_h) / 2, label, C_TEXT);
+}
+
+static void draw_footer(Canvas *c, App *a) {
+    gfx_rect(c, 0, FOOTER_Y, UI_W, 1, C_BORDER, 255);
+    int y = FOOTER_Y + 34, x = 40;
+    switch (a->view) {
+        case VIEW_SETTINGS:
+            x = hint(c, x, y, "D-Pad", "Change digit");
+            x = hint(c, x, y, "A", "Save");
+            x = hint(c, x, y, "Y", "Find hub automatically");
+            x = hint(c, x, y, "B", "Back");
+            break;
+        case VIEW_CONFIRM:
+            x = hint(c, x, y, "A", a->dlg_ok);
+            x = hint(c, x, y, "B", "Cancel");
+            break;
+        case VIEW_MESSAGE:
+            x = hint(c, x, y, "A", "OK");
+            break;
+        case VIEW_HISTORY:
+            x = hint(c, x, y, "D-Pad", "Choose");
+            x = hint(c, x, y, "A", "Restore this version");
+            x = hint(c, x, y, "B", "Back");
+            break;
+        case VIEW_SENDTO:
+            x = hint(c, x, y, "D-Pad", "Choose");
+            x = hint(c, x, y, "A", "Upload");
+            x = hint(c, x, y, "B", "Cancel");
+            break;
+        case VIEW_BUSY:
+            gfx_text(c, &font_body, x, y - font_body.line_h / 2, "Please don't turn off your console...", C_MUTED);
+            break;
+        default:
+            x = hint(c, x, y, "A", "Upload");
+            x = hint(c, x, y, "X", "Download");
+            x = hint(c, x, y, "Y", "Refresh");
+            x = hint(c, x, y, "R", "History");
+            x = hint(c, x, y, "+", "Back up all");
+            x = hint(c, x, y, "-", "Settings");
+            break;
+    }
+    gfx_text_right(c, &font_small, UI_W - 40, y - font_small.line_h / 2, a->version, C_FAINT);
+}
+
+// ---------------------------------------------------------------- list + panel
+
+static void draw_list(Canvas *c, App *a) {
+    if (a->count == 0) {
+        gfx_round_rect(c, LIST_X, LIST_Y, LIST_W, 520, 20, C_SURFACE, 255);
+        gfx_text_center(c, &font_bold, LIST_X + LIST_W / 2, LIST_Y + 210, "No saves found", C_TEXT);
+        gfx_text_center(c, &font_body, LIST_X + LIST_W / 2, LIST_Y + 252,
+                        "Play a game and save once, then press Y to refresh.", C_MUTED);
+        return;
+    }
+    if (a->sel < a->scroll) a->scroll = a->sel;
+    if (a->sel >= a->scroll + VISIBLE_ROWS) a->scroll = a->sel - VISIBLE_ROWS + 1;
+
+    for (int r = 0; r < VISIBLE_ROWS && a->scroll + r < a->count; r++) {
+        int i = a->scroll + r;
+        Game *g = &a->games[i];
+        int y = LIST_Y + r * (ROW_H + ROW_GAP);
+        int selected = (i == a->sel);
+        gfx_round_rect(c, LIST_X, y, LIST_W, ROW_H, 16, selected ? C_SURFACE2 : C_SURFACE, 255);
+        if (selected) {
+            gfx_round_rect_outline(c, LIST_X, y, LIST_W, ROW_H, 16, 3, C_ACCENT, 255);
+        }
+        draw_tile(c, g, LIST_X + 14, y + 11, 48, 12);
+
+        const char *label;
+        uint32_t col;
+        state_text(ui_sync_state(g), &label, &col);
+        int chip_w = gfx_text_width(&font_small, label) + 34;
+
+        int tx = LIST_X + 80;
+        gfx_text_fit(c, &font_bold, tx, y + 8, LIST_W - 80 - chip_w - 36, g->name, C_TEXT);
+        char sub[96], ago[40];
+        ui_format_ago(a->now, g->local_time, ago, sizeof(ago));
+        snprintf(sub, sizeof(sub), "%s  -  saved %s", g->storage, ago);
+        gfx_text(c, &font_small, tx, y + 40, sub, C_MUTED);
+        chip(c, LIST_X + LIST_W - 18, y + (ROW_H - 32) / 2, label, col, 1);
+    }
+
+    // scrollbar
+    if (a->count > VISIBLE_ROWS) {
+        int track_h = VISIBLE_ROWS * (ROW_H + ROW_GAP) - ROW_GAP;
+        int thumb_h = track_h * VISIBLE_ROWS / a->count;
+        if (thumb_h < 40) thumb_h = 40;
+        int thumb_y = LIST_Y + (track_h - thumb_h) * a->scroll / (a->count - VISIBLE_ROWS);
+        gfx_round_rect(c, LIST_X + LIST_W + 8, LIST_Y, 4, track_h, 2, C_SURFACE, 255);
+        gfx_round_rect(c, LIST_X + LIST_W + 8, thumb_y, 4, thumb_h, 2, C_FAINT, 255);
+    }
+}
+
+static int kv(Canvas *c, int x, int y, int w, const char *k, const char *v) {
+    gfx_text(c, &font_body, x, y, k, C_MUTED);
+    gfx_text_right(c, &font_body, x + w, y, v, C_TEXT);
+    return y + 38;
+}
+
+static void action_button(Canvas *c, int x, int y, int w, const char *btn, const char *label,
+                          int primary, int enabled, int up) {
+    int h = 58;
+    uint32_t fg = enabled ? (primary ? 0xFFFFFF : C_TEXT) : C_FAINT;
+    if (primary && enabled) gfx_round_rect(c, x, y, w, h, 16, C_ACCENT, 255);
+    else {
+        gfx_round_rect(c, x, y, w, h, 16, C_SURFACE2, 255);
+        gfx_round_rect_outline(c, x, y, w, h, 16, 2, C_BORDER, 255);
+    }
+    (void)up;
+    int bx = x + 26, by = y + h / 2;
+    gfx_circle(c, bx, by, 13, primary && enabled ? 0x456FD6 : C_SURFACE, 255);
+    gfx_text(c, &font_small, bx - gfx_text_width(&font_small, btn) / 2, by - font_small.line_h / 2, btn, fg);
+    int tw = gfx_text_width(&font_body, label);
+    int tx = x + 44 + (w - 44 - 10 - tw) / 2;
+    gfx_text(c, &font_body, tx, y + (h - font_body.line_h) / 2, label, fg);
+}
+
+static void draw_panel(Canvas *c, App *a) {
+    int x = PANEL_X, y = LIST_Y, w = PANEL_W, h = FOOTER_Y - LIST_Y - 20;
+    gfx_round_rect(c, x, y, w, h, 20, C_SURFACE, 255);
+    if (a->count == 0) return;
+    Game *g = &a->games[a->sel];
+    int px = x + 28, pw = w - 56;
+
+    draw_tile(c, g, px, y + 24, 72, 18);
+    gfx_text(c, &font_small, px + 92, y + 28, g->title_id, C_FAINT);
+    const char *label;
+    uint32_t col;
+    SyncState st = ui_sync_state(g);
+    state_text(st, &label, &col);
+    chip(c, px + 92, y + 60, label, col, 0);
+
+    // name: up to two lines under the tile
+    int yy = y + 112;
+    if (gfx_text_wrap(NULL, &font_bold, 0, 0, pw, g->name, 0) > 2 * (font_bold.line_h + 4))
+        gfx_text_fit(c, &font_bold, px, yy, pw, g->name, C_TEXT);
+    else
+        gfx_text_wrap(c, &font_bold, px, yy, pw, g->name, C_TEXT);
+    yy = y + 204;
+
+    char buf[96], ago[40];
+    gfx_text(c, &font_small, px, yy, "ON THIS CONSOLE", C_FAINT);
+    yy += 30;
+    ui_format_ago(a->now, g->local_time, ago, sizeof(ago));
+    yy = kv(c, px, yy, pw, "Last saved", ago) - 4;
+    yy = kv(c, px, yy, pw, "Storage", g->storage) - 4;
+    gfx_rect(c, px, yy + 4, pw, 1, C_BORDER, 255);
+    yy += 20;
+    gfx_text(c, &font_small, px, yy, "ON THE HUB", C_FAINT);
+    yy += 30;
+    if (g->hub_version) {
+        ui_format_ago(a->now, g->hub_time, ago, sizeof(ago));
+        yy = kv(c, px, yy, pw, "Uploaded", ago) - 4;
+        if (st == ST_SENT_TO_YOU) {
+            snprintf(buf, sizeof(buf), "%s (v%d)", g->hub_device, g->hub_version);
+            yy = kv(c, px, yy, pw, "Sent by", buf) - 4;
+        } else {
+            snprintf(buf, sizeof(buf), "v%d from %s", g->hub_version, g->hub_device);
+            yy = kv(c, px, yy, pw, "Version", buf) - 4;
+        }
+    } else {
+        gfx_text(c, &font_body, px, yy, a->hub_state == HUB_ONLINE ? "Not uploaded yet" : "Hub not connected", C_MUTED);
+    }
+
+    int by = y + h - 24 - 58;
+    int hub_ok = a->hub_state == HUB_ONLINE;
+    int bw = (pw - 12) / 2;
+    action_button(c, px, by, bw, "A", "Upload", st == ST_LOCAL_ONLY || st == ST_LOCAL_NEWER, hub_ok, 1);
+    action_button(c, px + bw + 12, by, bw, "X", "Download", st == ST_HUB_NEWER || st == ST_SENT_TO_YOU, hub_ok && g->hub_version, 0);
+}
+
+// ---------------------------------------------------------------- overlays
+
+static void dim(Canvas *c) { gfx_rect(c, 0, 0, UI_W, UI_H, 0x000000, 170); }
+
+static void card(Canvas *c, int w, int h, int *ox, int *oy) {
+    int x = (UI_W - w) / 2, y = (FOOTER_Y - h) / 2 + 10;
+    gfx_round_rect(c, x + 0, y + 8, w, h, 24, 0x000000, 90);   // soft shadow
+    gfx_round_rect(c, x, y, w, h, 24, C_SURFACE, 255);
+    gfx_round_rect_outline(c, x, y, w, h, 24, 2, C_BORDER, 255);
+    *ox = x; *oy = y;
+}
+
+static void draw_confirm(Canvas *c, App *a) {
+    dim(c);
+    int w = 680;
+    int body_h = gfx_text_wrap(NULL, &font_body, 0, 0, w - 80, a->dlg_body, 0);
+    int h = 40 + 56 + 20 + body_h + 40 + 58 + 40;
+    int x, y;
+    card(c, w, h, &x, &y);
+    int up = a->pending != ACT_DOWNLOAD;
+    uint32_t ic = a->pending == ACT_FORCE_UPLOAD ? C_AMBER : C_ACCENT;
+    gfx_circle(c, x + 64, y + 68, 28, ic, 40);
+    if (a->pending == ACT_FORCE_UPLOAD) {
+        gfx_line(c, x + 64, y + 54, x + 64, y + 72, 4, ic, 255);
+        gfx_circle(c, x + 64, y + 82, 3, ic, 255);
+    } else {
+        arrow(c, x + 64, y + 68, up, ic);
+    }
+    gfx_text(c, &font_title, x + 108, y + 46, a->dlg_title, C_TEXT);
+    gfx_text_wrap(c, &font_body, x + 40, y + 124, w - 80, a->dlg_body, C_MUTED);
+    int by = y + h - 40 - 58;
+    int bw = (w - 80 - 16) / 2;
+    // primary
+    gfx_round_rect(c, x + 40, by, bw, 58, 16, C_ACCENT, 255);
+    button_glyph(c, x + 40 + 34, by + 29, "A");
+    gfx_text_center(c, &font_bold, x + 40 + bw / 2 + 16, by + (58 - font_bold.line_h) / 2, a->dlg_ok, 0xFFFFFF);
+    // cancel
+    gfx_round_rect(c, x + 56 + bw, by, bw, 58, 16, C_SURFACE2, 255);
+    gfx_round_rect_outline(c, x + 56 + bw, by, bw, 58, 16, 2, C_BORDER, 255);
+    button_glyph(c, x + 56 + bw + 34, by + 29, "B");
+    gfx_text_center(c, &font_bold, x + 56 + bw + bw / 2 + 16, by + (58 - font_bold.line_h) / 2, "Cancel", C_TEXT);
+}
+
+static void draw_busy(Canvas *c, App *a) {
+    dim(c);
+    int x, y, w = 600, h = 200;
+    card(c, w, h, &x, &y);
+    // spinner
+    for (int i = 0; i < 8; i++) {
+        float ang = (i + (a->frame / 4) % 8) * 0.785398f;
+        int alpha = 40 + i * 26;
+        float cx = x + 70 + 18 * cosf(ang), cy = y + 76 + 18 * sinf(ang);
+        gfx_circle(c, cx, cy, 4.5f, C_ACCENT, alpha);
+    }
+    gfx_text_fit(c, &font_bold, x + 120, y + 60, w - 160, a->busy_text, C_TEXT);
+    int bx = x + 40, by = y + 136, bw = w - 80;
+    gfx_round_rect(c, bx, by, bw, 12, 6, C_SURFACE2, 255);
+    if (a->busy_progress >= 0) {
+        int fw = bw * a->busy_progress / 100;
+        if (fw > 12) gfx_round_rect(c, bx, by, fw, 12, 6, C_ACCENT, 255);
+    } else {
+        int seg = bw / 3, off = (int)((a->frame * 8) % (bw + seg)) - seg;
+        int sx = bx + (off < 0 ? 0 : off), ex = bx + off + seg;
+        if (ex > bx + bw) ex = bx + bw;
+        if (ex - sx > 12) gfx_round_rect(c, sx, by, ex - sx, 12, 6, C_ACCENT, 255);
+    }
+}
+
+static void draw_message(Canvas *c, App *a) {
+    dim(c);
+    int w = 640;
+    int body_h = gfx_text_wrap(NULL, &font_body, 0, 0, w - 80, a->msg_body, 0);
+    int h = 200 + body_h + 98;
+    int x, y;
+    card(c, w, h, &x, &y);
+    uint32_t col = a->msg_ok ? C_GREEN : C_RED;
+    gfx_circle(c, x + w / 2, y + 76, 38, col, 40);
+    if (a->msg_ok) check_mark(c, x + w / 2, y + 76, 16, col);
+    else cross_mark(c, x + w / 2, y + 76, 13, col);
+    gfx_text_center(c, &font_title, x + w / 2, y + 128, a->msg_title, C_TEXT);
+    int bh = 0;
+    // centred wrapped body: draw line by line using wrap into left-aligned block
+    bh = gfx_text_wrap(c, &font_body, x + 40, y + 186, w - 80, a->msg_body, C_MUTED);
+    (void)bh;
+    int by = y + h - 40 - 58;
+    gfx_round_rect(c, x + 40, by, w - 80, 58, 16, C_SURFACE2, 255);
+    gfx_round_rect_outline(c, x + 40, by, w - 80, 58, 16, 2, C_BORDER, 255);
+    button_glyph(c, x + 40 + 34, by + 29, "A");
+    gfx_text_center(c, &font_bold, x + w / 2, by + (58 - font_bold.line_h) / 2, "OK", C_TEXT);
+}
+
+static void draw_settings(Canvas *c, App *a) {
+    int x = LIST_X, y = LIST_Y, w = UI_W - 80, h = FOOTER_Y - LIST_Y - 20;
+    gfx_round_rect(c, x, y, w, h, 20, C_SURFACE, 255);
+    gfx_text(c, &font_title, x + 40, y + 34, "Hub address", C_TEXT);
+    gfx_text(c, &font_body, x + 40, y + 88,
+             "The IP and port shown in the SaveRelay Hub window on your PC.", C_MUTED);
+
+    // digits: 3.3.3.3 : 4
+    const char *d = a->edit_digits;
+    int gx = x + 40, gy = y + 160;
+    int cell = 46, gap = 6;
+    for (int i = 0; i < 16; i++) {
+        if (i == 3 || i == 6 || i == 9) {
+            gfx_text(c, &font_huge, gx + 2, gy + 6, ".", C_FAINT);
+            gx += 26;
+        }
+        if (i == 12) {
+            gfx_text(c, &font_huge, gx + 6, gy + 2, ":", C_FAINT);
+            gx += 34;
+        }
+        int sel = (i == a->edit_cursor);
+        gfx_round_rect(c, gx, gy, cell, 76, 12, sel ? C_ACCENT : C_SURFACE2, sel ? 255 : 255);
+        char s[2] = { d[i], 0 };
+        int tw = gfx_text_width(&font_huge, s);
+        gfx_text(c, &font_huge, gx + (cell - tw) / 2, gy + (76 - font_huge.line_h) / 2, s, sel ? 0xFFFFFF : C_TEXT);
+        if (sel) {
+            // little up/down carets
+            gfx_line(c, gx + cell / 2 - 8, gy - 10, gx + cell / 2, gy - 18, 3, C_ACCENT, 255);
+            gfx_line(c, gx + cell / 2 + 8, gy - 10, gx + cell / 2, gy - 18, 3, C_ACCENT, 255);
+            gfx_line(c, gx + cell / 2 - 8, gy + 86, gx + cell / 2, gy + 94, 3, C_ACCENT, 255);
+            gfx_line(c, gx + cell / 2 + 8, gy + 86, gx + cell / 2, gy + 94, 3, C_ACCENT, 255);
+        }
+        gx += cell + gap;
+    }
+
+    int ty = y + 300;
+    gfx_rect(c, x + 40, ty, w - 80, 1, C_BORDER, 255);
+    ty += 26;
+    gfx_text(c, &font_small, x + 40, ty, "TIPS", C_FAINT);
+    ty += 34;
+    gfx_text(c, &font_body, x + 40, ty, "Up / Down changes a digit, Left / Right moves between digits.", C_TEXT);
+    ty += 40;
+    gfx_text(c, &font_body, x + 40, ty, "Press Y to search your network for the hub automatically.", C_TEXT);
+    ty += 40;
+    gfx_text(c, &font_body, x + 40, ty, "Backups of your saves are kept on the SD card in wiiu/saverelay/backups.", C_TEXT);
+}
+
+static void draw_sendto(Canvas *c, App *a) {
+    dim(c);
+    int w = 680, row_h = 72;
+    int h = 40 + 56 + 16 + 40 + a->dest_count * (row_h + 8) + 30;
+    int x, y;
+    card(c, w, h, &x, &y);
+    Game *g = a->count ? &a->games[a->sel] : NULL;
+    gfx_circle(c, x + 64, y + 68, 28, C_ACCENT, 40);
+    arrow(c, x + 64, y + 68, 1, C_ACCENT);
+    gfx_text(c, &font_title, x + 108, y + 46, "Send to...", C_TEXT);
+    if (g) gfx_text_fit(c, &font_body, x + 40, y + 116, w - 80, g->name, C_MUTED);
+    int ry = y + 166;
+    for (int i = 0; i < a->dest_count; i++) {
+        int sel = i == a->dest_sel;
+        gfx_round_rect(c, x + 40, ry, w - 80, row_h, 16, sel ? C_SURFACE2 : C_BG, 255);
+        if (sel) gfx_round_rect_outline(c, x + 40, ry, w - 80, row_h, 16, 3, C_ACCENT, 255);
+        // icon: cloud-ish circle for hub, screen for device, monitor for pc
+        int ix = x + 80, iy = ry + row_h / 2;
+        uint32_t ic = !strcmp(a->dest_kind[i], "hub") ? C_MUTED : C_ACCENT;
+        gfx_circle(c, ix, iy, 20, ic, 40);
+        if (!strcmp(a->dest_kind[i], "hub")) {
+            gfx_circle(c, ix, iy, 8, ic, 255);
+        } else if (!strcmp(a->dest_kind[i], "pc")) {
+            gfx_round_rect(c, ix - 11, iy - 9, 22, 15, 3, ic, 255);
+            gfx_rect(c, ix - 5, iy + 8, 10, 3, ic, 255);
+        } else {
+            gfx_round_rect(c, ix - 7, iy - 11, 14, 22, 3, ic, 255);
+        }
+        gfx_text(c, &font_bold, x + 116, ry + 10, a->dest_label[i], C_TEXT);
+        const char *sub = !strcmp(a->dest_kind[i], "hub") ? "Just back it up - nothing else changes"
+                        : !strcmp(a->dest_kind[i], "pc") ? "Goes straight into Cemu on your PC"
+                        : "Shows up there as \"Sent to you\"";
+        gfx_text(c, &font_small, x + 116, ry + 42, sub, C_MUTED);
+        ry += row_h + 8;
+    }
+}
+
+static void draw_history(Canvas *c, App *a) {
+    dim(c);
+    int w = 680, row_h = 58;
+    int shown = a->hist_count < 7 ? a->hist_count : 7;
+    int h = 40 + 56 + 16 + 40 + (shown ? shown * (row_h + 6) : 60) + 30;
+    int x, y;
+    card(c, w, h, &x, &y);
+    Game *g = a->count ? &a->games[a->sel] : NULL;
+    gfx_text(c, &font_title, x + 40, y + 40, "Version history", C_TEXT);
+    if (g) gfx_text_fit(c, &font_body, x + 40, y + 96, w - 80, g->name, C_MUTED);
+    int ry = y + 148;
+    if (!a->hist_count) {
+        gfx_text(c, &font_body, x + 40, ry + 10, "No versions on the hub yet.", C_MUTED);
+        return;
+    }
+    int start = a->hist_sel >= shown ? a->hist_sel - shown + 1 : 0;
+    for (int k = 0; k < shown; k++) {
+        int i = start + k;
+        int sel = i == a->hist_sel;
+        gfx_round_rect(c, x + 40, ry, w - 80, row_h, 14, sel ? C_SURFACE2 : C_BG, 255);
+        if (sel) gfx_round_rect_outline(c, x + 40, ry, w - 80, row_h, 14, 3, C_ACCENT, 255);
+        char v[16], when[40], line[120];
+        snprintf(v, sizeof(v), "v%d", a->hist_id[i]);
+        gfx_text(c, &font_bold, x + 62, ry + (row_h - font_bold.line_h) / 2, v, C_TEXT);
+        ui_format_ago(a->now, a->hist_time[i], when, sizeof(when));
+        if (a->hist_label[i][0]) {
+            // named saves ("before final boss") stand out
+            gfx_text_fit(c, &font_body, x + 140, ry + 4, w - 330, a->hist_label[i], C_AMBER);
+            snprintf(line, sizeof(line), "%s from %s", when, a->hist_dev[i]);
+            gfx_text_fit(c, &font_small, x + 140, ry + 32, w - 330, line, C_MUTED);
+        } else {
+            snprintf(line, sizeof(line), "%s from %s", when, a->hist_dev[i]);
+            gfx_text_fit(c, &font_body, x + 140, ry + (row_h - font_body.line_h) / 2, w - 330, line, C_MUTED);
+        }
+        if (i == 0) chip(c, x + w - 56, ry + (row_h - 32) / 2, "latest", C_GREEN, 1);
+        else if (sel) gfx_text_right(c, &font_small, x + w - 60, ry + (row_h - font_small.line_h) / 2, "A  Restore", C_ACCENT);
+        ry += row_h + 6;
+    }
+}
+
+static void draw_toast(Canvas *c, App *a) {
+    if (a->toast_frames <= 0 || !a->toast[0]) return;
+    int alpha = a->toast_frames > 20 ? 255 : a->toast_frames * 12;
+    int tw = gfx_text_width(&font_body, a->toast);
+    int w = tw + 76, h = 52, x = (UI_W - w) / 2, y = FOOTER_Y - h - 18;
+    gfx_round_rect(c, x, y, w, h, 26, C_SURFACE2, alpha);
+    gfx_round_rect_outline(c, x, y, w, h, 26, 2, C_BORDER, alpha);
+    uint32_t col = a->toast_ok ? C_GREEN : C_RED;
+    gfx_circle(c, x + 28, y + h / 2, 7, col, alpha);
+    gfx_text(c, &font_body, x + 48, y + (h - font_body.line_h) / 2, a->toast, C_TEXT);
+}
+
+void ui_draw(Canvas *c, App *a) {
+    gfx_clear(c, C_BG);
+    draw_header(c, a);
+    if (a->view == VIEW_SETTINGS) {
+        draw_settings(c, a);
+    } else {
+        draw_list(c, a);
+        draw_panel(c, a);
+    }
+    if (a->view == VIEW_CONFIRM) draw_confirm(c, a);
+    if (a->view == VIEW_BUSY) draw_busy(c, a);
+    if (a->view == VIEW_MESSAGE) draw_message(c, a);
+    if (a->view == VIEW_SENDTO) draw_sendto(c, a);
+    if (a->view == VIEW_HISTORY) draw_history(c, a);
+    draw_footer(c, a);
+    if (a->view == VIEW_LIST || a->view == VIEW_SETTINGS) draw_toast(c, a);
+}

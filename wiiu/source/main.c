@@ -1,0 +1,749 @@
+// SaveRelay for Wii U (Aroma). Console-specific code: screen, input, filesystem mounting.
+// Everything visual lives in ui.c, save logic in saves.c, networking in http.c.
+#include <coreinit/cache.h>
+#include <coreinit/memdefaultheap.h>
+#include <coreinit/screen.h>
+#include <coreinit/thread.h>
+#include <coreinit/time.h>
+#include <mocha/mocha.h>
+#include <padscore/kpad.h>
+#include <padscore/wpad.h>
+#include <sysapp/launch.h>
+#include <vpad/input.h>
+#include <whb/proc.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+
+#include "http.h"
+#include "saves.h"
+#include "ui.h"
+
+#define APP_VERSION  "v1.0.0-beta.1"
+#define SD_DIR       "fs:/vol/external01/wiiu/saverelay"
+#define CONFIG_PATH  SD_DIR "/config.txt"
+#define BACKUP_DIR   SD_DIR "/backups"
+#define MLC_SAVES    "storage_mlc01:/usr/save/00050000"
+#define USB_SAVES    "storage_usb01:/usr/save/00050000"
+
+static Game     g_games[MAX_GAMES];
+static App      g_app;
+static uint32_t g_canvas_px[UI_W * UI_H];
+static uint32_t g_drc_px[854 * 480];
+static Canvas   g_canvas = { UI_W, UI_H, g_canvas_px };
+static Canvas   g_drc    = { 854, 480, g_drc_px };
+static void    *g_tv_buf, *g_drc_buf;
+static uint32_t g_tv_size, g_drc_size;
+static char     g_device_name[41] = "wiiu";
+static int      g_autobackup = 1;   // used by the auto-backup plugin
+static char     g_retry_target[41]; // "Send to" target to reuse if a conflict upload is confirmed
+static int      g_usb_mounted;
+
+// ---------------------------------------------------------------- screen
+
+static void screen_init(void) {
+    OSScreenInit();
+    g_tv_size = OSScreenGetBufferSizeEx(SCREEN_TV);
+    g_drc_size = OSScreenGetBufferSizeEx(SCREEN_DRC);
+    g_tv_buf = MEMAllocFromDefaultHeapEx(g_tv_size, 0x100);
+    g_drc_buf = MEMAllocFromDefaultHeapEx(g_drc_size, 0x100);
+    OSScreenSetBufferEx(SCREEN_TV, g_tv_buf);
+    OSScreenSetBufferEx(SCREEN_DRC, g_drc_buf);
+    OSScreenEnableEx(SCREEN_TV, TRUE);
+    OSScreenEnableEx(SCREEN_DRC, TRUE);
+}
+
+static void screen_shutdown(void) {
+    if (g_tv_buf) MEMFreeToDefaultHeap(g_tv_buf);
+    if (g_drc_buf) MEMFreeToDefaultHeap(g_drc_buf);
+    g_tv_buf = g_drc_buf = NULL;
+}
+
+static void present(void) {
+    ui_draw(&g_canvas, &g_app);
+    gfx_downscale(&g_canvas, &g_drc);
+    for (int y = 0; y < UI_H; y++)
+        for (int x = 0; x < UI_W; x++)
+            OSScreenPutPixelEx(SCREEN_TV, x, y, (g_canvas_px[y * UI_W + x] << 8) | 0xFF);
+    for (int y = 0; y < 480; y++)
+        for (int x = 0; x < 854; x++)
+            OSScreenPutPixelEx(SCREEN_DRC, x, y, (g_drc_px[y * 854 + x] << 8) | 0xFF);
+    DCFlushRange(g_tv_buf, g_tv_size);
+    DCFlushRange(g_drc_buf, g_drc_size);
+    OSScreenFlipBuffersEx(SCREEN_TV);
+    OSScreenFlipBuffersEx(SCREEN_DRC);
+    g_app.frame++;
+}
+
+static void busy(const char *text, int progress) {
+    g_app.view = VIEW_BUSY;
+    snprintf(g_app.busy_text, sizeof(g_app.busy_text), "%s", text);
+    g_app.busy_progress = progress;
+    present();
+}
+
+static void message(int ok, const char *title, const char *body) {
+    g_app.view = VIEW_MESSAGE;
+    g_app.msg_ok = ok;
+    snprintf(g_app.msg_title, sizeof(g_app.msg_title), "%s", title);
+    snprintf(g_app.msg_body, sizeof(g_app.msg_body), "%s", body);
+}
+
+static void toast(int ok, const char *text) {
+    snprintf(g_app.toast, sizeof(g_app.toast), "%s", text);
+    g_app.toast_ok = ok;
+    g_app.toast_frames = 150;
+}
+
+// ---------------------------------------------------------------- input
+// GamePad plus Wii U Pro Controllers / Classic Controllers, so it works from the couch too.
+
+static uint32_t map_pro(uint32_t b) {
+    uint32_t v = 0;
+    if (b & WPAD_PRO_BUTTON_A) v |= VPAD_BUTTON_A;
+    if (b & WPAD_PRO_BUTTON_B) v |= VPAD_BUTTON_B;
+    if (b & WPAD_PRO_BUTTON_X) v |= VPAD_BUTTON_X;
+    if (b & WPAD_PRO_BUTTON_Y) v |= VPAD_BUTTON_Y;
+    if (b & WPAD_PRO_BUTTON_UP) v |= VPAD_BUTTON_UP;
+    if (b & WPAD_PRO_BUTTON_DOWN) v |= VPAD_BUTTON_DOWN;
+    if (b & WPAD_PRO_BUTTON_LEFT) v |= VPAD_BUTTON_LEFT;
+    if (b & WPAD_PRO_BUTTON_RIGHT) v |= VPAD_BUTTON_RIGHT;
+    if (b & WPAD_PRO_BUTTON_PLUS) v |= VPAD_BUTTON_PLUS;
+    if (b & WPAD_PRO_BUTTON_MINUS) v |= VPAD_BUTTON_MINUS;
+    if (b & WPAD_PRO_BUTTON_HOME) v |= VPAD_BUTTON_HOME;
+    if (b & WPAD_PRO_TRIGGER_R) v |= VPAD_BUTTON_R;
+    return v;
+}
+
+static uint32_t map_classic(uint32_t b) {
+    uint32_t v = 0;
+    if (b & WPAD_CLASSIC_BUTTON_A) v |= VPAD_BUTTON_A;
+    if (b & WPAD_CLASSIC_BUTTON_B) v |= VPAD_BUTTON_B;
+    if (b & WPAD_CLASSIC_BUTTON_X) v |= VPAD_BUTTON_X;
+    if (b & WPAD_CLASSIC_BUTTON_Y) v |= VPAD_BUTTON_Y;
+    if (b & WPAD_CLASSIC_BUTTON_UP) v |= VPAD_BUTTON_UP;
+    if (b & WPAD_CLASSIC_BUTTON_DOWN) v |= VPAD_BUTTON_DOWN;
+    if (b & WPAD_CLASSIC_BUTTON_LEFT) v |= VPAD_BUTTON_LEFT;
+    if (b & WPAD_CLASSIC_BUTTON_RIGHT) v |= VPAD_BUTTON_RIGHT;
+    if (b & WPAD_CLASSIC_BUTTON_PLUS) v |= VPAD_BUTTON_PLUS;
+    if (b & WPAD_CLASSIC_BUTTON_MINUS) v |= VPAD_BUTTON_MINUS;
+    if (b & WPAD_CLASSIC_BUTTON_HOME) v |= VPAD_BUTTON_HOME;
+    if (b & WPAD_CLASSIC_BUTTON_R) v |= VPAD_BUTTON_R;
+    return v;
+}
+
+// Reads every controller and returns (trigger, hold) in GamePad button bits.
+static void read_input(uint32_t *trig, uint32_t *hold) {
+    *trig = *hold = 0;
+    VPADStatus vs;
+    VPADReadError err;
+    if (VPADRead(VPAD_CHAN_0, &vs, 1, &err) > 0 && err == VPAD_READ_SUCCESS) {
+        *trig |= vs.trigger;
+        *hold |= vs.hold;
+    }
+    for (int ch = 0; ch < 4; ch++) {
+        KPADStatus ks;
+        KPADError kerr = KPAD_ERROR_OK;
+        memset(&ks, 0, sizeof(ks));
+        if (KPADReadEx((KPADChan)ch, &ks, 1, &kerr) <= 0 || kerr != KPAD_ERROR_OK) continue;
+        if (ks.extensionType == WPAD_EXT_PRO_CONTROLLER) {
+            *trig |= map_pro(ks.pro.trigger);
+            *hold |= map_pro(ks.pro.hold);
+        } else if (ks.extensionType == WPAD_EXT_CLASSIC) {
+            *trig |= map_classic(ks.classic.trigger);
+            *hold |= map_classic(ks.classic.hold);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- config
+
+static void config_load(void) {
+    g_app.hub_addr[0] = 0;
+    FILE *f = fopen(CONFIG_PATH, "r");
+    if (!f) return;
+    char line[128];
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!strncmp(line, "server=", 7)) snprintf(g_app.hub_addr, sizeof(g_app.hub_addr), "%s", line + 7);
+        if (!strncmp(line, "device=", 7) && line[7]) snprintf(g_device_name, sizeof(g_device_name), "%s", line + 7);
+        if (!strncmp(line, "autobackup=", 11)) g_autobackup = line[11] != '0';
+    }
+    fclose(f);
+}
+
+static void config_save(void) {
+    mkdirs(SD_DIR);
+    FILE *f = fopen(CONFIG_PATH, "w");
+    if (!f) return;
+    fprintf(f, "# SaveRelay settings (shared by the app and the auto-backup plugin)\nserver=%s\ndevice=%s\n"
+               "# set to 0 to stop the plugin backing up saves after you play\nautobackup=%d\n",
+            g_app.hub_addr, g_device_name, g_autobackup);
+    fclose(f);
+}
+
+// "192.168.1.20:8642" <-> "1921680010208642"
+static void addr_to_digits(const char *addr, char *d) {
+    int a = 192, b = 168, c = 1, e = 2, port = 8642;
+    if (addr[0]) sscanf(addr, "%d.%d.%d.%d:%d", &a, &b, &c, &e, &port);
+    snprintf(d, 17, "%03d%03d%03d%03d%04d", a % 1000, b % 1000, c % 1000, e % 1000, port % 10000);
+}
+
+static void digits_to_addr(const char *d, char *addr, size_t sz) {
+    int v[4], port;
+    for (int i = 0; i < 4; i++) v[i] = (d[i * 3] - '0') * 100 + (d[i * 3 + 1] - '0') * 10 + (d[i * 3 + 2] - '0');
+    port = atoi(d + 12);
+    snprintf(addr, sz, "%d.%d.%d.%d:%d", v[0] > 255 ? 255 : v[0], v[1] > 255 ? 255 : v[1],
+             v[2] > 255 ? 255 : v[2], v[3] > 255 ? 255 : v[3], port);
+}
+
+// ---------------------------------------------------------------- icons
+
+// meta/iconTex.tga is a 128x128 uncompressed 32-bit TGA. Shrink to 64x64.
+static void load_icon(Game *g) {
+    g->icon_loaded = 1;
+    char p[300];
+    snprintf(p, sizeof(p), "%s/meta/iconTex.tga", g->path);
+    FILE *f = fopen(p, "rb");
+    if (!f) return;
+    uint8_t hdr[18];
+    if (fread(hdr, 1, 18, f) != 18 || hdr[2] != 2 || hdr[16] != 32) { fclose(f); return; }
+    int w = hdr[12] | hdr[13] << 8, h = hdr[14] | hdr[15] << 8;
+    int top_down = hdr[17] & 0x20;
+    if (w != 128 || h != 128) { fclose(f); return; }
+    fseek(f, 18 + hdr[0], SEEK_SET);
+    uint8_t *pix = malloc(128 * 128 * 4);
+    if (!pix) { fclose(f); return; }
+    if (fread(pix, 1, 128 * 128 * 4, f) != 128 * 128 * 4) { free(pix); fclose(f); return; }
+    fclose(f);
+    g->icon = malloc(64 * 64 * 4);
+    if (!g->icon) { free(pix); return; }
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) {
+            unsigned r = 0, gg = 0, b = 0;
+            for (int j = 0; j < 2; j++)
+                for (int i = 0; i < 2; i++) {
+                    int sy = y * 2 + j;
+                    if (!top_down) sy = 127 - sy;
+                    uint8_t *px = pix + (sy * 128 + x * 2 + i) * 4;  // BGRA
+                    b += px[0]; gg += px[1]; r += px[2];
+                }
+            g->icon[y * 64 + x] = ((r / 4) << 16) | ((gg / 4) << 8) | (b / 4);
+        }
+    free(pix);
+}
+
+// ---------------------------------------------------------------- data
+
+static void refresh_hub(void) {
+    if (!g_app.hub_addr[0]) { g_app.hub_state = HUB_NOT_SET; return; }
+    g_app.hub_state = HUB_CHECKING;
+    HttpResult r;
+    char path[200], dev[100];
+    url_encode(g_device_name, dev, sizeof(dev));
+    snprintf(path, sizeof(path), "/api/hello?device=%s&platforms=wiiu&label=Wii%%20U", dev);
+    if (http_get(g_app.hub_addr, path, &r) != 0) {
+        http_result_free(&r);
+        g_app.hub_state = HUB_OFFLINE;
+        return;
+    }
+    http_result_free(&r);
+    snprintf(path, sizeof(path), "/api/list/wiiu?device=%s", dev);
+    if (http_get(g_app.hub_addr, path, &r) == 0) {
+        saves_apply_hub_list(g_games, g_app.count, (const char *)r.body.data);
+        g_app.hub_state = HUB_ONLINE;
+    } else {
+        g_app.hub_state = HUB_OFFLINE;
+    }
+    http_result_free(&r);
+}
+
+static void scan_all(void) {
+    for (int i = 0; i < g_app.count; i++) free(g_games[i].icon);
+    int count = 0;
+    saves_scan(MLC_SAVES, "NAND", g_games, &count, MAX_GAMES);
+    if (g_usb_mounted) saves_scan(USB_SAVES, "USB", g_games, &count, MAX_GAMES);
+    saves_sort(g_games, count);
+    g_app.count = count;
+    for (int i = 0; i < count; i++) {
+        char t[120];
+        snprintf(t, sizeof(t), "Reading saves... (%d of %d)", i + 1, count);
+        if (i % 4 == 0) busy(t, count ? (i * 100 / count) : -1);
+        saves_refresh_local(&g_games[i]);
+        load_icon(&g_games[i]);
+    }
+    if (g_app.sel >= count) g_app.sel = count ? count - 1 : 0;
+}
+
+static void remount(const char *path) {
+    // Unmount + mount flushes pending writes to NAND/USB.
+    if (!strncmp(path, "storage_usb01", 13)) {
+        Mocha_UnmountFS("storage_usb01");
+        Mocha_MountFS("storage_usb01", NULL, "/vol/storage_usb01");
+    } else {
+        Mocha_UnmountFS("storage_mlc01");
+        Mocha_MountFS("storage_mlc01", NULL, "/vol/storage_mlc01");
+    }
+}
+
+// ---------------------------------------------------------------- actions
+
+static void do_upload(Game *g, const char *target, int force) {
+    busy("Packing your save...", 10);
+    Buffer b = {0};
+    if (saves_pack(g, &b) < 0) {
+        char m[300];
+        snprintf(m, sizeof(m), "Couldn't read the save folder.\n%s", tar_error());
+        buf_free(&b);
+        message(0, "Upload failed", m);
+        return;
+    }
+    busy("Uploading to the hub...", 50);
+    char name_enc[200], dev_enc[100], path[512];
+    url_encode(g->name, name_enc, sizeof(name_enc));
+    url_encode(g_device_name, dev_enc, sizeof(dev_enc));
+    char tgt_enc[100] = "";
+    url_encode(target ? target : "", tgt_enc, sizeof(tgt_enc));
+    snprintf(path, sizeof(path), "/api/save/wiiu/%s?name=%s&device=%s&target=%s%s", g->title_id, name_enc, dev_enc,
+             tgt_enc, force ? "&force=1" : "");
+    HttpResult r;
+    int rc = http_post(g_app.hub_addr, path, b.data, b.len, "application/x-tar", &r);
+    buf_free(&b);
+    if (rc != 0 && r.status == 409) {
+        // Another device uploaded since this Wii U last synced. Ask before going ahead.
+        int ver = 0;
+        long when = 0;
+        char who[41] = "another device";
+        sscanf((const char *)r.body.data, "ERR CONFLICT|%d|%40[^|]|%ld", &ver, who, &when);
+        http_result_free(&r);
+        char ago[40];
+        ui_format_ago(g_app.now, when, ago, sizeof(ago));
+        snprintf(g_retry_target, sizeof(g_retry_target), "%s", target ? target : "");
+        snprintf(g_app.dlg_title, sizeof(g_app.dlg_title), "Both changed");
+        snprintf(g_app.dlg_body, sizeof(g_app.dlg_body),
+                 "%s uploaded a different %.50s save (v%d, %s) since this Wii U last synced.\n"
+                 "Keep this Wii U's save? The other one stays on the hub - you can get it back with R (History).",
+                 who, g->name, ver, ago);
+        snprintf(g_app.dlg_ok, sizeof(g_app.dlg_ok), "Keep this one");
+        g_app.pending = ACT_FORCE_UPLOAD;
+        g_app.view = VIEW_CONFIRM;
+        return;
+    }
+    if (rc != 0) {
+        message(0, "Upload failed", r.error);
+        http_result_free(&r);
+        return;
+    }
+    http_result_free(&r);
+    busy("Updating...", 90);
+    refresh_hub();
+    g_app.view = VIEW_LIST;
+    char t[160];
+    if (target && target[0]) snprintf(t, sizeof(t), "Sent %.50s to %.40s", g->name, g_app.dest_label[g_app.dest_sel]);
+    else snprintf(t, sizeof(t), "Uploaded %.60s", g->name);
+    toast(1, t);
+}
+
+// "+": upload every save that isn't on the hub yet or has changed since.
+static int count_unsynced(void) {
+    int n = 0;
+    for (int i = 0; i < g_app.count; i++) {
+        SyncState s = ui_sync_state(&g_games[i]);
+        if (s == ST_LOCAL_ONLY || s == ST_LOCAL_NEWER) n++;
+    }
+    return n;
+}
+
+static void do_backup_all(void) {
+    int total = count_unsynced(), done = 0, failed = 0;
+    char dev_enc[100];
+    url_encode(g_device_name, dev_enc, sizeof(dev_enc));
+    for (int i = 0; i < g_app.count; i++) {
+        Game *g = &g_games[i];
+        SyncState s = ui_sync_state(g);
+        if (s != ST_LOCAL_ONLY && s != ST_LOCAL_NEWER) continue;
+        char t[120];
+        snprintf(t, sizeof(t), "Backing up %.50s...", g->name);
+        busy(t, total ? done * 100 / total : -1);
+        Buffer b = {0};
+        if (saves_pack(g, &b) < 0) { buf_free(&b); failed++; continue; }
+        char name_enc[200], path[512];
+        url_encode(g->name, name_enc, sizeof(name_enc));
+        snprintf(path, sizeof(path), "/api/save/wiiu/%s?name=%s&device=%s", g->title_id, name_enc, dev_enc);
+        HttpResult r;
+        if (http_post(g_app.hub_addr, path, b.data, b.len, "application/x-tar", &r) == 0) done++;
+        else failed++;
+        http_result_free(&r);
+        buf_free(&b);
+    }
+    busy("Updating...", 100);
+    refresh_hub();
+    char m[200];
+    if (failed) {
+        snprintf(m, sizeof(m), "%d saves backed up, %d failed. Check that the hub is still running and try again.", done, failed);
+        message(0, "Some saves didn't upload", m);
+    } else {
+        snprintf(m, sizeof(m), "%d save%s backed up to the hub.", done, done == 1 ? "" : "s");
+        message(1, "All backed up", m);
+    }
+}
+
+// Ask the hub where this save could go and show the "Send to" picker.
+static void open_sendto(void) {
+    g_app.dest_count = 1;
+    g_app.dest_sel = 0;
+    snprintf(g_app.dest_id[0], sizeof(g_app.dest_id[0]), "%s", "");
+    snprintf(g_app.dest_label[0], sizeof(g_app.dest_label[0]), "%s", "Keep on the hub");
+    snprintf(g_app.dest_kind[0], sizeof(g_app.dest_kind[0]), "%s", "hub");
+    char path[200], dev[100];
+    url_encode(g_device_name, dev, sizeof(dev));
+    snprintf(path, sizeof(path), "/api/devices?platform=wiiu&exclude=%s", dev);
+    HttpResult r;
+    if (http_get(g_app.hub_addr, path, &r) == 0) {
+        char *line = (char *)r.body.data;
+        while (line && *line && g_app.dest_count < 8) {
+            char *nl = strchr(line, '\n');
+            if (nl) *nl = 0;
+            // name|label|last_seen|kind
+            char *f[4] = {0};
+            int nf = 0;
+            char *s = line;
+            while (nf < 4) {
+                f[nf++] = s;
+                char *bar = strchr(s, '|');
+                if (!bar) break;
+                *bar = 0;
+                s = bar + 1;
+            }
+            if (nf == 4) {
+                int i = g_app.dest_count++;
+                snprintf(g_app.dest_id[i], sizeof(g_app.dest_id[i]), "%s", f[0]);
+                snprintf(g_app.dest_label[i], sizeof(g_app.dest_label[i]), "%s", f[1]);
+                snprintf(g_app.dest_kind[i], sizeof(g_app.dest_kind[i]), "%s", !strcmp(f[3], "pc") ? "pc" : "device");
+            }
+            line = nl ? nl + 1 : NULL;
+        }
+    }
+    http_result_free(&r);
+    if (g_app.dest_count > 1) g_app.dest_sel = 1;   // most likely you want to send it somewhere
+    g_app.view = VIEW_SENDTO;
+}
+
+static void do_download(Game *g, int version) {
+    busy("Downloading from the hub...", 15);
+    char path[256];
+    char dev[100];
+    url_encode(g_device_name, dev, sizeof(dev));
+    if (version > 0) snprintf(path, sizeof(path), "/api/save/wiiu/%s/%d?device=%s", g->title_id, version, dev);
+    else snprintf(path, sizeof(path), "/api/save/wiiu/%s?device=%s", g->title_id, dev);
+    HttpResult r;
+    if (http_get(g_app.hub_addr, path, &r) != 0) {
+        message(0, "Download failed", r.error);
+        http_result_free(&r);
+        return;
+    }
+
+    busy("Backing up your current save...", 45);
+    char backup[300];
+    if (saves_backup(g, BACKUP_DIR, backup, sizeof(backup)) != 0) {
+        http_result_free(&r);
+        message(0, "Download stopped",
+                "Couldn't back up your current save to the SD card, so nothing was changed. "
+                "Check that the SD card is inserted and not full.");
+        return;
+    }
+
+    busy("Writing the save...", 75);
+    char account[16];
+    int n = saves_restore(g, r.body.data, r.body.len, account, sizeof(account));
+    http_result_free(&r);
+    remount(g->path);
+    if (n < 0) {
+        char m[400];
+        snprintf(m, sizeof(m), "Something went wrong while writing: %s\n"
+                 "Your old save is backed up at %s", tar_error(), backup + strlen("fs:/vol/external01/"));
+        message(0, "Download failed", m);
+        return;
+    }
+    saves_refresh_local(g);
+    refresh_hub();
+    char m[400];
+    snprintf(m, sizeof(m), "%.60s is ready to play. Your old save was backed up to the SD card.", g->name);
+    message(1, "Save downloaded", m);
+}
+
+static void ask(Action act) {
+    Game *g = &g_games[g_app.sel];
+    char ago[40];
+    if (act == ACT_UPLOAD) {
+        snprintf(g_app.dlg_title, sizeof(g_app.dlg_title), "Upload save?");
+        if (g->hub_version) {
+            ui_format_ago(g_app.now, g->hub_time, ago, sizeof(ago));
+            snprintf(g_app.dlg_body, sizeof(g_app.dlg_body),
+                     "Send the %.60s save from this Wii U to the hub. It becomes version %d. "
+                     "The hub keeps older versions too, so the one from %s (%s) isn't lost.",
+                     g->name, g->hub_version + 1, g->hub_device, ago);
+        } else {
+            snprintf(g_app.dlg_body, sizeof(g_app.dlg_body),
+                     "Send the %.60s save from this Wii U to the hub so your other devices can use it.", g->name);
+        }
+        snprintf(g_app.dlg_ok, sizeof(g_app.dlg_ok), "Upload");
+    } else {
+        ui_format_ago(g_app.now, g->hub_time, ago, sizeof(ago));
+        if (ui_sync_state(g) == ST_CONFLICT) {
+            snprintf(g_app.dlg_title, sizeof(g_app.dlg_title), "Replace your progress?");
+            snprintf(g_app.dlg_body, sizeof(g_app.dlg_body),
+                     "You've played %.50s on this Wii U since it last synced, and %s changed it too (v%d, %s).\n"
+                     "Downloading replaces this Wii U's progress. It's backed up to the SD card first.",
+                     g->name, g->hub_device, g->hub_version, ago);
+        } else {
+            snprintf(g_app.dlg_title, sizeof(g_app.dlg_title), "Download save?");
+            snprintf(g_app.dlg_body, sizeof(g_app.dlg_body),
+                     "Replace the %.60s save on this Wii U with version %d from %s (uploaded %s).\n"
+                     "Your current save is backed up to the SD card first.",
+                     g->name, g->hub_version, g->hub_device, ago);
+        }
+        snprintf(g_app.dlg_ok, sizeof(g_app.dlg_ok), "Download");
+    }
+    g_app.pending = act;
+    g_app.pending_version = 0;
+    g_app.view = VIEW_CONFIRM;
+}
+
+static void open_history(Game *g) {
+    g_app.hist_count = 0;
+    g_app.hist_sel = 0;
+    char path[200];
+    snprintf(path, sizeof(path), "/api/history/wiiu/%s", g->title_id);
+    HttpResult r;
+    if (http_get(g_app.hub_addr, path, &r) == 0) {
+        char *line = (char *)r.body.data;
+        while (line && *line && g_app.hist_count < 12) {
+            char *nl = strchr(line, '\n');
+            if (nl) *nl = 0;
+            int id = 0;
+            long t = 0, size = 0;
+            char dev[41] = "", label[61] = "";
+            int n = sscanf(line, "%d|%ld|%40[^|]|%ld|%60[^\n]", &id, &t, dev, &size, label);
+            if (n >= 2) {
+                int i = g_app.hist_count++;
+                g_app.hist_id[i] = id;
+                g_app.hist_time[i] = t;
+                snprintf(g_app.hist_dev[i], sizeof(g_app.hist_dev[i]), "%s", dev);
+                snprintf(g_app.hist_label[i], sizeof(g_app.hist_label[i]), "%s", n >= 5 ? label : "");
+            }
+            line = nl ? nl + 1 : NULL;
+        }
+    }
+    http_result_free(&r);
+    g_app.view = VIEW_HISTORY;
+}
+
+// ---------------------------------------------------------------- main
+
+int main(void) {
+    WHBProcInit();
+    screen_init();
+    VPADInit();
+    KPADInit();
+    WPADEnableURCC(1);   // allow Pro Controllers
+
+    memset(&g_app, 0, sizeof(g_app));
+    g_app.games = g_games;
+    g_app.version = APP_VERSION;
+    g_app.device_label = "for Wii U";
+    g_app.now = (long)time(NULL);
+
+    busy("Starting up...", -1);
+    if (Mocha_InitLibrary() != MOCHA_RESULT_SUCCESS) {
+        message(0, "Needs Aroma",
+                "SaveRelay couldn't access the system storage. Make sure you're running Aroma "
+                "with the MochaPayload (it's included in the standard Aroma download).");
+    } else {
+        Mocha_MountFS("storage_mlc01", NULL, "/vol/storage_mlc01");
+        g_usb_mounted = Mocha_MountFS("storage_usb01", NULL, "/vol/storage_usb01") == MOCHA_RESULT_SUCCESS;
+        config_load();
+        if (!g_app.hub_addr[0]) {
+            busy("Looking for the hub on your network...", -1);
+            if (hub_discover(g_app.hub_addr, sizeof(g_app.hub_addr), 1500) == 0) config_save();
+        }
+        scan_all();
+        busy("Connecting to the hub...", -1);
+        refresh_hub();
+        g_app.view = VIEW_LIST;
+        int waiting = 0, first = -1;
+        for (int i = 0; i < g_app.count; i++)
+            if (ui_sync_state(&g_games[i]) == ST_SENT_TO_YOU) { waiting++; if (first < 0) first = i; }
+        if (waiting) {
+            g_app.sel = first;
+            char t[120];
+            if (waiting == 1) snprintf(t, sizeof(t), "%.50s was sent to this Wii U - press X", g_games[first].name);
+            else snprintf(t, sizeof(t), "%d saves were sent to this Wii U", waiting);
+            toast(1, t);
+        }
+    }
+
+    int repeat = 0;
+    int quitting = 0;
+    while (WHBProcIsRunning()) {
+        uint32_t trig, hold;
+        read_input(&trig, &hold);
+
+        // auto-repeat for d-pad
+        uint32_t dirs = hold & (VPAD_BUTTON_UP | VPAD_BUTTON_DOWN | VPAD_BUTTON_LEFT | VPAD_BUTTON_RIGHT);
+        if (dirs) {
+            repeat++;
+            if (repeat > 20 && repeat % 4 == 0) trig |= dirs;
+        } else repeat = 0;
+
+        g_app.now = (long)time(NULL);
+        if (g_app.toast_frames > 0) g_app.toast_frames--;
+
+        if ((trig & VPAD_BUTTON_HOME) && !quitting && g_app.view != VIEW_BUSY) {
+            quitting = 1;
+            SYSLaunchMenu();
+        }
+        if (quitting) { OSSleepTicks(OSMillisecondsToTicks(16)); continue; }
+
+        switch (g_app.view) {
+            case VIEW_LIST:
+                if ((trig & VPAD_BUTTON_DOWN) && g_app.sel + 1 < g_app.count) g_app.sel++;
+                if ((trig & VPAD_BUTTON_UP) && g_app.sel > 0) g_app.sel--;
+                if ((trig & VPAD_BUTTON_RIGHT) && g_app.count) { g_app.sel += 7; if (g_app.sel >= g_app.count) g_app.sel = g_app.count - 1; }
+                if ((trig & VPAD_BUTTON_LEFT) && g_app.count) { g_app.sel -= 7; if (g_app.sel < 0) g_app.sel = 0; }
+                if ((trig & VPAD_BUTTON_A) && g_app.count) {
+                    if (g_app.hub_state != HUB_ONLINE) toast(0, "Hub not connected - press - to set it up");
+                    else { busy("Checking where it can go...", -1); open_sendto(); }
+                }
+                if ((trig & VPAD_BUTTON_X) && g_app.count) {
+                    if (g_app.hub_state != HUB_ONLINE) toast(0, "Hub not connected - press - to set it up");
+                    else if (!g_games[g_app.sel].hub_version) toast(0, "This game has no save on the hub yet");
+                    else ask(ACT_DOWNLOAD);
+                }
+                if (trig & VPAD_BUTTON_Y) {
+                    scan_all();
+                    busy("Connecting to the hub...", -1);
+                    refresh_hub();
+                    g_app.view = VIEW_LIST;
+                    toast(g_app.hub_state == HUB_ONLINE, g_app.hub_state == HUB_ONLINE ? "Refreshed" : "Couldn't reach the hub");
+                }
+                if ((trig & VPAD_BUTTON_R) && g_app.count) {
+                    if (g_app.hub_state != HUB_ONLINE) toast(0, "Hub not connected - press - to set it up");
+                    else { busy("Loading history...", -1); open_history(&g_games[g_app.sel]); }
+                }
+                if ((trig & VPAD_BUTTON_PLUS) && g_app.count) {
+                    int n = count_unsynced();
+                    if (g_app.hub_state != HUB_ONLINE) toast(0, "Hub not connected - press - to set it up");
+                    else if (n == 0) toast(1, "Everything is already backed up");
+                    else {
+                        snprintf(g_app.dlg_title, sizeof(g_app.dlg_title), "Back up all?");
+                        snprintf(g_app.dlg_body, sizeof(g_app.dlg_body),
+                                 "Upload the %d save%s that aren't on the hub yet or have changed since the last upload. "
+                                 "Nothing on this Wii U is changed.", n, n == 1 ? "" : "s");
+                        snprintf(g_app.dlg_ok, sizeof(g_app.dlg_ok), "Back up");
+                        g_app.pending = ACT_BACKUP_ALL;
+                        g_app.view = VIEW_CONFIRM;
+                    }
+                }
+                if (trig & VPAD_BUTTON_MINUS) {
+                    addr_to_digits(g_app.hub_addr, g_app.edit_digits);
+                    g_app.edit_cursor = 0;
+                    g_app.view = VIEW_SETTINGS;
+                }
+                break;
+
+            case VIEW_HISTORY:
+                if ((trig & VPAD_BUTTON_DOWN) && g_app.hist_sel + 1 < g_app.hist_count) g_app.hist_sel++;
+                if ((trig & VPAD_BUTTON_UP) && g_app.hist_sel > 0) g_app.hist_sel--;
+                if ((trig & VPAD_BUTTON_A) && g_app.hist_count) {
+                    Game *g = &g_games[g_app.sel];
+                    int i = g_app.hist_sel;
+                    char when[40];
+                    ui_format_ago(g_app.now, g_app.hist_time[i], when, sizeof(when));
+                    snprintf(g_app.dlg_title, sizeof(g_app.dlg_title), "Restore v%d?", g_app.hist_id[i]);
+                    snprintf(g_app.dlg_body, sizeof(g_app.dlg_body),
+                             "Put version %d of %.60s (%s, from %s) on this Wii U.\n"
+                             "Your current save is backed up to the SD card first.",
+                             g_app.hist_id[i], g->name, when, g_app.hist_dev[i]);
+                    snprintf(g_app.dlg_ok, sizeof(g_app.dlg_ok), "Restore");
+                    g_app.pending = ACT_DOWNLOAD;
+                    g_app.pending_version = i == 0 ? 0 : g_app.hist_id[i];
+                    g_app.view = VIEW_CONFIRM;
+                }
+                if (trig & VPAD_BUTTON_B) g_app.view = VIEW_LIST;
+                break;
+
+            case VIEW_SENDTO:
+                if ((trig & VPAD_BUTTON_DOWN) && g_app.dest_sel + 1 < g_app.dest_count) g_app.dest_sel++;
+                if ((trig & VPAD_BUTTON_UP) && g_app.dest_sel > 0) g_app.dest_sel--;
+                if (trig & VPAD_BUTTON_A) do_upload(&g_games[g_app.sel], g_app.dest_id[g_app.dest_sel], 0);
+                else if (trig & VPAD_BUTTON_B) g_app.view = VIEW_LIST;
+                break;
+
+            case VIEW_CONFIRM:
+                if (trig & VPAD_BUTTON_A) {
+                    if (g_app.pending == ACT_BACKUP_ALL) do_backup_all();
+                    else if (g_app.pending == ACT_FORCE_UPLOAD) do_upload(&g_games[g_app.sel], g_retry_target, 1);
+                    else if (g_app.pending == ACT_UPLOAD) do_upload(&g_games[g_app.sel], "", 0);
+                    else do_download(&g_games[g_app.sel], g_app.pending_version);
+                } else if (trig & VPAD_BUTTON_B) g_app.view = VIEW_LIST;
+                break;
+
+            case VIEW_MESSAGE:
+                if (trig & (VPAD_BUTTON_A | VPAD_BUTTON_B)) g_app.view = VIEW_LIST;
+                break;
+
+            case VIEW_SETTINGS: {
+                char *d = g_app.edit_digits;
+                int cur = g_app.edit_cursor;
+                if ((trig & VPAD_BUTTON_RIGHT) && cur < 15) g_app.edit_cursor++;
+                if ((trig & VPAD_BUTTON_LEFT) && cur > 0) g_app.edit_cursor--;
+                if (trig & VPAD_BUTTON_UP) d[cur] = d[cur] == '9' ? '0' : d[cur] + 1;
+                if (trig & VPAD_BUTTON_DOWN) d[cur] = d[cur] == '0' ? '9' : d[cur] - 1;
+                if (trig & VPAD_BUTTON_A) {
+                    digits_to_addr(d, g_app.hub_addr, sizeof(g_app.hub_addr));
+                    config_save();
+                    busy("Connecting to the hub...", -1);
+                    refresh_hub();
+                    g_app.view = VIEW_LIST;
+                    toast(g_app.hub_state == HUB_ONLINE, g_app.hub_state == HUB_ONLINE ? "Connected to the hub" : "Saved, but the hub didn't answer");
+                }
+                if (trig & VPAD_BUTTON_Y) {
+                    busy("Looking for the hub on your network...", -1);
+                    char found[64];
+                    if (hub_discover(found, sizeof(found), 2000) == 0) {
+                        addr_to_digits(found, g_app.edit_digits);
+                        toast(1, "Found a hub - press A to save");
+                    } else {
+                        toast(0, "No hub found. Is it running on your PC?");
+                    }
+                    g_app.view = VIEW_SETTINGS;
+                }
+                if (trig & VPAD_BUTTON_B) g_app.view = VIEW_LIST;
+                break;
+            }
+            default:
+                break;
+        }
+        // Drawing the full screen in software is slow-ish, so only redraw when needed.
+        static int last_toast = 0;
+        int animating = g_app.toast_frames > 0 || last_toast > 0;
+        last_toast = g_app.toast_frames;
+        if (trig || animating || g_app.frame < 2) present();
+        else OSSleepTicks(OSMillisecondsToTicks(16));
+    }
+
+    for (int i = 0; i < g_app.count; i++) free(g_games[i].icon);
+    Mocha_UnmountFS("storage_mlc01");
+    if (g_usb_mounted) Mocha_UnmountFS("storage_usb01");
+    Mocha_DeInitLibrary();
+    screen_shutdown();
+    OSScreenShutdown();
+    KPADShutdown();
+    VPADShutdown();
+    WHBProcShutdown();
+    return 0;
+}
