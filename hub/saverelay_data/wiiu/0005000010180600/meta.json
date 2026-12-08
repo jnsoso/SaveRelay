@@ -8,12 +8,32 @@
       "size": 114176,
       "hash": "92d741d61ad7e2e3baba265bc61c6785ab211005",
       "files": 1
+    },
+    {
+      "id": 2,
+      "time": 1796691690,
+      "device": "Nicks_thor",
+      "size": 111616,
+      "hash": "66e3e4089ee24ce053d7351a279b0a6bd92b15d3",
+      "files": 1
+    },
+    {
+      "id": 3,
+      "time": 1796691978,
+      "device": "wiiu",
+      "size": 114176,
+      "hash": "92d741d61ad7e2e3baba265bc61c6785ab211005",
+      "files": 1
     }
   ],
   "synced": {
     "wiiu": {
-      "id": 1,
+      "id": 3,
       "hash": "92d741d61ad7e2e3baba265bc61c6785ab211005"
+    },
+    "Nicks_thor": {
+      "id": 2,
+      "hash": "66e3e4089ee24ce053d7351a279b0a6bd92b15d3"
     }
   },
   "inbox": {

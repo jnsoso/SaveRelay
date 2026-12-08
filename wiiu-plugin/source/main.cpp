@@ -38,6 +38,7 @@ static long     g_last_start = 0;
 static OSThread g_thread;
 static uint8_t  g_stack[0x10000] __attribute__((aligned(16)));
 static bool     g_thread_running = false;
+static volatile bool g_worker_done = false;
 static uint64_t g_job_title = 0;
 static long     g_job_start = 0;
 static long     g_job_seconds = 0;
@@ -105,7 +106,7 @@ static void report_now_playing(const Config &cfg) {
     }
 }
 
-static int worker(int, const char **) {
+static int worker_body() {
     // Give the network a moment to come up.
     OSSleepTicks(OSSecondsToTicks(4));
 
@@ -190,8 +191,19 @@ static int worker(int, const char **) {
     return 0;
 }
 
-static void wait_for_worker() {
-    if (g_thread_running) {
+static int worker(int, const char **) {
+    int r = worker_body();
+    g_worker_done = true;
+    return r;
+}
+
+// Wait for the backup to finish, but never hold up the console for long: if the
+// network is slow, leave the backup running in the background and carry on.
+static void wait_for_worker(int max_seconds = 8) {
+    if (!g_thread_running) return;
+    for (int i = 0; i < max_seconds * 20 && !g_worker_done; i++)
+        OSSleepTicks(OSMillisecondsToTicks(50));
+    if (g_worker_done) {
         int ret;
         OSJoinThread(&g_thread, &ret);
         g_thread_running = false;
@@ -204,11 +216,12 @@ INITIALIZE_PLUGIN() {
 }
 
 DEINITIALIZE_PLUGIN() {
-    wait_for_worker();
+    if (g_thread_running) { int ret; OSJoinThread(&g_thread, &ret); g_thread_running = false; }
     if (g_notify_ok) NotificationModule_DeInitLibrary();
 }
 
 ON_APPLICATION_START() {
+    wait_for_worker(0);   // tidy up a finished backup from earlier
     uint64_t now_title = OSGetTitleID();
     long now = (long)time(nullptr);
 
@@ -223,6 +236,7 @@ ON_APPLICATION_START() {
         g_job_seconds = backup ? now - g_last_start : 0;
         if (OSCreateThread(&g_thread, worker, 0, nullptr, g_stack + sizeof(g_stack), sizeof(g_stack), 16,
                            OS_THREAD_ATTRIB_AFFINITY_ANY)) {
+            g_worker_done = false;
             OSSetThreadName(&g_thread, "SaveRelay backup");
             OSResumeThread(&g_thread);
             g_thread_running = true;

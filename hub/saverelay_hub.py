@@ -36,6 +36,15 @@ MAX_UPLOAD = 512 * 1024 * 1024
 KEEP_VERSIONS = 30
 
 ID_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+def device_id(name):
+    """'Nick's Thor' -> 'nicks-thor'. Device names are typed by people, so tidy them up
+    instead of rejecting them."""
+    if not name:
+        return name
+    out = re.sub(r"[^a-z0-9_.-]+", "-", name.strip().lower().replace("'", "")).strip("-.")
+    return out[:64] or "device"
+
+
 ACCOUNT_RE = re.compile(r"^user/(8[0-9a-fA-F]{7})(/.*)$")
 
 PLATFORMS = {
@@ -1012,7 +1021,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         p, q = self.parts()
-        qv = lambda k, d="": q.get(k, [d])[0]
+        qv = lambda k, d="": (device_id if k in ("device", "exclude", "target") else str)(q.get(k, [d])[0])
         version = int(qv("version")) if qv("version").isdigit() else None
 
         if not p:
@@ -1324,13 +1333,13 @@ class Handler(BaseHTTPRequestHandler):
             got += len(chunk)
         if got != length:
             return self.err(400, "upload cut off")
-        target = q.get("target", [""])[0]
+        target = device_id(q.get("target", [""])[0])
         if target and not ID_RE.match(target):
             return self.err(400, "bad target")
         data = b"".join(chunks)
         try:
             vid, new = store_save(p[2], p[3], data, q.get("name", [""])[0][:100],
-                                  q.get("device", [""])[0][:40], target=target if target != PC_CEMU else "",
+                                  device_id(q.get("device", [""])[0])[:40], target=target if target != PC_CEMU else "",
                                   label=q.get("label", [""])[0], check_conflict=not q.get("force", [""])[0])
         except Conflict as c:
             l = c.latest

@@ -11,6 +11,22 @@
       "wiiu"
     ],
     "label": "Wii U",
-    "seen": 1796688000
+    "seen": 1796691782
+  },
+  "test-thor": {
+    "platforms": [
+      "n64",
+      "ps2",
+      "wiiu"
+    ],
+    "label": "AYN Thor",
+    "seen": 1796690182
+  },
+  "Nicks_thor": {
+    "platforms": [
+      "wiiu"
+    ],
+    "label": "AYN Thor",
+    "seen": 1796691690
   }
 }
