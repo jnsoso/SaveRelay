@@ -107,27 +107,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) { HubClient.discover() }?.let { setHub(it, refreshAfter = false) }
             }
             val conns = connectors()
-            val locals = withContext(Dispatchers.IO) {
-                conns.flatMap { c -> runCatching { c.scan().map { it to c } }.getOrDefault(emptyList()) }
-            }
             val platforms = (conns.map { it.platform } + listOf("wiiu")).distinct()
+            // Talk to the hub first, so a slow save scan can't make it look offline.
             var hubSaves: List<HubSave> = emptyList()
             if (settings.hub.isEmpty()) {
                 hubState = HubState.NOT_SET
             } else {
                 hubState = HubState.CHECKING
                 hubSaves = withContext(Dispatchers.IO) {
-                    try {
-                        val c = HubClient(settings.hub)
+                    fun talk(address: String): List<HubSave> {
+                        val c = HubClient(address)
                         c.hello(settings.device, conns.map { it.platform }.distinct(), android.os.Build.MODEL ?: "Android")
-                        val all = platforms.flatMap { c.list(it, settings.device) }
-                        hubState = HubState.ONLINE
-                        all
+                        return platforms.flatMap { c.list(it, settings.device) }
+                    }
+                    try {
+                        talk(settings.hub).also { hubState = HubState.ONLINE }
                     } catch (e: HubException) {
-                        hubState = HubState.OFFLINE
-                        emptyList()
+                        // The hub may have a new address (new router lease, VPN...). Look for it once.
+                        val found = HubClient.discover()
+                        if (found != null && found != settings.hub) {
+                            runCatching { talk(found) }.getOrNull()?.also {
+                                withContext(Dispatchers.Main) { setHub(found, refreshAfter = false) }
+                                hubState = HubState.ONLINE
+                            } ?: emptyList<HubSave>().also { hubState = HubState.OFFLINE }
+                        } else {
+                            hubState = HubState.OFFLINE
+                            emptyList()
+                        }
                     }
                 }
+            }
+            val locals = withContext(Dispatchers.IO) {
+                conns.flatMap { c -> runCatching { c.scan().map { it to c } }.getOrDefault(emptyList()) }
             }
             val byKey = LinkedHashMap<String, GameRow>()
             for ((l, c) in locals) {

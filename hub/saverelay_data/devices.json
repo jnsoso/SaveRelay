@@ -1,0 +1,16 @@
+{
+  "ayn-thor": {
+    "platforms": [
+      "wiiu"
+    ],
+    "label": "AYN Thor",
+    "seen": 1796686198
+  },
+  "wiiu": {
+    "platforms": [
+      "wiiu"
+    ],
+    "label": "Wii U",
+    "seen": 1796688000
+  }
+}

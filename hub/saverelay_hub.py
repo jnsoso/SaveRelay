@@ -1368,14 +1368,32 @@ def discovery_loop(port):
 
 
 def lan_ip():
+    """The address other devices at home should use. Prefers a normal home-network
+    address (192.168.x.x) over VPN addresses like Mullvad's or Tailscale's."""
+    found = []
+    try:
+        found += socket.gethostbyname_ex(socket.gethostname())[2]
+    except OSError:
+        pass
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("10.255.255.255", 1))
-        return s.getsockname()[0]
+        found.append(s.getsockname()[0])
     except OSError:
-        return "127.0.0.1"
+        pass
     finally:
         s.close()
+    found = [ip for ip in found if not ip.startswith("127.")]
+
+    def rank(ip):
+        if ip.startswith("192.168."):
+            return 0
+        if re.match(r"172\.(1[6-9]|2\d|3[01])\.", ip):
+            return 1
+        if ip.startswith("10."):
+            return 2
+        return 3          # 100.x (Tailscale) and anything else last
+    return min(found, key=rank) if found else "127.0.0.1"
 
 
 def save_config():

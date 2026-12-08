@@ -215,6 +215,8 @@ class CemuConnector(private val ctx: Context, private val rootUri: Uri) : Connec
  * DuckStation memory cards, PPSSPP etc.). Each file = one game. The user picks the
  * folder and which system it is.
  */
+private const val MAX_SAVE_FILE = 64L * 1024 * 1024
+
 class FolderConnector(
     private val ctx: Context,
     private val rootUri: Uri,
@@ -230,7 +232,8 @@ class FolderConnector(
 
     override fun scan(): List<LocalSave> {
         val r = root ?: return emptyList()
-        return r.listFiles().filter { it.isFile && it.name != null && !it.name!!.startsWith(".") }.map { f ->
+        // Save files are small; skip anything big (a ROM or disc image in the same folder).
+        return r.listFiles().filter { it.isFile && it.name != null && !it.name!!.startsWith(".") && it.length() <= MAX_SAVE_FILE }.map { f ->
             val data = ctx.contentResolver.openInputStream(f.uri)?.use { it.readBytes() } ?: ByteArray(0)
             val entries = listOf(Tar.Entry(f.name!!, data))
             LocalSave(platform, gameIdFor(f.name!!), f.name!!.substringBeforeLast('.'), f.lastModified() / 1000,

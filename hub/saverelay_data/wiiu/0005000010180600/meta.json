@@ -1,0 +1,22 @@
+{
+  "name": "Captain Toad: Treasure Tracker",
+  "versions": [
+    {
+      "id": 1,
+      "time": 1796687540,
+      "device": "wiiu",
+      "size": 114176,
+      "hash": "92d741d61ad7e2e3baba265bc61c6785ab211005",
+      "files": 1
+    }
+  ],
+  "synced": {
+    "wiiu": {
+      "id": 1,
+      "hash": "92d741d61ad7e2e3baba265bc61c6785ab211005"
+    }
+  },
+  "inbox": {
+    "ayn-thor": 1
+  }
+}

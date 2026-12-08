@@ -9,6 +9,20 @@
 #include <sys/time.h>
 #include <unistd.h>
 #include <sys/select.h>
+#include <fcntl.h>
+#include <errno.h>
+
+#define CONNECT_TIMEOUT_S 4
+#define IO_TIMEOUT_S      20
+
+// Wait until the socket can be read (or written). Returns >0 when ready, 0 on timeout.
+static int wait_ready(int s, int for_write, int seconds) {
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(s, &set);
+    struct timeval tv = { seconds, 0 };
+    return select(s + 1, for_write ? NULL : &set, for_write ? &set : NULL, NULL, &tv);
+}
 
 static int connect_server(const char *server, HttpResult *res) {
     char host[64];
@@ -28,28 +42,31 @@ static int connect_server(const char *server, HttpResult *res) {
     int s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s < 0) { snprintf(res->error, sizeof(res->error), "socket() failed"); return -1; }
 
-    // Timeouts so a hub that disappears mid-transfer can't freeze the app.
-    // (The Wii U's socket library doesn't define these, so only use them where they exist.)
-    struct timeval tv = { 15, 0 };
-    (void)tv;
-#ifdef SO_RCVTIMEO
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-#endif
-#ifdef SO_SNDTIMEO
-    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-#endif
-
-    if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+    // Connect without blocking, so a hub that's off or firewalled can't freeze the app.
+    int flags = fcntl(s, F_GETFL, 0);
+    fcntl(s, F_SETFL, flags | O_NONBLOCK);
+    int rc = connect(s, (struct sockaddr *)&addr, sizeof(addr));
+    if (rc != 0 && (errno == EINPROGRESS || errno == EWOULDBLOCK || errno == EALREADY)) {
+        rc = -1;
+        if (wait_ready(s, 1, CONNECT_TIMEOUT_S) > 0) {
+            int err = 0;
+            socklen_t el = sizeof(err);
+            if (getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &el) == 0 && err == 0) rc = 0;
+        }
+    }
+    if (rc != 0) {
         snprintf(res->error, sizeof(res->error), "can't reach hub at %s", server);
         close(s);
         return -1;
     }
+    fcntl(s, F_SETFL, flags & ~O_NONBLOCK);
     return s;
 }
 
 static int send_all(int s, const uint8_t *p, size_t n) {
     while (n) {
         size_t chunk = n > 32768 ? 32768 : n;
+        if (wait_ready(s, 1, IO_TIMEOUT_S) <= 0) return -1;
         ssize_t w = send(s, p, chunk, 0);
         if (w <= 0) return -1;
         p += w;
@@ -85,7 +102,7 @@ static int request(const char *server, const char *method, const char *path,
     Buffer raw = {0};
     uint8_t tmp[16384];
     for (;;) {
-        ssize_t r = recv(s, tmp, sizeof(tmp), 0);
+        ssize_t r = wait_ready(s, 0, IO_TIMEOUT_S) > 0 ? recv(s, tmp, sizeof(tmp), 0) : -1;
         if (r < 0) {
             snprintf(res->error, sizeof(res->error), "receive failed / timed out");
             close(s);
