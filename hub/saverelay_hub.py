@@ -137,6 +137,15 @@ def register_device(name, platforms, label):
             json.dump(d, f, indent=2)
 
 
+def forget_device(name):
+    """Remove an old or renamed device from the list (it comes back if it says hello again)."""
+    with lock:
+        d = load_devices()
+        if d.pop(name, None) is not None:
+            with open(devices_path(), "w", encoding="utf-8") as f:
+                json.dump(d, f, indent=2)
+
+
 def device_label(dev, devices=None):
     """What to call a device on screen: the name it gave the hub, else its id."""
     if dev == "pc-cemu":
@@ -471,6 +480,14 @@ def self_update():
     with open(me + ".new", "wb") as f:
         f.write(new)
     os.replace(me + ".new", me)
+    # helper modules that ship next to the hub (e.g. stfs.py for the Xbox 360 tools)
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(update_asset(UPDATE_TARGETS["hub"][0]))) as z:
+        for n in z.namelist():
+            base = os.path.basename(n)
+            if base.endswith(".py") and base not in ("saverelay_hub.py", "saverelay_app.py"):
+                with open(os.path.join(os.path.dirname(me), base), "wb") as f:
+                    f.write(z.read(n))
 
     def restart():
         time.sleep(1.5)
@@ -862,19 +879,26 @@ def render_index(addr):
     dev_rows = "".join(
         f'<div class="row" style="padding:10px 14px"><div class="grow"><div class="name">{html.escape(i.get("label", n))}</div>'
         f'<div class="meta">{html.escape(n)} &middot; plays {", ".join(html.escape(PLATFORMS.get(p, (p, ""))[0]) for p in i.get("platforms", []))}</div></div>'
-        f'<span class="meta">seen {ago(i.get("seen", 0))}</span></div>' for n, i in sorted(devs.items(), key=lambda kv: -kv[1].get("seen", 0)))
+        f'<span class="meta">seen {ago(i.get("seen", 0))}</span>'
+        f'<form method="post" action="/forget-device/{quote(n)}" style="margin:0" '
+        f'onsubmit="return confirm(\'Remove {html.escape(i.get("label", n), quote=True)} ({html.escape(n, quote=True)}) from this list? '
+        f'It comes back by itself if it connects again. Saves are not touched.\')">'
+        f'<button class="btn" style="cursor:pointer;padding:6px 10px" title="Remove from this list">Forget</button></form></div>'
+        for n, i in sorted(devs.items(), key=lambda kv: -kv[1].get("seen", 0)))
     cemu_val = html.escape(CONFIG.get("pc_cemu_mlc", ""))
     cemu_ok = pc_cemu_saves_dir()
     cemu_state = ('<span class="badge" style="--c:#34d399">connected</span>' if cemu_ok else
                   ('<span class="badge" style="--c:#f87171">folder not found</span>' if cemu_val else ""))
     settings = f"""<h2 style="font-size:20px;margin:34px 0 12px">Got a save from a friend?</h2>
-<div class="card" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div class="grow meta">Import a <code>.saverelay</code> file.
-It's added as a new version named "From ...". Then send it to your device from the game's page.</div>
-<label class="btn p" style="cursor:pointer">Choose file<input type="file" accept=".saverelay" id="imp" hidden></label>
+<div class="card" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div class="grow meta">Import a <code>.saverelay</code> file,
+or an <b>Xbox 360 save</b> from anywhere (it's made yours automatically). It's added as a new version. Then send it to your device from the game's page.</div>
+<label class="btn p" style="cursor:pointer">Choose file<input type="file" id="imp" hidden></label>
 <span id="impmsg" class="meta"></span></div>
 <script>document.getElementById('imp').onchange=async e=>{{const f=e.target.files[0];if(!f)return;
 const m=document.getElementById('impmsg');m.textContent='Importing...';
-const r=await fetch('/api/import',{{method:'POST',body:await f.arrayBuffer()}});const t=await r.text();
+const buf=await f.arrayBuffer();const head=new TextDecoder().decode(buf.slice(0,4));
+const is360=['CON ','LIVE','PIRS'].includes(head);
+const r=await fetch(is360?'/api/import-360?name='+encodeURIComponent(f.name):'/api/import',{{method:'POST',body:buf}});const t=await r.text();
 if(t.startsWith('OK ')){{const p=t.slice(3).trim().split('/');location.href='/game/'+p[0]+'/'+p[1]}}else m.textContent=t.replace('ERR ','')}}</script>
 <h2 style="font-size:20px;margin:34px 0 12px">Devices</h2>
 <div class="list">{dev_rows or '<div class="empty">No devices yet. Open SaveRelay on a console or phone.</div>'}</div>
@@ -915,7 +939,9 @@ def render_game(platform, game, addr, notice=""):
                     f"<select name='target' class='btn' style='color:var(--t)'>{opts}</select>"
                     f"<button class='btn p' style='cursor:pointer'>Send</button></form> "
                     f"<a class='btn' href='{dl}' title='Download .tar'>&darr;</a> "
-                    f"<a class='btn' href='{share}' title='Share file for a friend'>Share</a></td></tr>")
+                    f"<a class='btn' href='{share}' title='Share file for a friend'>Share</a>"
+                    + (f" <a class='btn' href='/x360/{quote(game)}/{v['id']}' title='Look inside, make it yours'>Inside</a>"
+                       if platform == "x360" else "") + "</td></tr>")
     note = f'<div class="card" style="border-color:#34d399;margin-bottom:14px">{html.escape(notice)}</div>' if notice else ""
     body = note + f"""<a class="back" href="/">&larr; All saves</a>
 <div class="card"><div style="display:flex;gap:16px;align-items:center;margin-bottom:18px">
@@ -928,6 +954,133 @@ def render_game(platform, game, addr, notice=""):
 Named saves are kept forever. <b>Share</b> makes a file a friend can import into their own hub.<br><b>Roll back or send:</b> pick where a version should go and press Send.
 It becomes the latest version and that device sees it as "Sent to you". The hub keeps the last {KEEP_VERSIONS} versions.</p></div>"""
     return page(f"{meta['name']} - SaveRelay Hub", body, addr)
+
+
+# ============================================================ Xbox 360 save tools
+
+def x360_known_owner():
+    """Your profile IDs and console ID, learned from saves your 360 uploaded."""
+    import stfs
+    from collections import Counter
+    xuids, consoles = Counter(), Counter()
+    for g in all_games():
+        if g["platform"] != "x360":
+            continue
+        for v in load_meta("x360", g["game"])["versions"]:
+            if v.get("xuid") and v.get("device") not in ("shared", "x360-tools"):
+                xuids[v["xuid"].upper()] += 1
+        try:
+            _, data = read_version("x360", g["game"])
+            for _, pkg in x360_packages(data):
+                if pkg.profile_id in xuids:
+                    consoles[pkg.console_id] += 1
+        except Exception:
+            pass
+    return [x for x, _ in xuids.most_common()], (consoles.most_common(1)[0][0] if consoles else "")
+
+
+def x360_packages(tar_data):
+    """(path in the save, stfs.Package) for each 360 save package in a stored version."""
+    import stfs
+    out = []
+    with tarfile.open(fileobj=io.BytesIO(tar_data), mode="r:") as t:
+        for m in t.getmembers():
+            if m.isfile():
+                data = t.extractfile(m).read()
+                if stfs.is_package(data):
+                    try:
+                        out.append((m.name, stfs.Package(data)))
+                    except stfs.StfsError:
+                        pass
+    return out
+
+
+def render_x360(game, vid, addr, notice=""):
+    v, data = read_version("x360", game, vid)
+    if not v:
+        return None
+    meta = load_meta("x360", game)
+    xuids, console = x360_known_owner()
+    cards = []
+    for path, pkg in x360_packages(data):
+        mine = pkg.profile_id in xuids
+        owner = ('<span class="badge" style="--c:#34d399">your profile</span>' if mine else
+                 '<span class="badge" style="--c:#fbbf24">someone else\'s profile</span>')
+        check = ('' if pkg.header_hash_ok() else ' <span class="badge" style="--c:#f87171">checksum wrong</span>')
+        rows = []
+        try:
+            files = pkg.files()
+        except Exception:
+            files = []
+        for f in files:
+            if f["dir"]:
+                continue
+            link = f"/x360-file/{quote(game)}/{vid}?pkg={quote(path)}&path={quote(f['path'])}"
+            rows.append(f"<tr><td>{html.escape(f['path'])}</td><td>{f['size'] / 1024:.1f} KB</td>"
+                        f"<td><a class='btn' href='{link}'>&darr; Download</a></td></tr>")
+        opts = "".join(f"<option value='{x}'>{x}</option>" for x in xuids)
+        mine_form = (f"""<form method="post" action="/x360-mine/{quote(game)}/{vid}" style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+<input type="hidden" name="pkg" value="{html.escape(path, quote=True)}">
+<span class="meta">Profile</span>
+<input name="profile" list="xuids" value="{xuids[0] if xuids else ''}" placeholder="16-digit profile ID (E000...)" maxlength="16"
+ style="background:var(--s2);border:1px solid var(--b);border-radius:10px;padding:8px 10px;color:var(--t);font:inherit;width:200px">
+<datalist id="xuids">{opts}</datalist>
+<span class="meta">Console</span>
+<input name="console" value="{console}" placeholder="10-digit console ID (optional)" maxlength="10"
+ style="background:var(--s2);border:1px solid var(--b);border-radius:10px;padding:8px 10px;color:var(--t);font:inherit;width:170px">
+<button class="btn p" style="cursor:pointer">Make it mine</button></form>""")
+        cards.append(f"""<div class="card" style="margin-bottom:14px">
+<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="font-size:18px">{html.escape(pkg.display_name or path)}</b>{owner}{check}</div>
+<div class="meta" style="margin:4px 0 12px">{html.escape(pkg.magic)} package &middot; title {pkg.title_id} &middot; profile {pkg.profile_id} &middot; console {pkg.console_id}</div>
+<table><tr><th>FILE INSIDE</th><th>SIZE</th><th></th></tr>{''.join(rows) or '<tr><td colspan=3>No files.</td></tr>'}</table>
+{mine_form}</div>""")
+    note = f'<div class="card" style="border-color:#34d399;margin-bottom:14px">{html.escape(notice)}</div>' if notice else ""
+    body = note + f"""<a class="back" href="/game/x360/{quote(game)}">&larr; {html.escape(meta['name'])}</a>
+<h2 style="font-size:22px;margin:4px 0 16px">Inside version {vid}</h2>
+{''.join(cards) or '<div class="card">No Xbox 360 save packages in this version.</div>'}
+<p class="meta"><b>Make it mine</b> puts your profile (and console) ID into the save and fixes its checksum, so a save from a
+friend or the internet loads on your 360. It's saved as a new version; the original stays here. Works on modded consoles
+(RGH/JTAG, like yours with Aurora) - they don't check Microsoft's signature on saves. Then open SaveRelay on the 360 to download it.</p>"""
+    return page(f"Inside {meta['name']} - SaveRelay Hub", body, addr)
+
+
+def x360_make_mine(game, vid, pkg_path, profile, console=""):
+    import stfs
+    v, data = read_version("x360", game, vid)
+    if not v:
+        raise ValueError("no such version")
+    profile = profile.strip().upper()
+    console = console.strip().upper()
+    if not re.match(r"^[0-9A-F]{16}$", profile):
+        raise ValueError("the profile ID must be 16 hex digits (like E0000123456789AB)")
+    if console and not re.match(r"^[0-9A-F]{10}$", console):
+        raise ValueError("the console ID must be 10 hex digits")
+    files = []
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as t:
+        for m in t.getmembers():
+            if m.isfile():
+                b = t.extractfile(m).read()
+                if m.name == pkg_path:
+                    b = stfs.Package(b).set_owner(profile_id=profile, console_id=console or None)
+                files.append((m.name, b))
+    label = f"Made yours (from v{vid})"
+    return store_save("x360", game, build_tar(files), "", "x360-tools", {"xuid": profile}, label=label)
+
+
+def x360_import(filename, data, profile=""):
+    """A raw 360 save file (e.g. downloaded from the internet): make it yours and add it."""
+    import stfs
+    pkg = stfs.Package(data)
+    xuids, console = x360_known_owner()
+    profile = (profile or (xuids[0] if xuids else "")).upper()
+    if profile:
+        data = pkg.set_owner(profile_id=profile, console_id=console or None)
+        pkg = stfs.Package(data)
+    name = re.sub(r"[^A-Za-z0-9_.-]", "_", os.path.basename(filename or "save"))[:40] or "save"
+    vid, _ = store_save("x360", pkg.title_id, build_tar([(f"00000001/{name}", data)]), pkg.title_name or pkg.title_id,
+                        "shared", {"xuid": profile} if profile else None,
+                        label=("Imported" + (", made yours" if profile else ""))[:60])
+    return pkg.title_id, vid
 
 
 def weekly_recap():
@@ -1064,6 +1217,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, render_stats(self.addr), "text/html; charset=utf-8")
         if p[0] == "game" and len(p) == 3 and self.ids_ok(p[1], p[2]):
             return self.send(200, render_game(p[1], p[2], self.addr), "text/html; charset=utf-8")
+        if p[0] == "x360" and len(p) == 3 and self.ids_ok("x360", p[1]) and p[2].isdigit():
+            body = render_x360(p[1], int(p[2]), self.addr, qv("done"))
+            return self.send(200, body, "text/html; charset=utf-8") if body else self.err(404, "no such version")
+        if p[0] == "x360-file" and len(p) == 3 and self.ids_ok("x360", p[1]) and p[2].isdigit():
+            _, data = read_version("x360", p[1], int(p[2]))
+            pkg = next((k for n, k in x360_packages(data or b"") if n == qv("pkg")), None) if data else None
+            if not pkg:
+                return self.err(404, "no such save")
+            try:
+                blob = pkg.extract(qv("path"))
+            except ValueError as e:
+                return self.err(404, str(e))
+            fname = re.sub(r"[^A-Za-z0-9_.-]", "_", qv("path").rsplit("/", 1)[-1]) or "file.bin"
+            return self.send(200, blob, "application/octet-stream",
+                             {"Content-Disposition": f'attachment; filename="{fname}"'})
         if p[0] != "api":
             return self.err(404, "not found")
         p = p[1:]
@@ -1285,6 +1453,35 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p, q = self.parts()
+        if len(p) == 2 and p[0] == "forget-device" and ID_RE.match(p[1]):
+            forget_device(p[1])
+            self.send_response(303)
+            self.send_header("Location", "/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if len(p) == 3 and p[0] == "x360-mine" and self.ids_ok("x360", p[1]) and p[2].isdigit():
+            form = parse_qs((self.read_body(4096) or b"").decode("utf-8", "ignore"))
+            try:
+                vid, _ = x360_make_mine(p[1], int(p[2]), form.get("pkg", [""])[0],
+                                        form.get("profile", [""])[0], form.get("console", [""])[0])
+            except (ValueError, tarfile.TarError) as e:
+                return self.err(400, str(e))
+            self.send_response(303)
+            self.send_header("Location", f"/x360/{quote(p[1])}/{vid}?done=" +
+                             quote(f"Done! Version {vid} is yours. Open SaveRelay on your 360 to download it."))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if p == ["api", "import-360"]:
+            body = self.read_body(MAX_UPLOAD)
+            if not body:
+                return self.err(400, "bad upload")
+            try:
+                title, vid = x360_import(q.get("name", [""])[0], body, q.get("profile", [""])[0])
+            except ValueError as e:
+                return self.err(400, f"that isn't an Xbox 360 save ({e})")
+            return self.send(200, f"OK x360/{title}/{vid}\n")
         # import a .saverelay share file (sent as the raw request body by the hub page)
         if p == ["api", "import"]:
             body = self.read_body(MAX_UPLOAD)
