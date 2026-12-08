@@ -102,7 +102,7 @@ jobs:
         run: python3 tools/set_version.py "${GITHUB_REF_NAME}"
       - name: Zip
         run: |
-          (cd hub && zip -r ../SaveRelay-Hub.zip saverelay_hub.py "Start SaveRelay Hub.bat" "Start SaveRelay Hub (no window).vbs" "Start with Windows (on-off).bat" start_hub.sh README.md)
+          (cd hub && zip -r ../SaveRelay-Hub.zip saverelay_hub.py stfs.py "Start SaveRelay Hub.bat" "Start SaveRelay Hub (no window).vbs" "Start with Windows (on-off).bat" start_hub.sh README.md)
           (cd xbox360 && zip -r ../SaveRelay-Xbox360-Aurora.zip SaveRelay)
       - uses: actions/upload-artifact@v4
         with:
@@ -131,7 +131,7 @@ jobs:
           cp docs/logo.png hub/logo.png
           cd hub
           pyinstaller --onefile --noconsole --name SaveRelay-PC --icon saverelay.ico \
-            --add-data "logo.png;." --hidden-import pystray._win32 saverelay_app.py
+            --add-data "logo.png;." --hidden-import pystray._win32 --hidden-import stfs saverelay_app.py
       - uses: actions/upload-artifact@v4
         with:
           name: SaveRelay-PC
