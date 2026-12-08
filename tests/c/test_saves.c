@@ -43,6 +43,7 @@ int main(int argc, char **argv) {
     snprintf(p, sizeof(p), "%s/10143500/meta/meta.xml", a_root); write_file(p, xml, strlen(xml));
     // console B: same game, older save, different account folder
     snprintf(p, sizeof(p), "%s/10143500/user/80000002/save0.dat", b_root); write_file(p, "old", 3);
+    snprintf(p, sizeof(p), "%s/10143500/user/80000002/stale.dat", b_root); write_file(p, "old", 3);
 
     Game a[4], b[4];
     int na = 0, nb = 0;
@@ -83,10 +84,21 @@ int main(int argc, char **argv) {
     CHECK(!strcmp(acct, "80000002"), "maps the save into this console's account folder");
     snprintf(p, sizeof(p), "%s/10143500/user/80000002/save0.dat", b_root);
     CHECK(file_size(p) == 70000, "big file restored intact");
+    snprintf(p, sizeof(p), "%s/10143500/user/80000002/stale.dat", b_root);
+    CHECK(file_size(p) == -1, "removes old files the downloaded save doesn't have");
     snprintf(p, sizeof(p), "%s/10143500/meta/meta.xml", b_root);
     CHECK(file_size(p) == -1, "never writes meta/");
     saves_refresh_local(&b[0]);
     CHECK(!strcmp(b[0].local_hash, a[0].local_hash), "consoles are in sync afterwards");
+
+    // fingerprint cache: unchanged folder reuses the result, a changed file is noticed
+    char before[41];
+    snprintf(before, sizeof(before), "%s", b[0].local_hash);
+    saves_refresh_local(&b[0]);
+    CHECK(!strcmp(b[0].local_hash, before), "cached fingerprint matches");
+    snprintf(p, sizeof(p), "%s/10143500/user/80000002/save0.dat", b_root); write_file(p, "changed!", 8);
+    saves_refresh_local(&b[0]);
+    CHECK(strcmp(b[0].local_hash, before) != 0, "notices a changed save even with the cache");
 
     CHECK(http_get(hub, "/api/save/wiiu/0005000099999999", &r) != 0 && strstr(r.error, "no save"), "reports missing saves");
     http_result_free(&r);

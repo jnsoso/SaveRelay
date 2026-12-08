@@ -103,16 +103,19 @@ Wii U ↔ Cemu or GameCube ↔ Dolphin. SaveRelay moves files; it doesn't conver
 ## Setup (about 10 minutes)
 
 ### 1. Start the Hub on your PC
-1. Install [Python 3](https://www.python.org/downloads/). On Windows, tick **"Add Python to PATH"**.
-2. Download `SaveRelay-Hub.zip` from [Releases](../../releases) and unzip it anywhere.
-3. Double-click **`Start SaveRelay Hub.bat`** (macOS/Linux: run `./start_hub.sh`).
-4. When Windows asks about the firewall, allow **Private networks**.
 
-Want it to run quietly in the background? Double-click **`Start with Windows (on-off).bat`** once. The hub
-then starts by itself (no window) whenever you log in. Run it again to turn that off.
+**Windows (easiest):** download **`SaveRelay-PC.exe`** from [Releases](../../releases), put it in a
+folder of its own (your saves are kept next to it), and open it. No Python needed.
 
-The window shows the hub's address, for example `192.168.1.20:8642`. Open that address in a
-browser to see all your saves. Leave the window open while you sync.
+- SaveRelay opens in its own window and stays in the **system tray** by the clock. Close the
+  window any time; click the tray icon to bring it back.
+- Right-click the tray icon for **Start with Windows**, the hub's address, and **Quit**.
+- When Windows asks about the firewall, allow **Private networks**.
+
+**macOS / Linux, or if you prefer Python:** install [Python 3](https://www.python.org/downloads/),
+download `SaveRelay-Hub.zip`, unzip it and run `./start_hub.sh` (Windows: `Start SaveRelay Hub.bat`).
+
+The hub's address (for example `192.168.1.20:8642`) is shown in the app and on its page.
 
 ### 2. Wii U (Aroma)
 1. Copy `saverelay.wuhb` to `SD:/wiiu/apps/`.

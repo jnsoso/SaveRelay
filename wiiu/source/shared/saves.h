@@ -55,6 +55,10 @@ int saves_backup(const Game *g, const char *backup_dir, char *out_path, size_t o
 // Fingerprint of a save's contents (see saves.c). out = 40 hex chars.
 int saves_content_hash(const uint8_t *tar, size_t len, char out[41]);
 
+// Remember fingerprints between runs (call once with a file path; save after scanning).
+void saves_cache_open(const char *file);
+void saves_cache_save(void);
+
 // Pack + hash + newest mtime for one game (fills local_hash/local_time).
 void saves_refresh_local(Game *g);
 

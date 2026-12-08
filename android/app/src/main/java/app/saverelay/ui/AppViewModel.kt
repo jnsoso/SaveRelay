@@ -61,6 +61,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val settings = Settings(app)
 
     var hubState by mutableStateOf(HubState.CHECKING); private set
+    /** Why the hub didn't answer, shown next to "Hub offline" when it's not just unreachable. */
+    var hubError by mutableStateOf<String?>(null); private set
     var hubAddress by mutableStateOf(settings.hub); private set
     var rows by mutableStateOf<List<GameRow>>(emptyList()); private set
     var loading by mutableStateOf(false); private set
@@ -117,12 +119,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 hubSaves = withContext(Dispatchers.IO) {
                     fun talk(address: String): List<HubSave> {
                         val c = HubClient(address)
-                        c.hello(settings.device, conns.map { it.platform }.distinct(), android.os.Build.MODEL ?: "Android")
+                        c.hello(settings.device, conns.map { it.platform }.distinct(), settings.deviceLabel)
                         return platforms.flatMap { c.list(it, settings.device) }
                     }
                     try {
-                        talk(settings.hub).also { hubState = HubState.ONLINE }
+                        talk(settings.hub).also { hubState = HubState.ONLINE; hubError = null }
                     } catch (e: HubException) {
+                        hubError = e.message
                         // The hub may have a new address (new router lease, VPN...). Look for it once.
                         val found = HubClient.discover()
                         if (found != null && found != settings.hub) {
@@ -137,6 +140,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
+            // You're looking at the app now, so don't also notify about these saves.
+            if (hubState == HubState.ONLINE) runCatching { app.saverelay.data.NewSaveChecker.markSeen(getApplication<Application>(), hubSaves) }
             val locals = withContext(Dispatchers.IO) {
                 conns.flatMap { c -> runCatching { c.scan().map { it to c } }.getOrDefault(emptyList()) }
             }
@@ -485,6 +490,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
+    /** Both saves side by side, so it's easy to pick the right one. */
+    private fun compare(dev: String, time: Long, v: Int, row: GameRow): String =
+        "From $dev:  saved ${formatAgo(time)}  (v$v)\n" +
+            "This device:  saved ${row.local?.let { formatAgo(it.lastModified) } ?: "never"}" +
+            (if (row.playSeconds >= 60) "  ·  ${formatDuration(row.playSeconds)} played" else "")
+
     fun askDownload(row: GameRow, version: HubVersion? = null) {
         val h = row.hub ?: return
         val v = version?.id ?: h.version
@@ -492,12 +503,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val time = version?.time ?: h.time
         val conflict = row.state == SyncState.CONFLICT && version == null
         val body = when {
-            conflict -> "You've played ${row.name} here since this device last synced, and $dev changed it too " +
-                "(v$v, ${formatAgo(time)}).\nDownloading replaces this device's progress. It's backed up first."
-            row.local != null -> "Replace the ${row.name} save in ${row.connector?.label} with version $v from $dev (${formatAgo(time)}).\n" +
-                "Your current save is backed up first."
+            conflict -> "You played ${row.name} here and on $dev since you last synced. Downloading replaces " +
+                "this device's progress with $dev's.\n\n" + compare(dev, time, v, row) + "\n\nYour current save is backed up first."
+            row.local != null -> "Replace the ${row.name} save in ${row.connector?.label} with the newer one.\n\n" +
+                compare(dev, time, v, row) + "\n\nYour current save is backed up first."
             else -> "Put version $v of ${row.name} from $dev into ${row.connector?.label}."
-        }
+        } + "\n\nClose ${row.connector?.label ?: "the emulator"} first (swipe it away in recent apps), " +
+            "or it may write the old save back when you quit."
         confirm = Confirm(if (conflict) "Replace your progress?" else "Download save?", body, "Download") { download(row, version?.id) }
     }
 

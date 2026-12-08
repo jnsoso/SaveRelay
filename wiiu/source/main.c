@@ -80,6 +80,16 @@ static void present(void) {
     g_app.frame++;
 }
 
+// Keep the loading animation moving while we wait on the network.
+static void net_tick(void) {
+    static OSTime last = 0;
+    OSTime now = OSGetTime();
+    if (g_app.view == VIEW_BUSY && OSTicksToMilliseconds(now - last) >= 100) {
+        last = now;
+        present();
+    }
+}
+
 static void busy(const char *text, int progress) {
     g_app.view = VIEW_BUSY;
     snprintf(g_app.busy_text, sizeof(g_app.busy_text), "%s", text);
@@ -90,6 +100,7 @@ static void busy(const char *text, int progress) {
 static void message(int ok, const char *title, const char *body) {
     g_app.view = VIEW_MESSAGE;
     g_app.msg_ok = ok;
+    g_app.msg_frames = 18;
     snprintf(g_app.msg_title, sizeof(g_app.msg_title), "%s", title);
     snprintf(g_app.msg_body, sizeof(g_app.msg_body), "%s", body);
 }
@@ -117,6 +128,7 @@ static uint32_t map_pro(uint32_t b) {
     if (b & WPAD_PRO_BUTTON_MINUS) v |= VPAD_BUTTON_MINUS;
     if (b & WPAD_PRO_BUTTON_HOME) v |= VPAD_BUTTON_HOME;
     if (b & WPAD_PRO_TRIGGER_R) v |= VPAD_BUTTON_R;
+    if (b & WPAD_PRO_TRIGGER_ZR) v |= VPAD_BUTTON_ZR;
     return v;
 }
 
@@ -134,6 +146,7 @@ static uint32_t map_classic(uint32_t b) {
     if (b & WPAD_CLASSIC_BUTTON_MINUS) v |= VPAD_BUTTON_MINUS;
     if (b & WPAD_CLASSIC_BUTTON_HOME) v |= VPAD_BUTTON_HOME;
     if (b & WPAD_CLASSIC_BUTTON_R) v |= VPAD_BUTTON_R;
+    if (b & WPAD_CLASSIC_BUTTON_ZR) v |= VPAD_BUTTON_ZR;
     return v;
 }
 
@@ -264,6 +277,8 @@ static void refresh_hub(void) {
 }
 
 static void scan_all(void) {
+    static int cache_ready = 0;
+    if (!cache_ready) { saves_cache_open(SD_DIR "/fingerprints.txt"); cache_ready = 1; }
     for (int i = 0; i < g_app.count; i++) free(g_games[i].icon);
     int count = 0;
     saves_scan(MLC_SAVES, "NAND", g_games, &count, MAX_GAMES);
@@ -277,6 +292,7 @@ static void scan_all(void) {
         saves_refresh_local(&g_games[i]);
         load_icon(&g_games[i]);
     }
+    saves_cache_save();
     if (g_app.sel >= count) g_app.sel = count ? count - 1 : 0;
 }
 
@@ -494,20 +510,20 @@ static void ask(Action act) {
         }
         snprintf(g_app.dlg_ok, sizeof(g_app.dlg_ok), "Upload");
     } else {
+        // Show both saves side by side so it's easy to pick the right one.
+        char mine[40];
         ui_format_ago(g_app.now, g->hub_time, ago, sizeof(ago));
-        if (ui_sync_state(g) == ST_CONFLICT) {
-            snprintf(g_app.dlg_title, sizeof(g_app.dlg_title), "Replace your progress?");
-            snprintf(g_app.dlg_body, sizeof(g_app.dlg_body),
-                     "You've played %.50s on this Wii U since it last synced, and %s changed it too (v%d, %s).\n"
-                     "Downloading replaces this Wii U's progress. It's backed up to the SD card first.",
-                     g->name, g->hub_device, g->hub_version, ago);
-        } else {
-            snprintf(g_app.dlg_title, sizeof(g_app.dlg_title), "Download save?");
-            snprintf(g_app.dlg_body, sizeof(g_app.dlg_body),
-                     "Replace the %.60s save on this Wii U with version %d from %s (uploaded %s).\n"
-                     "Your current save is backed up to the SD card first.",
-                     g->name, g->hub_version, g->hub_device, ago);
-        }
+        ui_format_ago(g_app.now, g->local_time, mine, sizeof(mine));
+        int conflict = ui_sync_state(g) == ST_CONFLICT;
+        snprintf(g_app.dlg_title, sizeof(g_app.dlg_title), conflict ? "Both saves changed" : "Download save?");
+        snprintf(g_app.dlg_body, sizeof(g_app.dlg_body),
+                 "%s\n\nFrom %s:  saved %s  (v%d)\nThis Wii U:  saved %s\n\n"
+                 "Your current save is backed up to the SD card first.%s",
+                 conflict ? "You played on this Wii U and on another device since you last synced. "
+                            "Download replaces this Wii U's progress with the other one."
+                          : "Replace the save on this Wii U with the newer one from the hub.",
+                 g->hub_device, ago, g->hub_version, g->local_time ? mine : "never",
+                 conflict ? " To keep this Wii U's save instead, press B, then Y to upload it." : "");
         snprintf(g_app.dlg_ok, sizeof(g_app.dlg_ok), "Download");
     }
     g_app.pending = act;
@@ -627,6 +643,7 @@ int main(void) {
     WPADEnableURCC(1);   // allow Pro Controllers
 
     memset(&g_app, 0, sizeof(g_app));
+    http_tick = net_tick;
     g_app.games = g_games;
     g_app.version = APP_VERSION;
     g_app.device_label = "for Wii U";
@@ -677,6 +694,7 @@ int main(void) {
 
         g_app.now = (long)time(NULL);
         if (g_app.toast_frames > 0) g_app.toast_frames--;
+        if (g_app.msg_frames > 0) g_app.msg_frames--;
 
         if ((trig & VPAD_BUTTON_HOME) && !quitting && g_app.view != VIEW_BUSY) {
             quitting = 1;
@@ -690,7 +708,16 @@ int main(void) {
                 if ((trig & VPAD_BUTTON_UP) && g_app.sel > 0) g_app.sel--;
                 if ((trig & VPAD_BUTTON_RIGHT) && g_app.count) { g_app.sel += 7; if (g_app.sel >= g_app.count) g_app.sel = g_app.count - 1; }
                 if ((trig & VPAD_BUTTON_LEFT) && g_app.count) { g_app.sel -= 7; if (g_app.sel < 0) g_app.sel = 0; }
+                // A = Sync: do whatever makes this game match (download, upload, or ask).
                 if ((trig & VPAD_BUTTON_A) && g_app.count) {
+                    if (g_app.hub_state != HUB_ONLINE) toast(0, "Hub not connected - press - to set it up");
+                    else switch (ui_smart_action(&g_games[g_app.sel])) {
+                        case SMART_DOWNLOAD: case SMART_CHOOSE: ask(ACT_DOWNLOAD); break;
+                        case SMART_UPLOAD: busy("Checking where it can go...", -1); open_sendto(); break;
+                        default: toast(1, "Already in sync - nothing to do"); break;
+                    }
+                }
+                if ((trig & VPAD_BUTTON_Y) && g_app.count) {
                     if (g_app.hub_state != HUB_ONLINE) toast(0, "Hub not connected - press - to set it up");
                     else { busy("Checking where it can go...", -1); open_sendto(); }
                 }
@@ -699,7 +726,7 @@ int main(void) {
                     else if (!g_games[g_app.sel].hub_version) toast(0, "This game has no save on the hub yet");
                     else ask(ACT_DOWNLOAD);
                 }
-                if (trig & VPAD_BUTTON_Y) {
+                if (trig & VPAD_BUTTON_ZR) {
                     scan_all();
                     busy("Connecting to the hub...", -1);
                     refresh_hub();
@@ -806,10 +833,16 @@ int main(void) {
                 break;
         }
         // Drawing the full screen in software is slow-ish, so only redraw when needed.
-        static int last_toast = 0;
-        int animating = g_app.toast_frames > 0 || last_toast > 0;
+        // Also redraw whenever what's on screen changed by itself (a busy job finished,
+        // the hub came online...). Without this, the last "Connecting..." screen could
+        // stay up until a button was pressed.
+        static int last_toast = 0, last_view = -1, last_hub = -1, last_sel = -1, last_count = -1;
+        int animating = g_app.toast_frames > 0 || last_toast > 0 || g_app.msg_frames > 0;
+        int changed = g_app.view != last_view || g_app.hub_state != last_hub ||
+                      g_app.sel != last_sel || g_app.count != last_count;
         last_toast = g_app.toast_frames;
-        if (trig || animating || g_app.frame < 2) present();
+        last_view = g_app.view; last_hub = g_app.hub_state; last_sel = g_app.sel; last_count = g_app.count;
+        if (trig || animating || changed || g_app.frame < 2) present();
         else OSSleepTicks(OSMillisecondsToTicks(16));
     }
 

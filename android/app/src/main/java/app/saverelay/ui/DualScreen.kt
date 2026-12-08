@@ -24,7 +24,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.Image
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,9 +45,19 @@ import app.saverelay.data.PLATFORM_NAMES
  * The controller works on both: D-pad picks a game, A does the obvious thing.
  */
 
+/** A soft, blurred wash of the selected game's art behind the top screen. */
+@Composable
+private fun Backdrop(icon: android.graphics.Bitmap?) {
+    if (icon == null || android.os.Build.VERSION.SDK_INT < 31) return   // blur needs Android 12+
+    Image(icon.asImageBitmap(), null, Modifier.fillMaxSize().blur(90.dp).alpha(0.45f), contentScale = ContentScale.Crop)
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(C.Bg.copy(alpha = 0.35f), C.Bg.copy(alpha = 0.85f), C.Bg))))
+}
+
 @Composable
 fun TopScreen(vm: AppViewModel) {
-    Column(Modifier.fillMaxSize().background(C.Bg).padding(horizontal = 32.dp)) {
+    Box(Modifier.fillMaxSize().background(C.Bg)) {
+    Backdrop(vm.selected?.icon)
+    Column(Modifier.fillMaxSize().padding(horizontal = 32.dp)) {
         Header(vm)
         val row = vm.selected
         if (row == null) {
@@ -110,6 +126,7 @@ fun TopScreen(vm: AppViewModel) {
             Spacer(Modifier.weight(1f))
             Text("Touch controls on the bottom screen", style = T.small.copy(color = C.Faint))
         }
+    }
     }
 }
 

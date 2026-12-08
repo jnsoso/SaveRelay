@@ -21,3 +21,6 @@ void url_encode(const char *s, char *out, size_t outsz);
 // Broadcast "SAVERELAY?" on UDP 8643 and wait for a hub to answer.
 // On success writes "ip:port" into out and returns 0.
 int hub_discover(char *out, size_t outsz, int timeout_ms);
+
+// Optional: called about 10 times a second while waiting on the network.
+extern void (*http_tick)(void);

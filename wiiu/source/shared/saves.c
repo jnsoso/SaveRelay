@@ -267,12 +267,77 @@ static int restore_filter(const char *in, char *out, size_t outsz, void *vctx) {
     return 1;
 }
 
+// After a download, remove files the new save doesn't have from the user folders it
+// wrote, so the result is exactly the downloaded save (the old one was backed up first).
+typedef struct { MapCtx *m; char (*paths)[200]; int n, cap; } Written;
+
+static int written_cb(const char *path, char type, const uint8_t *data, size_t size, void *vctx) {
+    (void)data; (void)size;
+    Written *w = vctx;
+    if (type != '0' && type != '7') return 0;
+    char out[200];
+    if (!restore_filter(path, out, sizeof(out), w->m)) return 0;
+    if (w->n == w->cap) {
+        int nc = w->cap ? w->cap * 2 : 64;
+        void *np = realloc(w->paths, sizeof(*w->paths) * (size_t)nc);
+        if (!np) return -1;
+        w->paths = np; w->cap = nc;
+    }
+    snprintf(w->paths[w->n++], 200, "%s", out);
+    return 0;
+}
+
+static int was_written(const Written *w, const char *rel) {
+    for (int i = 0; i < w->n; i++) if (!strcmp(w->paths[i], rel)) return 1;
+    return 0;
+}
+
+static void prune(const char *abs, const char *rel, const Written *w) {
+    DIR *d = opendir(abs);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char a[400], r[300];
+        snprintf(a, sizeof(a), "%s/%s", abs, e->d_name);
+        snprintf(r, sizeof(r), "%s/%s", rel, e->d_name);
+        struct stat st;
+        if (stat(a, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) prune(a, r, w);
+        else if (!was_written(w, r)) remove(a);
+    }
+    closedir(d);
+}
+
 int saves_restore(const Game *g, const uint8_t *tar, size_t len, char *target_account, size_t tasz) {
     MapCtx m;
     memset(&m, 0, sizeof(m));
     if (plan(g, tar, len, m.src, m.dst, sizeof(m.src)) < 0) return -1;
     if (target_account) snprintf(target_account, tasz, "%s", m.dst);
-    return tar_unpack_to_dir(tar, len, g->path, restore_filter, &m);
+    int n = tar_unpack_to_dir(tar, len, g->path, restore_filter, &m);
+    if (n <= 0) return n;
+
+    Written w = { &m, NULL, 0, 0 };
+    if (tar_foreach(tar, len, written_cb, &w) == 0) {
+        // every user/<folder>/ the download wrote into
+        for (int i = 0; i < w.n; i++) {
+            const char *p = w.paths[i] + 5;            // after "user/"
+            const char *slash = strchr(p, '/');
+            if (!slash || slash - p >= 64) continue;
+            char folder[64];
+            snprintf(folder, sizeof(folder), "%.*s", (int)(slash - p), p);
+            int seen = 0;
+            for (int j = 0; j < i && !seen; j++)
+                if (!strncmp(w.paths[j] + 5, folder, strlen(folder)) && w.paths[j][5 + strlen(folder)] == '/') seen = 1;
+            if (seen) continue;
+            char abs[400], rel[100];
+            snprintf(abs, sizeof(abs), "%s/user/%s", g->path, folder);
+            snprintf(rel, sizeof(rel), "user/%s", folder);
+            prune(abs, rel, &w);
+        }
+    }
+    free(w.paths);
+    return n;
 }
 
 int saves_backup(const Game *g, const char *backup_dir, char *out_path, size_t outsz) {
@@ -363,11 +428,80 @@ static void newest_rec(const char *dir, long *newest) {
     closedir(d);
 }
 
+// ---------------------------------------------------------------- fingerprint cache
+// Working out a save's fingerprint means reading every file in it, which is slow for
+// big saves. If nothing in the folder changed (same files, sizes and times), reuse the
+// fingerprint from last time. The cache lives in memory and, for the app, on the SD card.
+
+typedef struct { char path[160]; long newest; long long bytes; int files; char hash[41]; } CacheEntry;
+#define CACHE_MAX 300
+static CacheEntry g_cache[CACHE_MAX];
+static int g_cache_n = 0, g_cache_dirty = 0;
+static char g_cache_file[200];
+
+static void stamp_rec(const char *dir, long *newest, long long *bytes, int *files) {
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char p[512];
+        snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
+        struct stat st;
+        if (stat(p, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) { stamp_rec(p, newest, bytes, files); continue; }
+        if ((long)st.st_mtime > *newest) *newest = (long)st.st_mtime;
+        *bytes += st.st_size;
+        (*files)++;
+    }
+    closedir(d);
+}
+
+void saves_cache_open(const char *file) {
+    snprintf(g_cache_file, sizeof(g_cache_file), "%s", file);
+    FILE *f = fopen(file, "r");
+    if (!f) return;
+    char line[300];
+    g_cache_n = 0;
+    while (g_cache_n < CACHE_MAX && fgets(line, sizeof(line), f)) {
+        CacheEntry *c = &g_cache[g_cache_n];
+        if (sscanf(line, "%40[0-9a-f] %ld %lld %d %159[^\n]", c->hash, &c->newest, &c->bytes, &c->files, c->path) == 5)
+            g_cache_n++;
+    }
+    fclose(f);
+}
+
+void saves_cache_save(void) {
+    if (!g_cache_dirty || !g_cache_file[0]) return;
+    FILE *f = fopen(g_cache_file, "w");
+    if (!f) return;
+    for (int i = 0; i < g_cache_n; i++)
+        fprintf(f, "%s %ld %lld %d %s\n", g_cache[i].hash, g_cache[i].newest, g_cache[i].bytes, g_cache[i].files, g_cache[i].path);
+    fclose(f);
+    g_cache_dirty = 0;
+}
+
 void saves_refresh_local(Game *g) {
-    Buffer b = {0};
-    g->local_hash[0] = 0;
-    if (tar_pack_dir(g->path, &b) >= 0) saves_content_hash(b.data, b.len, g->local_hash);
-    buf_free(&b);
+    long newest = 0; long long bytes = 0; int files = 0;
+    stamp_rec(g->path, &newest, &bytes, &files);
+    CacheEntry *hit = NULL;
+    for (int i = 0; i < g_cache_n; i++)
+        if (!strcmp(g_cache[i].path, g->path)) { hit = &g_cache[i]; break; }
+    if (hit && hit->newest == newest && hit->bytes == bytes && hit->files == files) {
+        snprintf(g->local_hash, sizeof(g->local_hash), "%s", hit->hash);
+    } else {
+        Buffer b = {0};
+        g->local_hash[0] = 0;
+        if (tar_pack_dir(g->path, &b) >= 0) saves_content_hash(b.data, b.len, g->local_hash);
+        buf_free(&b);
+        if (g->local_hash[0] && strlen(g->path) < sizeof(hit->path)) {
+            if (!hit) hit = g_cache_n < CACHE_MAX ? &g_cache[g_cache_n++] : &g_cache[newest % CACHE_MAX];
+            snprintf(hit->path, sizeof(hit->path), "%s", g->path);
+            snprintf(hit->hash, sizeof(hit->hash), "%s", g->local_hash);
+            hit->newest = newest; hit->bytes = bytes; hit->files = files;
+            g_cache_dirty = 1;
+        }
+    }
     char user[300];
     snprintf(user, sizeof(user), "%s/user", g->path);
     g->local_time = 0;

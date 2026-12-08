@@ -5,6 +5,15 @@
 #include <time.h>
 #include <math.h>
 
+SmartAction ui_smart_action(const Game *g) {
+    switch (ui_sync_state(g)) {
+        case ST_HUB_NEWER: case ST_SENT_TO_YOU: return SMART_DOWNLOAD;
+        case ST_LOCAL_NEWER: case ST_LOCAL_ONLY: return SMART_UPLOAD;
+        case ST_CONFLICT: return SMART_CHOOSE;
+        default: return SMART_NONE;
+    }
+}
+
 // ---------------------------------------------------------------- layout
 #define HEADER_H   100
 #define FOOTER_Y   652
@@ -71,13 +80,17 @@ static void initials(const char *name, char out[3]) {
 static void draw_tile(Canvas *c, const Game *g, int x, int y, int size, int radius) {
     if (g->icon) {
         // icon is 64x64; scale with nearest-neighbour then mask the corners
+        // icon is 64x64: scale it and cut the corners round (so it sits nicely on any background)
         for (int j = 0; j < size; j++)
             for (int i = 0; i < size; i++) {
                 int px = x + i, py = y + j;
                 if ((unsigned)px >= (unsigned)c->w || (unsigned)py >= (unsigned)c->h) continue;
+                int dx = i < radius ? radius - i : (i >= size - radius ? i - (size - radius - 1) : 0);
+                int dy = j < radius ? radius - j : (j >= size - radius ? j - (size - radius - 1) : 0);
+                if (dx && dy && dx * dx + dy * dy > radius * radius) continue;
                 c->px[py * c->w + px] = g->icon[(j * 64 / size) * 64 + (i * 64 / size)];
             }
-        gfx_round_rect_outline(c, x - 2, y - 2, size + 4, size + 4, radius + 2, 3, C_SURFACE, 255);
+        gfx_round_rect_outline(c, x, y, size, size, radius, 1, 0xFFFFFF, 30);
         return;
     }
     gfx_round_rect(c, x, y, size, size, radius, tile_color(g->title_id), 255);
@@ -214,9 +227,9 @@ static void draw_footer(Canvas *c, App *a) {
             gfx_text(c, &font_body, x, y - font_body.line_h / 2, "Please don't turn off your console...", C_MUTED);
             break;
         default:
-            x = hint(c, x, y, "A", "Upload");
+            x = hint(c, x, y, "A", "Sync");
             x = hint(c, x, y, "X", "Download");
-            x = hint(c, x, y, "Y", "Refresh");
+            x = hint(c, x, y, "Y", "Upload");
             x = hint(c, x, y, "R", "History");
             x = hint(c, x, y, "+", "Back up all");
             x = hint(c, x, y, "-", "Settings");
@@ -232,7 +245,7 @@ static void draw_list(Canvas *c, App *a) {
         gfx_round_rect(c, LIST_X, LIST_Y, LIST_W, 520, 20, C_SURFACE, 255);
         gfx_text_center(c, &font_bold, LIST_X + LIST_W / 2, LIST_Y + 210, "No saves found", C_TEXT);
         gfx_text_center(c, &font_body, LIST_X + LIST_W / 2, LIST_Y + 252,
-                        "Play a game and save once, then press Y to refresh.", C_MUTED);
+                        "Play a game and save once, then press ZR to refresh.", C_MUTED);
         return;
     }
     if (a->sel < a->scroll) a->scroll = a->sel;
@@ -245,6 +258,7 @@ static void draw_list(Canvas *c, App *a) {
         int selected = (i == a->sel);
         gfx_round_rect(c, LIST_X, y, LIST_W, ROW_H, 16, selected ? C_SURFACE2 : C_SURFACE, 255);
         if (selected) {
+            gfx_round_rect(c, LIST_X, y, LIST_W, ROW_H, 16, C_ACCENT, 22);
             gfx_round_rect_outline(c, LIST_X, y, LIST_W, ROW_H, 16, 3, C_ACCENT, 255);
         }
         draw_tile(c, g, LIST_X + 14, y + 11, 48, 12);
@@ -298,12 +312,60 @@ static void action_button(Canvas *c, int x, int y, int w, const char *btn, const
     gfx_text(c, &font_body, tx, y + (h - font_body.line_h) / 2, label, fg);
 }
 
+// A soft, blurred wash of the game's icon colours across the top of the panel.
+static void icon_glow(Canvas *c, const Game *g, int x, int y, int w, int h, int radius) {
+    if (!g->icon) return;
+    enum { N = 6 };
+    unsigned grid[N][N][3];
+    for (int gy = 0; gy < N; gy++)
+        for (int gx = 0; gx < N; gx++) {
+            unsigned r = 0, gg = 0, b = 0, n = 0;
+            for (int j = gy * 64 / N; j < (gy + 1) * 64 / N; j++)
+                for (int i = gx * 64 / N; i < (gx + 1) * 64 / N; i++) {
+                    unsigned p = g->icon[j * 64 + i];
+                    r += (p >> 16) & 255; gg += (p >> 8) & 255; b += p & 255; n++;
+                }
+            grid[gy][gx][0] = r / n; grid[gy][gx][1] = gg / n; grid[gy][gx][2] = b / n;
+        }
+    for (int py = 0; py < h; py++) {
+        int yy = y + py;
+        if ((unsigned)yy >= (unsigned)c->h) continue;
+        float fy = (float)py / h * (N - 1);
+        int y0 = (int)fy; if (y0 > N - 2) y0 = N - 2;
+        float ty = fy - y0;
+        int alpha = 120 - py * 120 / h;                 // fades out downwards
+        for (int px = 0; px < w; px++) {
+            int xx = x + px;
+            if ((unsigned)xx >= (unsigned)c->w) continue;
+            // keep the panel's rounded top corners
+            int dx = px < radius ? radius - px : (px >= w - radius ? px - (w - radius - 1) : 0);
+            int dy = py < radius ? radius - py : 0;
+            if (dx && dy && dx * dx + dy * dy > radius * radius) continue;
+            float fx = (float)px / w * (N - 1);
+            int x0 = (int)fx; if (x0 > N - 2) x0 = N - 2;
+            float tx = fx - x0;
+            uint32_t *d = &c->px[yy * c->w + xx];
+            uint32_t out = 0;
+            for (int ch = 0; ch < 3; ch++) {
+                float top = grid[y0][x0][ch] * (1 - tx) + grid[y0][x0 + 1][ch] * tx;
+                float bot = grid[y0 + 1][x0][ch] * (1 - tx) + grid[y0 + 1][x0 + 1][ch] * tx;
+                int v = (int)(top * (1 - ty) + bot * ty);
+                int shift = 16 - ch * 8;
+                int dst = (*d >> shift) & 255;
+                out |= (uint32_t)((v * alpha + dst * (255 - alpha)) / 255) << shift;
+            }
+            *d = out;
+        }
+    }
+}
+
 static void draw_panel(Canvas *c, App *a) {
     int x = PANEL_X, y = LIST_Y, w = PANEL_W, h = FOOTER_Y - LIST_Y - 20;
     gfx_round_rect(c, x, y, w, h, 20, C_SURFACE, 255);
     if (a->count == 0) return;
     Game *g = &a->games[a->sel];
     int px = x + 28, pw = w - 56;
+    icon_glow(c, g, x, y, w, 200, 20);
 
     draw_tile(c, g, px, y + 24, 72, 18);
     gfx_text(c, &font_small, px + 92, y + 28, g->title_id, C_FAINT);
@@ -347,9 +409,15 @@ static void draw_panel(Canvas *c, App *a) {
 
     int by = y + h - 24 - 58;
     int hub_ok = a->hub_state == HUB_ONLINE;
-    int bw = (pw - 12) / 2;
-    action_button(c, px, by, bw, "A", "Upload", st == ST_LOCAL_ONLY || st == ST_LOCAL_NEWER, hub_ok, 1);
-    action_button(c, px + bw + 12, by, bw, "X", "Download", st == ST_HUB_NEWER || st == ST_SENT_TO_YOU, hub_ok && g->hub_version, 0);
+    const char *what;
+    SmartAction sa = ui_smart_action(g);
+    switch (sa) {
+        case SMART_DOWNLOAD: what = "Sync  (download)"; break;
+        case SMART_UPLOAD:   what = "Sync  (upload)"; break;
+        case SMART_CHOOSE:   what = "Choose which save"; break;
+        default:             what = "Already in sync"; break;
+    }
+    action_button(c, px, by, pw, "A", hub_ok ? what : "Hub not connected", sa != SMART_NONE, hub_ok && sa != SMART_NONE, 0);
 }
 
 // ---------------------------------------------------------------- overlays
@@ -428,9 +496,14 @@ static void draw_message(Canvas *c, App *a) {
     int x, y;
     card(c, w, h, &x, &y);
     uint32_t col = a->msg_ok ? C_GREEN : C_RED;
-    gfx_circle(c, x + w / 2, y + 76, 38, col, 40);
-    if (a->msg_ok) check_mark(c, x + w / 2, y + 76, 16, col);
-    else cross_mark(c, x + w / 2, y + 76, 13, col);
+    // pop in: grow past full size, then settle
+    float t = 1.0f - a->msg_frames / 18.0f;
+    float scale = t < 0.7f ? t / 0.7f * 1.15f : 1.15f - (t - 0.7f) / 0.3f * 0.15f;
+    if (scale < 0.05f) scale = 0.05f;
+    gfx_circle(c, x + w / 2, y + 76, 52 * scale, col, 18);
+    gfx_circle(c, x + w / 2, y + 76, 38 * scale, col, 45);
+    if (a->msg_ok) check_mark(c, x + w / 2, y + 76, (int)(16 * scale), col);
+    else cross_mark(c, x + w / 2, y + 76, (int)(13 * scale), col);
     gfx_text_center(c, &font_title, x + w / 2, y + 128, a->msg_title, C_TEXT);
     int bh = 0;
     // centred wrapped body: draw line by line using wrap into left-aligned block

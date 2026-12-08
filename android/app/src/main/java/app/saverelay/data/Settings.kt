@@ -15,6 +15,10 @@ class Settings(ctx: Context) {
         get() = p.getString("hub", "") ?: ""
         set(v) = p.edit().putString("hub", v).apply()
 
+    /** How this device is shown on the hub and other devices: the name you typed, else the model. */
+    val deviceLabel: String
+        get() = p.getString("device", null) ?: (android.os.Build.MODEL ?: "Android")
+
     var device: String
         get() = p.getString("device", null) ?: defaultDevice()
         set(v) = p.edit().putString("device", v.trim().ifEmpty { defaultDevice() }).apply()
@@ -26,6 +30,19 @@ class Settings(ctx: Context) {
     var uploadAfterPlaying: Boolean
         get() = p.getBoolean("uploadAfterPlaying", true)
         set(v) = p.edit().putBoolean("uploadAfterPlaying", v).apply()
+
+    var notifyNewSaves: Boolean
+        get() = p.getBoolean("notifyNewSaves", true)
+        set(v) = p.edit().putBoolean("notifyNewSaves", v).apply()
+
+    /** Saves we've already told you about ("platform/game/version"), so each one is announced once. */
+    var notified: Set<String>
+        get() = p.getStringSet("notified", emptySet()) ?: emptySet()
+        set(v) = p.edit().putStringSet("notified", v.toList().takeLast(300).toSet()).apply()
+
+    var askedNotifyPermission: Boolean
+        get() = p.getBoolean("askedNotify", false)
+        set(v) = p.edit().putBoolean("askedNotify", v).apply()
 
     var dualScreen: Boolean
         get() = p.getBoolean("dualScreen", true)

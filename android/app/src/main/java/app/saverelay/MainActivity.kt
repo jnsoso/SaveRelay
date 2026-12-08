@@ -1,6 +1,11 @@
 package app.saverelay
 
+import android.Manifest
 import android.app.Presentation
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.activity.result.contract.ActivityResultContracts
+import app.saverelay.data.NewSaveChecker
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.os.Bundle
@@ -31,11 +36,32 @@ class MainActivity : ComponentActivity() {
         override fun onDisplayChanged(displayId: Int) {}
     }
 
+    private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         vm.onDualSettingChanged = { updateSecondScreen() }
         setContent { SaveRelayTheme { App(vm) } }
         getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, null)
+        openFromNotification(intent)
+        // "New save" notifications: check the hub in the background.
+        NewSaveChecker.schedule(this)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && vm.settings.notifyNewSaves && !vm.settings.askedNotifyPermission &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            vm.settings.askedNotifyPermission = true
+            askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openFromNotification(intent)
+    }
+
+    /** Tapped "Wind Waker HD is ready": show that game. */
+    private fun openFromNotification(i: Intent?) {
+        i?.getStringExtra(NewSaveChecker.EXTRA_SELECT)?.let { vm.selectedKey = it }
     }
 
     override fun onResume() {

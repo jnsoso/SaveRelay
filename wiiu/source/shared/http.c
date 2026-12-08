@@ -15,13 +15,23 @@
 #define CONNECT_TIMEOUT_S 4
 #define IO_TIMEOUT_S      20
 
+// Called now and then while waiting on the network, so the app can keep its
+// loading animation moving. The plugin leaves it unset.
+void (*http_tick)(void) = 0;
+
 // Wait until the socket can be read (or written). Returns >0 when ready, 0 on timeout.
+// Waits in short slices so http_tick runs about 10 times a second.
 static int wait_ready(int s, int for_write, int seconds) {
-    fd_set set;
-    FD_ZERO(&set);
-    FD_SET(s, &set);
-    struct timeval tv = { seconds, 0 };
-    return select(s + 1, for_write ? NULL : &set, for_write ? &set : NULL, NULL, &tv);
+    for (int slice = 0; slice < seconds * 10; slice++) {
+        fd_set set;
+        FD_ZERO(&set);
+        FD_SET(s, &set);
+        struct timeval tv = { 0, 100000 };
+        int r = select(s + 1, for_write ? NULL : &set, for_write ? &set : NULL, NULL, &tv);
+        if (r != 0) return r;
+        if (http_tick) http_tick();
+    }
+    return 0;
 }
 
 static int connect_server(const char *server, HttpResult *res) {

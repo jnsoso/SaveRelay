@@ -37,6 +37,7 @@ typedef struct {
 
     // message
     int      msg_ok;
+    int      msg_frames;     // counts down while the icon pops in
     char     msg_title[80];
     char     msg_body[600];
 
@@ -70,13 +71,13 @@ typedef struct {
 } App;
 
 // colours (exported so the app can reuse them)
-#define C_BG       0x0E1014
-#define C_SURFACE  0x161A20
-#define C_SURFACE2 0x1E232B
-#define C_BORDER   0x272D37
-#define C_TEXT     0xECEFF4
-#define C_MUTED    0x8B93A1
-#define C_FAINT    0x5C6370
+#define C_BG       0x07080A
+#define C_SURFACE  0x101216
+#define C_SURFACE2 0x181B21
+#define C_BORDER   0x22262E
+#define C_TEXT     0xF2F4F8
+#define C_MUTED    0x8A919E
+#define C_FAINT    0x525865
 #define C_ACCENT   0x5B8CFF
 #define C_GREEN    0x34D399
 #define C_AMBER    0xFBBF24
@@ -84,6 +85,10 @@ typedef struct {
 
 typedef enum { ST_LOCAL_ONLY, ST_IN_SYNC, ST_HUB_NEWER, ST_LOCAL_NEWER, ST_SENT_TO_YOU, ST_CONFLICT } SyncState;
 SyncState ui_sync_state(const Game *g);
+
+// What pressing A ("Sync") does for a game.
+typedef enum { SMART_NONE, SMART_DOWNLOAD, SMART_UPLOAD, SMART_CHOOSE } SmartAction;
+SmartAction ui_smart_action(const Game *g);
 
 void ui_draw(Canvas *c, App *a);
 void ui_format_ago(long now, long t, char *out, size_t sz);

@@ -41,7 +41,19 @@ int main(int argc, char **argv) {
     long now = (long)time(NULL);
 
     Game games[9];
-    game(&games[0], "0005000010143500", "The Legend of Zelda: The Wind Waker HD", "USB", 3 * 3600, 4, 40 * 60, "ayn-thor", 0, now);
+    game(&games[0], "0005000010143500", "The Legend of Zelda: The Wind Waker HD", "USB", 3 * 3600, 4, 40 * 60, "Nick's Thor", 0, now);
+    // a stand-in icon: sea, sky and a sail, so the screenshots show real art
+    static unsigned int icon0[64 * 64];
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) {
+            unsigned r = 40 + y * 2, gg = 120 + y, b = 230 - y;
+            if (y > 40) { r = 20; gg = 90 + (x % 8) * 4; b = 200; }
+            int dx = x - 30, dy = y - 26;
+            if (dx * dx + dy * dy < 140) { r = 245; gg = 245; b = 235; }
+            if (x > 40 && x < 52 && y > 12 && y < 40) { r = 230; gg = 70; b = 50; }
+            icon0[y * 64 + x] = (r << 16) | (gg << 8) | b;
+        }
+    games[0].icon = icon0;
     game(&games[1], "000500001010ec00", "Mario Kart 8", "USB", 2 * 86400, 7, 2 * 86400, "wiiu", 1, now);
     game(&games[2], "0005000010176900", "Splatoon", "NAND", 20 * 60, 2, 5 * 86400, "wiiu", 0, now);
     game(&games[3], "000500001010ef00", "Super Smash Bros. for Wii U", "USB", 9 * 86400, 0, 0, "", 0, now);
@@ -85,7 +97,8 @@ int main(int argc, char **argv) {
     a.view = VIEW_CONFIRM; a.pending = ACT_DOWNLOAD;
     snprintf(a.dlg_title, sizeof(a.dlg_title), "Download save?");
     snprintf(a.dlg_body, sizeof(a.dlg_body),
-             "This replaces the Wind Waker HD save on this Wii U with version 4 from ayn-thor (uploaded 40 min ago).\n"
+             "Replace the save on this Wii U with the newer one from the hub.\n\n"
+             "From Nick's Thor:  saved 40 min ago  (v4)\nThis Wii U:  saved 3 h ago\n\n"
              "Your current save is backed up to the SD card first.");
     snprintf(a.dlg_ok, sizeof(a.dlg_ok), "Download");
     SHOT("2_confirm");
@@ -93,9 +106,9 @@ int main(int argc, char **argv) {
     a.view = VIEW_BUSY; snprintf(a.busy_text, sizeof(a.busy_text), "Backing up your current save..."); a.busy_progress = 45;
     SHOT("3_busy");
 
-    a.view = VIEW_MESSAGE; a.msg_ok = 1;
+    a.view = VIEW_MESSAGE; a.msg_ok = 1; a.msg_frames = 0;
     snprintf(a.msg_title, sizeof(a.msg_title), "Save downloaded");
-    snprintf(a.msg_body, sizeof(a.msg_body), "Wind Waker HD is ready to play with the save from ayn-thor. A backup of your old save is on the SD card.");
+    snprintf(a.msg_body, sizeof(a.msg_body), "Wind Waker HD is ready to play with the save from Nick's Thor. A backup of your old save is on the SD card.");
     games[0].hub_hash[0] = 'a'; games[0].hub_hash[1] = 'a'; games[0].hub_hash[2] = 'a'; games[0].hub_hash[3] = 'a';
     SHOT("4_done");
 

@@ -326,6 +326,11 @@ class HubTest(unittest.TestCase):
         finally:
             hub.UPDATE.clear(); hub.UPDATE.update(saved); hub.UPDATE_CACHE.clear()
 
+    def test_device_names_are_tidied_not_rejected(self):
+        self.assertEqual(self.get("/api/hello?device=Nicks%20thor&platforms=wiiu&label=Thor").decode().split()[0], "SAVERELAY")
+        self.assertEqual(hub.device_id("Nick's Thor!"), "Nicks-Thor")
+        self.assertEqual(hub.device_id("ayn-thor"), "ayn-thor")
+
     def test_version_order(self):
         order = ["0.9.9", "1.0.0-beta.1", "1.0.0-beta.2", "1.0.0-beta.10", "1.0.0", "1.0.1", "1.1.0"]
         for a, b in zip(order, order[1:]):

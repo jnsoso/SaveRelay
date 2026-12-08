@@ -59,6 +59,21 @@ internal object Saf {
         }
     }
 
+    /** Newest time, total size and file count of a folder: a cheap "did anything change?" check. */
+    data class Stamp(val newest: Long, val bytes: Long, val files: Int)
+
+    fun stamp(dir: DocumentFile): Stamp {
+        var newest = 0L; var bytes = 0L; var files = 0
+        fun walk(d: DocumentFile) {
+            for (f in d.listFiles()) {
+                if (f.isDirectory) walk(f)
+                else { newest = maxOf(newest, f.lastModified()); bytes += f.length(); files++ }
+            }
+        }
+        walk(dir)
+        return Stamp(newest, bytes, files)
+    }
+
     fun newest(dir: DocumentFile): Long {
         var best = 0L
         for (f in dir.listFiles()) {
@@ -72,6 +87,15 @@ internal object Saf {
             ?: throw IllegalStateException("Can't create $name")
         ctx.contentResolver.openOutputStream(f.uri, "wt")?.use { it.write(data) }
             ?: throw IllegalStateException("Can't write $name")
+    }
+
+    /** Delete files under dir (paths relative to prefix) that aren't in keep. */
+    fun deleteExcept(dir: DocumentFile, prefix: String, keep: Set<String>) {
+        for (f in dir.listFiles()) {
+            val name = f.name ?: continue
+            if (f.isDirectory) deleteExcept(f, "$prefix$name/", keep)
+            else if ("$prefix$name" !in keep) f.delete()
+        }
     }
 
     /** Write entries under dir, creating folders as needed. */
@@ -117,11 +141,17 @@ class CemuConnector(private val ctx: Context, private val rootUri: Uri) : Connec
                 val lo = gameDir.name!!.lowercase()
                 val meta = Saf.child(gameDir, "meta")
                 val name = meta?.let { Saf.child(it, "meta.xml") }?.let { readName(it) } ?: "Wii U game 00050000$lo"
-                val icon = meta?.let { Saf.child(it, "iconTex.tga") }?.let { loadTga(it) }
-                val entries = ArrayList<Tar.Entry>()
-                Saf.collect(ctx, user, "user/", entries)
-                LocalSave(platform, "00050000$lo", name, Saf.newest(user) / 1000,
-                    SaveHash.of(entries, platform), icon, label)
+                val key = gameDir.uri.toString()
+                val icon = Fingerprints.icons.getOrPut(key) { meta?.let { Saf.child(it, "iconTex.tga") }?.let { loadTga(it) } }
+                // Reading every file is slow over Android's file access, so only do it when
+                // something in the save folder changed since last time.
+                val stamp = Saf.stamp(user)
+                val hash = Fingerprints.get(ctx, key, stamp) ?: run {
+                    val entries = ArrayList<Tar.Entry>()
+                    Saf.collect(ctx, user, "user/", entries)
+                    SaveHash.of(entries, platform).also { Fingerprints.put(ctx, key, stamp, it) }
+                }
+                LocalSave(platform, "00050000$lo", name, stamp.newest / 1000, hash, icon, label)
             }
     }
 
@@ -163,7 +193,17 @@ class CemuConnector(private val ctx: Context, private val rootUri: Uri) : Connec
                 else -> null
             }
         }
-        return Saf.writeEntries(ctx, gameDir, out)
+        val n = Saf.writeEntries(ctx, gameDir, out)
+        // A download replaces the save, so remove old files the new save doesn't have
+        // (only inside the user folders we just wrote; the old save was backed up first).
+        val written = out.map { it.first }.toSet()
+        val touchedUserDirs = written.mapNotNull { Regex("^user/([^/]+)/").find(it)?.groupValues?.get(1) }.toSet()
+        val user = Saf.child(gameDir, "user")
+        for (name in touchedUserDirs) {
+            val d = user?.let { Saf.child(it, name) } ?: continue
+            Saf.deleteExcept(d, "user/$name/", written)
+        }
+        return n
     }
 
     override fun backup(gameId: String, backupRoot: DocumentFile?): Boolean {
@@ -263,5 +303,44 @@ class FolderConnector(
         val folder = Saf.mkdirs(target, "SaveRelay backups", platform, gameId)
         Saf.writeFile(ctx, folder, "${System.currentTimeMillis() / 1000}.tar", Tar.write(listOf(Tar.Entry(f.name!!, data))))
         return true
+    }
+}
+
+// ---------------------------------------------------------------- fingerprint cache
+
+/**
+ * Remembers each save folder's fingerprint together with a cheap stamp (newest time,
+ * total size, file count). If the stamp hasn't changed, the files haven't either, so we
+ * skip reading them. Kept in memory and in a small file so app restarts are fast too.
+ */
+object Fingerprints {
+    private val mem = HashMap<String, Pair<Saf.Stamp, String>>()
+    val icons = HashMap<String, android.graphics.Bitmap?>()
+    private var loaded = false
+
+    private fun file(ctx: Context) = java.io.File(ctx.cacheDir, "fingerprints.txt")
+
+    @Synchronized
+    fun get(ctx: Context, key: String, stamp: Saf.Stamp): String? {
+        if (!loaded) {
+            loaded = true
+            runCatching {
+                file(ctx).forEachLine { line ->
+                    val p = line.split('\t')
+                    if (p.size == 5) mem[p[4]] = Saf.Stamp(p[1].toLong(), p[2].toLong(), p[3].toInt()) to p[0]
+                }
+            }
+        }
+        return mem[key]?.takeIf { it.first == stamp }?.second
+    }
+
+    @Synchronized
+    fun put(ctx: Context, key: String, stamp: Saf.Stamp, hash: String) {
+        mem[key] = stamp to hash
+        runCatching {
+            file(ctx).writeText(mem.entries.joinToString("") { (k, v) ->
+                "${v.second}\t${v.first.newest}\t${v.first.bytes}\t${v.first.files}\t$k\n"
+            })
+        }
     }
 }

@@ -10,13 +10,13 @@ import androidx.compose.ui.unit.sp
 
 // Same palette as the Wii U app and the hub web page.
 object C {
-    val Bg = Color(0xFF0E1014)
-    val Surface = Color(0xFF161A20)
-    val Surface2 = Color(0xFF1E232B)
-    val Border = Color(0xFF272D37)
-    val Text = Color(0xFFECEFF4)
-    val Muted = Color(0xFF8B93A1)
-    val Faint = Color(0xFF5C6370)
+    val Bg = Color(0xFF07080A)
+    val Surface = Color(0xFF101216)
+    val Surface2 = Color(0xFF181B21)
+    val Border = Color(0xFF22262E)
+    val Text = Color(0xFFF2F4F8)
+    val Muted = Color(0xFF8A919E)
+    val Faint = Color(0xFF525865)
     val Accent = Color(0xFF5B8CFF)
     val Green = Color(0xFF34D399)
     val Amber = Color(0xFFFBBF24)

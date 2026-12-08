@@ -44,7 +44,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -96,7 +101,8 @@ internal fun Header(vm: AppViewModel) {
         Spacer(Modifier.weight(1f))
         val (label, color) = when (vm.hubState) {
             HubState.ONLINE -> "Hub connected  ${vm.hubAddress}" to C.Green
-            HubState.OFFLINE -> "Hub offline  ${vm.hubAddress}" to C.Red
+            HubState.OFFLINE -> vm.hubError?.takeUnless { it.startsWith("Can't reach") }
+                ?.let { "Hub: ${it.take(40)}" to C.Red } ?: ("Hub offline  ${vm.hubAddress}" to C.Red)
             HubState.NOT_SET -> "No hub set" to C.Amber
             HubState.CHECKING -> "Looking for hub..." to C.Muted
         }
@@ -406,6 +412,12 @@ internal fun SettingsScreen(vm: AppViewModel) {
                 "When you start a game with Play, SaveRelay uploads your save when you come back.", upAfter) {
                 upAfter = it; vm.settings.uploadAfterPlaying = it
             }
+            var notify by remember { mutableStateOf(vm.settings.notifyNewSaves) }
+            ToggleRow("Tell me when a new save is ready",
+                "A notification when your Wii U or another device has a newer save for you (checks about every 15 minutes at home).", notify) {
+                notify = it; vm.settings.notifyNewSaves = it
+                app.saverelay.data.NewSaveChecker.schedule(vm.getApplication<android.app.Application>())
+            }
             var dual by remember { mutableStateOf(vm.settings.dualScreen) }
             ToggleRow("Use both screens (Ayn Thor and other dual-screen devices)",
                 "Game info on the top screen, touch controls on the bottom one.", dual) {
@@ -556,9 +568,18 @@ private fun MessageDialog(m: Message, onDismiss: () -> Unit) {
     Scrim(onDismiss) {
         DialogCard {
             val color = if (m.ok) C.Green else C.Red
-            Box(Modifier.size(56.dp).clip(CircleShape).background(color.copy(alpha = 0.16f)).align(Alignment.CenterHorizontally),
-                contentAlignment = Alignment.Center) {
-                Text(if (m.ok) "✓" else "!", color = color, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            // The "done" moment: the icon pops in with a little bounce and a buzz.
+            val pop = remember(m) { Animatable(0.3f) }
+            val haptics = LocalHapticFeedback.current
+            LaunchedEffect(m) {
+                if (m.ok) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                pop.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 380f))
+            }
+            Box(Modifier.align(Alignment.CenterHorizontally).scale(pop.value).size(72.dp).clip(CircleShape)
+                .background(color.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(56.dp).clip(CircleShape).background(color.copy(alpha = 0.20f)), contentAlignment = Alignment.Center) {
+                    Text(if (m.ok) "✓" else "!", color = color, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                }
             }
             Spacer(Modifier.height(14.dp))
             Text(m.title, style = T.title, modifier = Modifier.align(Alignment.CenterHorizontally))
