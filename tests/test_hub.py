@@ -326,6 +326,38 @@ class HubTest(unittest.TestCase):
         finally:
             hub.UPDATE.clear(); hub.UPDATE.update(saved); hub.UPDATE_CACHE.clear()
 
+    def test_x360_tools(self):
+        sys.path.insert(0, os.path.dirname(__file__))
+        from test_stfs import build_package
+        import stfs
+        theirs = build_package([("savegame.dat", b"level 9")], profile="E0000FFFFFFFFFFF", title=0x584111F7)
+        # a 360 save of mine teaches the hub my profile ID
+        mine = build_package([("savegame.dat", b"level 1")], profile="E000012345678901", title=0x584111F7)
+        hub.store_save("x360", "584111F7", hub.build_tar([("00000001/MyHalo", mine)]), "Halo 3", "x360", {"xuid": "E000012345678901"})
+        out = self.post("/api/import-360?name=HaloSave", theirs)
+        self.assertTrue(out.startswith("OK x360/584111F7/"), out)
+        vid = int(out.strip().rsplit("/", 1)[1])
+        page = self.get(f"/x360/584111F7/{vid}").decode()
+        self.assertIn("your profile", page)                    # imported saves are made yours
+        _, data = hub.read_version("x360", "584111F7", vid)
+        (_, pkg), = hub.x360_packages(data)
+        self.assertEqual(pkg.profile_id, "E000012345678901")
+        self.assertTrue(pkg.header_hash_ok())
+        self.assertEqual(self.get(f"/x360-file/584111F7/{vid}?pkg=00000001/HaloSave&path=savegame.dat"), b"level 9")
+        # make an older version mine, by hand
+        v2, _ = hub.x360_make_mine("584111F7", vid, "00000001/HaloSave", "E0000AAAABBBBCCC")
+        _, data = hub.read_version("x360", "584111F7", v2)
+        self.assertEqual(hub.x360_packages(data)[0][1].profile_id, "E0000AAAABBBBCCC")
+        with self.assertRaises(ValueError):
+            hub.x360_make_mine("584111F7", vid, "00000001/HaloSave", "nope")
+        self.assertEqual(self.get_err("/x360-file/584111F7/999?pkg=x&path=y")[0], 404)
+
+    def test_forget_device(self):
+        self.get("/api/hello?device=old-phone&platforms=wiiu&label=Old")
+        self.assertIn("old-phone", hub.load_devices())
+        self.post("/forget-device/old-phone", b"")
+        self.assertNotIn("old-phone", hub.load_devices())
+
     def test_device_names_are_tidied_not_rejected(self):
         self.assertEqual(self.get("/api/hello?device=Nicks%20thor&platforms=wiiu&label=Thor").decode().split()[0], "SAVERELAY")
         self.assertEqual(hub.device_id("Nick's Thor!"), "Nicks-Thor")
