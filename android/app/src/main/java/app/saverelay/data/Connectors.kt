@@ -313,7 +313,7 @@ class FolderConnector(
  * total size, file count). If the stamp hasn't changed, the files haven't either, so we
  * skip reading them. Kept in memory and in a small file so app restarts are fast too.
  */
-object Fingerprints {
+internal object Fingerprints {
     private val mem = HashMap<String, Pair<Saf.Stamp, String>>()
     val icons = HashMap<String, android.graphics.Bitmap?>()
     private var loaded = false
