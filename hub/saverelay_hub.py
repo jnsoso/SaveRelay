@@ -37,11 +37,11 @@ KEEP_VERSIONS = 30
 
 ID_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 def device_id(name):
-    """'Nick's Thor' -> 'nicks-thor'. Device names are typed by people, so tidy them up
-    instead of rejecting them."""
+    """'Nick's Thor' -> 'Nicks-Thor'. Device names are typed by people, so tidy them up
+    instead of rejecting them. Names that are already fine stay exactly the same."""
     if not name:
         return name
-    out = re.sub(r"[^a-z0-9_.-]+", "-", name.strip().lower().replace("'", "")).strip("-.")
+    out = re.sub(r"[^A-Za-z0-9_.-]+", "-", name.strip().replace("'", "")).strip("-.")
     return out[:64] or "device"
 
 
@@ -135,6 +135,15 @@ def register_device(name, platforms, label):
         d[name] = {"platforms": sorted(set(platforms)), "label": label or name, "seen": int(time.time())}
         with open(devices_path(), "w", encoding="utf-8") as f:
             json.dump(d, f, indent=2)
+
+
+def device_label(dev, devices=None):
+    """What to call a device on screen: the name it gave the hub, else its id."""
+    if dev == "pc-cemu":
+        return "Cemu on PC"
+    d = (devices if devices is not None else load_devices()).get(dev) or {}
+    label = (d.get("label") or dev or "").replace("|", "/").replace("\n", " ")
+    return label[:40]
 
 
 def pc_cemu_saves_dir():
@@ -409,7 +418,16 @@ UPDATE_TARGETS = {
     "android": ("SaveRelay-Android.apk", None),
     "x360": ("SaveRelay-Xbox360-Aurora.zip", "SaveRelay/main.lua"),
     "hub": ("SaveRelay-Hub.zip", "saverelay_hub.py"),
+    "pc": ("SaveRelay-PC.exe", None),
 }
+
+# Set by the PC app: how to restart into a freshly downloaded SaveRelay.exe.
+APP_RESTART = None
+
+
+def is_pc_app():
+    import sys
+    return bool(getattr(sys, "frozen", False))
 
 
 def update_file(target):
@@ -426,8 +444,24 @@ def update_file(target):
 
 
 def self_update():
-    """Replace this file with the newest hub and restart."""
+    """Replace this file (or SaveRelay.exe) with the newest version and restart."""
     import sys
+    if is_pc_app():
+        new = update_file("pc")
+        if not new or new[:2] != b"MZ":
+            raise ValueError("the release has no SaveRelay-PC.exe")
+        me = sys.executable
+        try:
+            os.remove(me + ".old")
+        except OSError:
+            pass
+        with open(me + ".new", "wb") as f:
+            f.write(new)
+        os.replace(me, me + ".old")          # Windows lets a running .exe be renamed
+        os.replace(me + ".new", me)
+        if APP_RESTART:
+            threading.Thread(target=lambda: (time.sleep(1.5), APP_RESTART(me)), daemon=True).start()
+        return
     new = update_file("hub")
     if not new or b"SaveRelay Hub" not in new:
         raise ValueError("the release has no hub file")
@@ -671,7 +705,7 @@ def x360_pull(ip, title, xuid, files, name, device, force=True):
 # ============================================================ web page
 
 CSS = """
-:root{--bg:#0e1014;--s1:#161a20;--s2:#1e232b;--b:#272d37;--t:#eceff4;--m:#8b93a1;--f:#5c6370;--a:#5b8cff;--g:#34d399}
+:root{--bg:#07080a;--s1:#101216;--s2:#181b21;--b:#22262e;--t:#f2f4f8;--m:#8a919e;--f:#525865;--a:#5b8cff;--g:#34d399}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:16px/1.45 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 a{color:inherit;text-decoration:none}.wrap{max-width:1080px;margin:0 auto;padding:28px 24px 60px}
 header{display:flex;align-items:center;gap:14px;margin-bottom:26px}
@@ -788,8 +822,8 @@ def update_banner():
     u = UPDATE
     if not is_newer(u["version"], HUB_VERSION):
         return ""
-    can_self = "SaveRelay-Hub.zip" in u["assets"]
-    btn = ('<form method="post" action="/update-hub" style="margin:0"><button class="btn p" style="cursor:pointer">Update hub</button></form>'
+    can_self = ("SaveRelay-PC.exe" if is_pc_app() else "SaveRelay-Hub.zip") in u["assets"]
+    btn = ('<form method="post" action="/update-hub" style="margin:0"><button class="btn p" style="cursor:pointer">Update now</button></form>'
            if can_self else f'<a class="btn p" href="https://github.com/{UPDATE_REPO}/releases/latest">Download</a>')
     return (f'<div class="card" style="display:flex;gap:16px;align-items:center;margin-bottom:18px;border-color:#5b8cff">'
             f'<div class="grow"><b>SaveRelay {html.escape(u["version"])} is available</b> '
@@ -816,7 +850,7 @@ def render_index(addr):
         rows.append(f"""<a class="row" data-p="{g['platform']}" href="{link}">
 {tile_html(g['platform'], g['game'], g['name'])}
 <div class="grow"><div class="name trunc">{html.escape(g['name'])}</div>
-<div class="meta">v{l['id']} &middot; {ago(l['time'])} from {html.escape(l['device'])}{played(g)}{waiting(g)}</div></div>
+<div class="meta">v{l['id']} &middot; {ago(l['time'])} from {html.escape(device_label(l['device']))}{played(g)}{waiting(g)}</div></div>
 <span class="badge" style="--c:{pcol}">{html.escape(pname)}</span>
 <span class="btn hide-sm">History</span></a>""")
     if rows:
@@ -875,7 +909,7 @@ def render_game(platform, game, addr, notice=""):
                      f"{'#fbbf24' if lab else 'var(--m)'};font:inherit;font-size:13px;width:180px'></form>")
         share = f"/api/share/{quote(platform)}/{quote(game)}/{v['id']}"
         rows.append(f"<tr><td><b>v{v['id']}</b>{latest}{name_form}</td><td>{when}<div class='meta'>{ago(v['time'])}</div></td>"
-                    f"<td class='hide-sm'>{html.escape(v['device'])}</td><td class='hide-sm'>{v.get('files', '?')} file{'' if v.get('files') == 1 else 's'}, "
+                    f"<td class='hide-sm'>{html.escape(device_label(v['device']))}</td><td class='hide-sm'>{v.get('files', '?')} file{'' if v.get('files') == 1 else 's'}, "
                     f"{v['size'] / 1024:.0f} KB</td><td style='white-space:nowrap'>"
                     f"<form method='post' action='/send/{quote(platform)}/{quote(game)}/{v['id']}' style='display:inline-flex;gap:6px'>"
                     f"<select name='target' class='btn' style='color:var(--t)'>{opts}</select>"
@@ -971,7 +1005,7 @@ def render_stats(addr):
             events.append((v["time"], what, v["device"]))
     events.sort(reverse=True)
     feed = "".join(f'<div class="row" style="padding:10px 14px"><div class="grow">{w}</div>'
-                   f'<span class="meta" style="white-space:nowrap">{html.escape(d)} &middot; {ago(t)}</span></div>' for t, w, d in events[:20])
+                   f'<span class="meta" style="white-space:nowrap">{html.escape(device_label(d))} &middot; {ago(t)}</span></div>' for t, w, d in events[:20])
     body = now_playing_html() + weekly_recap() + f"""<div class="stats"><div class="stat"><b>{fmt_duration(total) if total else "0 h"}</b><span>played in total</span></div>
 <div class="stat"><b>{len(games)}</b><span>games tracked</span></div>
 <div class="stat"><b>{sum(g[4] for g in games)}</b><span>play sessions</span></div></div>
@@ -1063,12 +1097,13 @@ class Handler(BaseHTTPRequestHandler):
         if len(p) == 2 and p[0] == "list" and self.ids_ok(p[1]):
             me = qv("device")
             lines = []
+            devs = load_devices()
             for game, meta in list_platform(p[1]):
                 l = meta["versions"][-1]
                 name = meta["name"].replace("|", "/").replace("\n", " ")
                 mine = "1" if me and meta.get("inbox", {}).get(me) == l["id"] else "0"
                 base = meta.get("synced", {}).get(me, {}).get("hash", "") if me else ""
-                lines.append(f"{game}|{name}|{l['id']}|{l['time']}|{l['size']}|{l['device']}|{l.get('hash', '')}|{mine}|{base}")
+                lines.append(f"{game}|{name}|{l['id']}|{l['time']}|{l['size']}|{device_label(l['device'], devs)}|{l.get('hash', '')}|{mine}|{base}")
             return self.send(200, "".join(x + "\n" for x in lines))
 
         # apps say hello:  /api/hello?device=ayn-thor&platforms=wiiu,gc&label=Ayn%20Thor
@@ -1084,7 +1119,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(p) == 3 and p[0] == "history" and self.ids_ok(p[1], p[2]):
             meta = load_meta(p[1], p[2])
             return self.send(200, "".join(
-                f"{v['id']}|{v['time']}|{v['device']}|{v['size']}|{v.get('label', '').replace('|', '/')}\n"
+                f"{v['id']}|{v['time']}|{device_label(v['device'])}|{v['size']}|{v.get('label', '').replace('|', '/')}\n"
                 for v in reversed(meta["versions"])))
 
         # the game's real icon (from the save itself), PNG
@@ -1176,7 +1211,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, "OK\n")
 
         if len(p) == 3 and p[0] == "versions" and self.ids_ok(p[1], p[2]):
-            return self.send(200, json.dumps(load_meta(p[1], p[2])), "application/json")
+            meta = load_meta(p[1], p[2])
+            devs = load_devices()
+            for v in meta.get("versions", []):
+                v["device"] = device_label(v.get("device", ""), devs)
+            return self.send(200, json.dumps(meta), "application/json")
 
         if p[0] == "save" and len(p) in (3, 4) and self.ids_ok(p[1], p[2]):
             if len(p) == 4:
@@ -1220,7 +1259,7 @@ class Handler(BaseHTTPRequestHandler):
                                      qv("device", "xbox360"), force=bool(qv("force")))
             except Conflict as c:
                 l = c.latest
-                return self.send(409, f"ERR CONFLICT|{l['id']}|{l['device']}|{l['time']}\n")
+                return self.send(409, f"ERR CONFLICT|{l['id']}|{device_label(l['device'])}|{l['time']}\n")
             except (OSError, ftplib.Error, ValueError, EOFError) as e:
                 return self.err(502, f"couldn't fetch from the Xbox: {e}")
             print(f"  stored x360/{qv('title').upper()} v{vid}" + ("" if new else " (unchanged)"))
@@ -1343,7 +1382,7 @@ class Handler(BaseHTTPRequestHandler):
                                   label=q.get("label", [""])[0], check_conflict=not q.get("force", [""])[0])
         except Conflict as c:
             l = c.latest
-            return self.send(409, f"ERR CONFLICT|{l['id']}|{l['device']}|{l['time']}\n")
+            return self.send(409, f"ERR CONFLICT|{l['id']}|{device_label(l['device'])}|{l['time']}\n")
         except ValueError as e:
             return self.err(400, str(e))
         print(f"  stored {p[2]}/{p[3]} v{vid}" + ("" if new else " (unchanged)") + (f" -> {target}" if target else ""))
@@ -1422,21 +1461,27 @@ def load_config(path):
             json.dump(CONFIG, f, indent=2)
 
 
-def main():
+def start_server(port=DEFAULT_PORT, data=None):
+    """Start the hub in the background and return the server (used by the PC app too)."""
     global DATA_DIR
+    DATA_DIR = data or os.path.join(os.path.dirname(os.path.abspath(__file__)), "saverelay_data")
+    os.makedirs(DATA_DIR, exist_ok=True)
+    load_config(os.path.join(DATA_DIR, "hub_config.json"))
+    srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    srv.public_ip = lan_ip()
+    threading.Thread(target=discovery_loop, args=(port,), daemon=True).start()
+    threading.Thread(target=update_loop, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def main():
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description="SaveRelay Hub")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--data", default=os.path.join(here, "saverelay_data"), help="where saves are stored")
     args = ap.parse_args()
-    DATA_DIR = args.data
-    os.makedirs(DATA_DIR, exist_ok=True)
-    load_config(os.path.join(DATA_DIR, "hub_config.json"))
-
-    srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
-    srv.public_ip = lan_ip()
-    threading.Thread(target=discovery_loop, args=(args.port,), daemon=True).start()
-    threading.Thread(target=update_loop, daemon=True).start()
+    srv = start_server(args.port, args.data)
     ip = srv.public_ip
     print("")
     print("  SaveRelay Hub " + HUB_VERSION)
@@ -1451,7 +1496,8 @@ def main():
     print("  allow Python on Private networks.")
     print("")
     try:
-        srv.serve_forever()
+        while True:
+            time.sleep(3600)
     except KeyboardInterrupt:
         print("  bye!")
 
