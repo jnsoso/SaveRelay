@@ -313,8 +313,15 @@ static void action_button(Canvas *c, int x, int y, int w, const char *btn, const
 }
 
 // A soft, blurred wash of the game's icon colours across the top of the panel.
-static void icon_glow(Canvas *c, const Game *g, int x, int y, int w, int h, int radius) {
-    if (!g->icon) return;
+// Worked out once per game and then just copied, so moving through the list stays quick.
+#define GLOW_MAX_W 480
+#define GLOW_MAX_H 220
+#define GLOW_SKIP 0xFF000000u      // outside the rounded corner: leave the panel as it is
+static uint32_t g_glow[GLOW_MAX_W * GLOW_MAX_H];
+static const void *g_glow_key;
+static int g_glow_w, g_glow_h;
+
+static void glow_render(const Game *g, int w, int h, int radius) {
     enum { N = 6 };
     unsigned grid[N][N][3];
     for (int gy = 0; gy < N; gy++)
@@ -327,34 +334,49 @@ static void icon_glow(Canvas *c, const Game *g, int x, int y, int w, int h, int 
                 }
             grid[gy][gx][0] = r / n; grid[gy][gx][1] = gg / n; grid[gy][gx][2] = b / n;
         }
+    const uint32_t base = C_SURFACE;
     for (int py = 0; py < h; py++) {
-        int yy = y + py;
-        if ((unsigned)yy >= (unsigned)c->h) continue;
         float fy = (float)py / h * (N - 1);
         int y0 = (int)fy; if (y0 > N - 2) y0 = N - 2;
         float ty = fy - y0;
         int alpha = 120 - py * 120 / h;                 // fades out downwards
         for (int px = 0; px < w; px++) {
-            int xx = x + px;
-            if ((unsigned)xx >= (unsigned)c->w) continue;
-            // keep the panel's rounded top corners
             int dx = px < radius ? radius - px : (px >= w - radius ? px - (w - radius - 1) : 0);
             int dy = py < radius ? radius - py : 0;
-            if (dx && dy && dx * dx + dy * dy > radius * radius) continue;
+            if (dx && dy && dx * dx + dy * dy > radius * radius) { g_glow[py * w + px] = GLOW_SKIP; continue; }
             float fx = (float)px / w * (N - 1);
             int x0 = (int)fx; if (x0 > N - 2) x0 = N - 2;
             float tx = fx - x0;
-            uint32_t *d = &c->px[yy * c->w + xx];
             uint32_t out = 0;
             for (int ch = 0; ch < 3; ch++) {
                 float top = grid[y0][x0][ch] * (1 - tx) + grid[y0][x0 + 1][ch] * tx;
                 float bot = grid[y0 + 1][x0][ch] * (1 - tx) + grid[y0 + 1][x0 + 1][ch] * tx;
                 int v = (int)(top * (1 - ty) + bot * ty);
                 int shift = 16 - ch * 8;
-                int dst = (*d >> shift) & 255;
+                int dst = (base >> shift) & 255;
                 out |= (uint32_t)((v * alpha + dst * (255 - alpha)) / 255) << shift;
             }
-            *d = out;
+            g_glow[py * w + px] = out;
+        }
+    }
+}
+
+void ui_forget_icons(void) { g_glow_key = NULL; }
+
+static void icon_glow(Canvas *c, const Game *g, int x, int y, int w, int h, int radius) {
+    if (!g->icon || w > GLOW_MAX_W || h > GLOW_MAX_H) return;
+    if (g_glow_key != g->icon || g_glow_w != w || g_glow_h != h) {
+        glow_render(g, w, h, radius);
+        g_glow_key = g->icon; g_glow_w = w; g_glow_h = h;
+    }
+    for (int py = 0; py < h; py++) {
+        int yy = y + py;
+        if ((unsigned)yy >= (unsigned)c->h) continue;
+        const uint32_t *src = &g_glow[py * w];
+        uint32_t *dst = &c->px[yy * c->w];
+        for (int px = 0; px < w; px++) {
+            int xx = x + px;
+            if ((unsigned)xx < (unsigned)c->w && src[px] != GLOW_SKIP) dst[xx] = src[px];
         }
     }
 }

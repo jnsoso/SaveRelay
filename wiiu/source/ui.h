@@ -90,5 +90,8 @@ SyncState ui_sync_state(const Game *g);
 typedef enum { SMART_NONE, SMART_DOWNLOAD, SMART_UPLOAD, SMART_CHOOSE } SmartAction;
 SmartAction ui_smart_action(const Game *g);
 
+// Call when game icons are freed or reloaded (drops cached artwork).
+void ui_forget_icons(void);
+
 void ui_draw(Canvas *c, App *a);
 void ui_format_ago(long now, long t, char *out, size_t sz);

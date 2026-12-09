@@ -64,17 +64,46 @@ static void screen_shutdown(void) {
     g_tv_buf = g_drc_buf = NULL;
 }
 
+// Find the buffer OSScreen will show next, so we can write the whole frame straight into
+// memory. That's far faster than one OSScreenPutPixelEx call per pixel (about 1.3 million a
+// frame). If the layout isn't what we expect, returns NULL and we use the slow, safe way.
+static uint32_t *back_buffer(OSScreenID screen, void *base, uint32_t size, int rows, int width, int *pitch) {
+    uint32_t half = size / 2;
+    if (half % (uint32_t)(rows * 4)) return NULL;
+    *pitch = (int)(half / (uint32_t)(rows * 4));
+    if (*pitch < width || *pitch > width + 128) return NULL;      // e.g. a 1080p TV buffer
+    uint32_t *h0 = (uint32_t *)base, *h1 = (uint32_t *)((uint8_t *)base + half);
+    uint32_t before0 = h0[0], before1 = h1[0];
+    const uint32_t mark = 0x13572468;
+    OSScreenPutPixelEx(screen, 0, 0, mark);
+    if (h0[0] == mark && h1[0] == before1) return h0;
+    if (h1[0] == mark && h0[0] == before0) return h1;
+    return NULL;
+}
+
+static void blit(OSScreenID screen, void *base, uint32_t size, const uint32_t *src, int w, int h) {
+    int pitch;
+    uint32_t *dst = back_buffer(screen, base, size, h, w, &pitch);
+    if (dst) {
+        for (int y = 0; y < h; y++) {
+            uint32_t *d = dst + y * pitch;
+            const uint32_t *sp = src + y * w;
+            for (int x = 0; x < w; x++) d[x] = (sp[x] << 8) | 0xFF;
+        }
+        DCFlushRange(dst, (uint32_t)(pitch * h * 4));
+    } else {
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                OSScreenPutPixelEx(screen, x, y, (src[y * w + x] << 8) | 0xFF);
+        DCFlushRange(base, size);
+    }
+}
+
 static void present(void) {
     ui_draw(&g_canvas, &g_app);
     gfx_downscale(&g_canvas, &g_drc);
-    for (int y = 0; y < UI_H; y++)
-        for (int x = 0; x < UI_W; x++)
-            OSScreenPutPixelEx(SCREEN_TV, x, y, (g_canvas_px[y * UI_W + x] << 8) | 0xFF);
-    for (int y = 0; y < 480; y++)
-        for (int x = 0; x < 854; x++)
-            OSScreenPutPixelEx(SCREEN_DRC, x, y, (g_drc_px[y * 854 + x] << 8) | 0xFF);
-    DCFlushRange(g_tv_buf, g_tv_size);
-    DCFlushRange(g_drc_buf, g_drc_size);
+    blit(SCREEN_TV, g_tv_buf, g_tv_size, g_canvas_px, UI_W, UI_H);
+    blit(SCREEN_DRC, g_drc_buf, g_drc_size, g_drc_px, 854, 480);
     OSScreenFlipBuffersEx(SCREEN_TV);
     OSScreenFlipBuffersEx(SCREEN_DRC);
     g_app.frame++;
@@ -279,6 +308,7 @@ static void refresh_hub(void) {
 static void scan_all(void) {
     static int cache_ready = 0;
     if (!cache_ready) { saves_cache_open(SD_DIR "/fingerprints.txt"); cache_ready = 1; }
+    ui_forget_icons();
     for (int i = 0; i < g_app.count; i++) free(g_games[i].icon);
     int count = 0;
     saves_scan(MLC_SAVES, "NAND", g_games, &count, MAX_GAMES);
@@ -325,7 +355,7 @@ static void do_upload(Game *g, const char *target, int force) {
     url_encode(g_device_name, dev_enc, sizeof(dev_enc));
     char tgt_enc[100] = "";
     url_encode(target ? target : "", tgt_enc, sizeof(tgt_enc));
-    snprintf(path, sizeof(path), "/api/save/wiiu/%s?name=%s&device=%s&target=%s%s", g->title_id, name_enc, dev_enc,
+    snprintf(path, sizeof(path), "/api/save/wiiu/%s?name=%s&device=%s&target=%s%s", saves_hub_id(g), name_enc, dev_enc,
              tgt_enc, force ? "&force=1" : "");
     HttpResult r;
     int rc = http_post(g_app.hub_addr, path, b.data, b.len, "application/x-tar", &r);
@@ -390,7 +420,7 @@ static void do_backup_all(void) {
         if (saves_pack(g, &b) < 0) { buf_free(&b); failed++; continue; }
         char name_enc[200], path[512];
         url_encode(g->name, name_enc, sizeof(name_enc));
-        snprintf(path, sizeof(path), "/api/save/wiiu/%s?name=%s&device=%s", g->title_id, name_enc, dev_enc);
+        snprintf(path, sizeof(path), "/api/save/wiiu/%s?name=%s&device=%s", saves_hub_id(g), name_enc, dev_enc);
         HttpResult r;
         if (http_post(g_app.hub_addr, path, b.data, b.len, "application/x-tar", &r) == 0) done++;
         else failed++;
@@ -455,8 +485,8 @@ static void do_download(Game *g, int version) {
     char path[256];
     char dev[100];
     url_encode(g_device_name, dev, sizeof(dev));
-    if (version > 0) snprintf(path, sizeof(path), "/api/save/wiiu/%s/%d?device=%s", g->title_id, version, dev);
-    else snprintf(path, sizeof(path), "/api/save/wiiu/%s?device=%s", g->title_id, dev);
+    if (version > 0) snprintf(path, sizeof(path), "/api/save/wiiu/%s/%d?device=%s", saves_hub_id(g), version, dev);
+    else snprintf(path, sizeof(path), "/api/save/wiiu/%s?device=%s", saves_hub_id(g), dev);
     HttpResult r;
     if (http_get(g_app.hub_addr, path, &r) != 0) {
         message(0, "Download failed", r.error);
@@ -477,8 +507,17 @@ static void do_download(Game *g, int version) {
     busy("Writing the save...", 75);
     char account[16];
     int n = saves_restore(g, r.body.data, r.body.len, account, sizeof(account));
-    http_result_free(&r);
     remount(g->path);
+    // Make sure it really landed: read every file back and compare.
+    int bad = n < 0 ? 0 : saves_verify(g, r.body.data, r.body.len);
+    http_result_free(&r);
+    if (bad != 0 && n >= 0) {
+        char m[400];
+        snprintf(m, sizeof(m), "%d file(s) didn't read back correctly after writing. Try the download again.\n"
+                 "Your old save is backed up at %s", bad < 0 ? 0 : bad, backup + strlen("fs:/vol/external01/"));
+        message(0, "Download didn't stick", m);
+        return;
+    }
     if (n < 0) {
         char m[400];
         snprintf(m, sizeof(m), "Something went wrong while writing: %s\n"
@@ -489,7 +528,9 @@ static void do_download(Game *g, int version) {
     saves_refresh_local(g);
     refresh_hub();
     char m[400];
-    snprintf(m, sizeof(m), "%.60s is ready to play. Your old save was backed up to the SD card.", g->name);
+    snprintf(m, sizeof(m), "%.60s is ready to play. All %d files were checked after writing%s%s%s. "
+             "Your old save was backed up to the SD card.", g->name, n,
+             account[0] ? " (user folder " : "", account[0] ? account : "", account[0] ? ")" : "");
     message(1, "Save downloaded", m);
 }
 
@@ -535,7 +576,7 @@ static void open_history(Game *g) {
     g_app.hist_count = 0;
     g_app.hist_sel = 0;
     char path[200];
-    snprintf(path, sizeof(path), "/api/history/wiiu/%s", g->title_id);
+    snprintf(path, sizeof(path), "/api/history/wiiu/%s", saves_hub_id(g));
     HttpResult r;
     if (http_get(g_app.hub_addr, path, &r) == 0) {
         char *line = (char *)r.body.data;
@@ -685,11 +726,14 @@ int main(void) {
         uint32_t trig, hold;
         read_input(&trig, &hold);
 
-        // auto-repeat for d-pad
+        // Auto-repeat for the d-pad, timed by the clock (not by frames) so holding a
+        // direction scrolls at the same quick pace however busy drawing is.
+        static OSTime repeat_at = 0;
         uint32_t dirs = hold & (VPAD_BUTTON_UP | VPAD_BUTTON_DOWN | VPAD_BUTTON_LEFT | VPAD_BUTTON_RIGHT);
+        OSTime t_now = OSGetTime();
         if (dirs) {
-            repeat++;
-            if (repeat > 20 && repeat % 4 == 0) trig |= dirs;
+            if (!repeat) { repeat = 1; repeat_at = t_now + OSMillisecondsToTicks(280); }
+            else if (t_now >= repeat_at) { trig |= dirs; repeat_at = t_now + OSMillisecondsToTicks(70); }
         } else repeat = 0;
 
         g_app.now = (long)time(NULL);
