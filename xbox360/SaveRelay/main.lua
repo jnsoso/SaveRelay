@@ -276,8 +276,8 @@ local function download(game, xuid, hubinfo)
 
   local warn = ""
   if from_xuid ~= "" and from_xuid ~= xuid then
-    warn = "\n\nHeads up: this save was made on a different profile. Xbox 360 games usually only " ..
-      "accept saves from the profile that made them."
+    warn = "\n\nThis save was made on a different profile. SaveRelay moves it to your profile " ..
+      "as it downloads, so your game accepts it."
   end
   local b = msgbox("Download save?", "Replace your " .. game.name .. " save with version " ..
     hubinfo.version .. " from " .. hubinfo.device .. "?\n\nYour current save is backed up first." .. warn,
@@ -311,7 +311,7 @@ local function download(game, xuid, hubinfo)
     Script.SetStatus("Downloading " .. f.name .. " (" .. i .. " of " .. #files .. ")")
     Script.SetProgress(20 + math.floor(60 * (i - 1) / #files))
     local rel = "Downloads\\" .. f.name
-    local ok, r = pcall(Http.Get, hub_url("/api/file/x360/" .. game.title .. "?path=" .. urlencode(f.path)), rel)
+    local ok, r = pcall(Http.Get, hub_url("/api/file/x360/" .. game.title .. "?path=" .. urlencode(f.path) .. "&xuid=" .. xuid), rel)
     if not ok or r == nil or not r.Success then
       msgbox("Download failed", "Lost the connection while downloading " .. f.name .. ". Nothing was changed.", "OK")
       return false
