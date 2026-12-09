@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- **Wii U app is much snappier.** Frames are written straight into screen memory instead of
+  one pixel at a time (about 1.3 million system calls a frame before), the game-art glow is
+  worked out once per game instead of every frame, and holding the d-pad scrolls at a steady
+  quick pace.
+
+- **Downloads are checked.** After writing a save, the Wii U and Android apps read every file
+  back and compare it byte for byte. If anything didn't land (for example Cemu was still open),
+  you're told straight away instead of finding out in the game. Android also shows exactly
+  which folder the save went into.
+- **Other regions.** A save from a European copy of a game now goes into your US copy (and the
+  other way round): the apps match the game by name when the ids differ, and keep one history
+  on the hub.
+- **Xbox 360:** downloading a save made on another profile moves it to your profile on the way,
+  so the game accepts it.
+
+- Hub: **Forget** button on each device, to clear out old or renamed ones.
+
+- **Xbox 360 save tools** (on the hub page, like Horizon's basics): press **Inside** on any 360
+  save to see the files in it and download them, and **Make it mine** to move a save to your
+  profile (and console) so it loads on your 360. You can also import a 360 save file from
+  anywhere - it's made yours automatically. For modded consoles (RGH/JTAG).
+
 - **SaveRelay for Windows (`SaveRelay-PC.exe`).** The hub as a real PC app: its own window,
   a tray icon by the clock, "Start with Windows" in the tray menu, and one-click updates.
   No Python and no command window.
