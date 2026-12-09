@@ -79,6 +79,14 @@ int main(int argc, char **argv) {
     CHECK(saves_backup(&b[0], backups, bk, sizeof(bk)) == 0 && file_size(bk) > 0, "backs up before restoring");
     char acct[16];
     n = saves_restore(&b[0], r.body.data, r.body.len, acct, sizeof(acct));
+    CHECK(saves_verify(&b[0], r.body.data, r.body.len) == 0, "every written file reads back the same");
+    {   // a file that didn't land correctly is caught
+        char bad[600];
+        snprintf(bad, sizeof(bad), "%s/10143500/user/80000002/save0.dat", b_root);
+        write_file(bad, "corrupt", 7);
+        CHECK(saves_verify(&b[0], r.body.data, r.body.len) == 1, "notices a file that didn't save correctly");
+        saves_restore(&b[0], r.body.data, r.body.len, acct, sizeof(acct));   // put it right again
+    }
     http_result_free(&r);
     CHECK(n == 3, "restores every file");
     CHECK(!strcmp(acct, "80000002"), "maps the save into this console's account folder");
@@ -106,6 +114,20 @@ int main(int argc, char **argv) {
     http_result_free(&r);
 
     free(big);
+    {   // the same game from another region on the hub is matched by name
+        Game rg[2];
+        memset(rg, 0, sizeof(rg));
+        snprintf(rg[0].title_id, sizeof(rg[0].title_id), "0005000010143500");
+        snprintf(rg[0].name, sizeof(rg[0].name), "The Wind Waker HD");
+        snprintf(rg[1].title_id, sizeof(rg[1].title_id), "0005000010180600");
+        snprintf(rg[1].name, sizeof(rg[1].name), "Captain Toad");
+        saves_apply_hub_list(rg, 2, "0005000010143600|The Wind Waker HD|3|100|5|Thor|abc|0|\n"
+                                    "0005000010180600|Captain Toad|1|100|5|Wii U|def|0|\n");
+        CHECK(!strcmp(saves_hub_id(&rg[0]), "0005000010143600") && rg[0].hub_version == 3, "finds the other region's save by name");
+        CHECK(!strcmp(saves_hub_id(&rg[1]), "0005000010180600"), "exact ids still match normally");
+        saves_apply_hub_list(rg, 2, "0005000010143600|Some Other Game|3|100|5|Thor|abc|0|\n");
+        CHECK(rg[0].hub_version == 0 && !strcmp(saves_hub_id(&rg[0]), "0005000010143500"), "doesn't match different games");
+    }
     if (failures) { printf("%d FAILED\n", failures); return 1; }
     printf("ALL PASSED\n");
     return 0;
