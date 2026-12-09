@@ -38,6 +38,10 @@ data class GameRow(
     val playSeconds: Long = 0,
 ) {
     val key get() = "$platform/$gameId"
+    /** The id the hub knows this game by. Usually the same; different when the save on the
+     *  hub came from another region's copy of the game (matched by name). */
+    val hubId get() = hub?.gameId ?: gameId
+    val otherRegion get() = hub != null && !hub.gameId.equals(gameId, true)
     val icon: Bitmap? get() = local?.icon ?: hubIcon
     val state: SyncState
         get() = when {
@@ -146,14 +150,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 conns.flatMap { c -> runCatching { c.scan().map { it to c } }.getOrDefault(emptyList()) }
             }
             val byKey = LinkedHashMap<String, GameRow>()
+            fun simple(n: String) = n.lowercase().replace(Regex("[^a-z0-9]"), "")
+            val localIds = locals.map { "${it.first.platform}/${it.first.gameId.lowercase()}" }.toSet()
             for ((l, c) in locals) {
                 val h = hubSaves.firstOrNull { it.platform == l.platform && it.gameId.equals(l.gameId, true) }
+                    // Same game from another region (e.g. a US Wii U and a European copy in Cemu):
+                    // match by name, but only if this device doesn't have that exact id too.
+                    ?: hubSaves.firstOrNull {
+                        it.platform == l.platform && l.platform == "wiiu" && simple(it.name).length >= 4 &&
+                            simple(it.name) == simple(l.name) && "${it.platform}/${it.gameId.lowercase()}" !in localIds
+                    }
                 byKey["${l.platform}/${l.gameId.lowercase()}"] = GameRow(l.platform, l.gameId, l.name, l, h, c)
             }
             // Saves on the hub that this device can take (it has a connector for that system).
+            val matched = byKey.values.mapNotNull { it.hub }.map { "${it.platform}/${it.gameId.lowercase()}" }.toSet()
             for (h in hubSaves) {
                 val k = "${h.platform}/${h.gameId.lowercase()}"
-                if (k in byKey) continue
+                if (k in byKey || k in matched) continue
                 val c = conns.firstOrNull { it.platform == h.platform } ?: continue
                 byKey[k] = GameRow(h.platform, h.gameId, h.name, null, h, c)
             }
@@ -173,7 +186,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (needIcons.isNotEmpty()) withContext(Dispatchers.IO) {
                 val c = HubClient(settings.hub)
                 for (r in needIcons) {
-                    val bytes = c.icon(r.platform, r.gameId)
+                    val bytes = c.icon(r.platform, r.hubId)
                     iconCache[r.key.lowercase()] = bytes?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
                 }
             }
@@ -200,7 +213,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (row?.hub == null || hubState != HubState.ONLINE) return
         viewModelScope.launch {
             versions = withContext(Dispatchers.IO) {
-                runCatching { HubClient(settings.hub).versions(row.platform, row.gameId) }.getOrDefault(emptyList())
+                runCatching { HubClient(settings.hub).versions(row.platform, row.hubId) }.getOrDefault(emptyList())
             }
         }
     }
@@ -285,7 +298,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val c = r.connector ?: continue
                     busy = "Backing up ${r.name}..."
                     if (withContext(Dispatchers.IO) {
-                            runCatching { HubClient(settings.hub).upload(r.platform, r.gameId, r.name, settings.device, c.pack(r.gameId)) }.isSuccess
+                            runCatching { HubClient(settings.hub).upload(r.platform, r.hubId, r.name, settings.device, c.pack(r.gameId)) }.isSuccess
                         }) ok++
                 }
                 busy = null
@@ -365,7 +378,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 busy = "Getting the newest save..."
                 val ok = withContext(Dispatchers.IO) {
                     runCatching {
-                        val tar = HubClient(settings.hub).download(row.platform, row.gameId, null, settings.device)
+                        val tar = HubClient(settings.hub).download(row.platform, row.hubId, null, settings.device)
                         if (row.local != null) check(c.backup(row.gameId, null))
                         c.restore(row.gameId, tar)
                     }
@@ -393,14 +406,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (seconds < 20) return   // just bounced back
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                runCatching { HubClient(settings.hub).playtime(row.platform, row.gameId, settings.device, start, seconds) }
+                runCatching { HubClient(settings.hub).playtime(row.platform, row.hubId, settings.device, start, seconds) }
             }
             val changed = row.state == SyncState.LOCAL_NEWER || row.state == SyncState.LOCAL_ONLY
             if (changed && settings.uploadAfterPlaying && hubState == HubState.ONLINE) {
                 val c = row.connector ?: return@launch
                 busy = "Saving your progress to the hub..."
                 val r = withContext(Dispatchers.IO) {
-                    runCatching { HubClient(settings.hub).upload(row.platform, row.gameId, row.name, settings.device, c.pack(row.gameId)) }
+                    runCatching { HubClient(settings.hub).upload(row.platform, row.hubId, row.name, settings.device, c.pack(row.gameId)) }
                 }
                 busy = null
                 toast = if (r.isSuccess) "Progress saved to the hub (${formatDuration(seconds)} played)"
@@ -428,7 +441,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 busy = "Installing ${r.name}..."
                 val ok = withContext(Dispatchers.IO) {
                     runCatching {
-                        val tar = HubClient(settings.hub).download(r.platform, r.gameId, null, settings.device)
+                        val tar = HubClient(settings.hub).download(r.platform, r.hubId, null, settings.device)
                         if (r.local != null) check(c.backup(r.gameId, null))
                         c.restore(r.gameId, tar)
                     }.isSuccess
@@ -496,6 +509,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "This device:  saved ${row.local?.let { formatAgo(it.lastModified) } ?: "never"}" +
             (if (row.playSeconds >= 60) "  ·  ${formatDuration(row.playSeconds)} played" else "")
 
+    private fun regionNote(row: GameRow) =
+        if (row.otherRegion) "\n\nThe hub's save is from another region's copy of ${row.name} " +
+            "(${row.hubId}). It goes into your copy here (${row.gameId})." else ""
+
     fun askDownload(row: GameRow, version: HubVersion? = null) {
         val h = row.hub ?: return
         val v = version?.id ?: h.version
@@ -510,7 +527,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             else -> "Put version $v of ${row.name} from $dev into ${row.connector?.label}."
         } + "\n\nClose ${row.connector?.label ?: "the emulator"} first (swipe it away in recent apps), " +
             "or it may write the old save back when you quit."
-        confirm = Confirm(if (conflict) "Replace your progress?" else "Download save?", body, "Download") { download(row, version?.id) }
+        confirm = Confirm(if (conflict) "Replace your progress?" else "Download save?", body + regionNote(row), "Download") { download(row, version?.id) }
     }
 
     private fun upload(row: GameRow, dest: Destination, label: String = "", force: Boolean = false) {
@@ -519,7 +536,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             busy = if (dest.id.isEmpty()) "Uploading ${row.name}..." else "Sending ${row.name} to ${dest.label}..."
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    HubClient(settings.hub).upload(row.platform, row.gameId, row.name, settings.device, c.pack(row.gameId),
+                    HubClient(settings.hub).upload(row.platform, row.hubId, row.name, settings.device, c.pack(row.gameId),
                         dest.id, label, force)
                 }
             }
@@ -551,7 +568,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             busy = "Downloading ${row.name}..."
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val tar = HubClient(settings.hub).download(row.platform, row.gameId, version, settings.device)
+                    val tar = HubClient(settings.hub).download(row.platform, row.hubId, version, settings.device)
                     if (row.local != null) {
                         busy = "Backing up your current save..."
                         check(c.backup(row.gameId, null)) { "Couldn't back up the current save, so nothing was changed." }
@@ -566,8 +583,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     getApplication<Application>().packageManager.getLaunchIntentForPackage(pkg)
                 }
                 message = Message(true, "Save downloaded",
-                    "${row.name} is ready to play in ${c.label}." +
-                        if (row.local != null) " Your old save is in the \"SaveRelay backups\" folder." else "",
+                    "${row.name} is ready to play in ${c.label}. Every file was checked after writing." +
+                        (c.lastWrite?.let { "\n\nSaved to: $it" } ?: "") +
+                        if (row.local != null) "\nYour old save is in the \"SaveRelay backups\" folder." else "",
                     actionLabel = if (launch != null) "Play in ${c.label}" else null,
                     action = launch?.let { intent ->
                         {
