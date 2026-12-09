@@ -351,6 +351,12 @@ class HubTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             hub.x360_make_mine("584111F7", vid, "00000001/HaloSave", "nope")
         self.assertEqual(self.get_err("/x360-file/584111F7/999?pkg=x&path=y")[0], 404)
+        # downloading on the 360 moves it to the asking profile automatically
+        hub.store_save("x360", "584111F7", hub.build_tar([("00000001/HaloSave", theirs)]), "Halo", "x360", {"xuid": "E0000FFFFFFFFFFF"})
+        got = self.get("/api/file/x360/584111F7?path=00000001/HaloSave&xuid=E000077778888999")
+        p = stfs.Package(got)
+        self.assertEqual(p.profile_id, "E000077778888999")
+        self.assertTrue(p.header_hash_ok())
 
     def test_forget_device(self):
         self.get("/api/hello?device=old-phone&platforms=wiiu&label=Old")
