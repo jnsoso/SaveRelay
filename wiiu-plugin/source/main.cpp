@@ -156,7 +156,7 @@ static int worker_body() {
             if (saves_pack(g, &b) >= 0) {
                 char name[200];
                 url_encode(g->name, name, sizeof(name));
-                snprintf(path, sizeof(path), "/api/save/wiiu/%s?name=%s&device=%s&force=1", g->title_id, name, dev);
+                snprintf(path, sizeof(path), "/api/save/wiiu/%s?name=%s&device=%s&force=1", saves_hub_id(g), name, dev);
                 if (http_post(cfg.server, path, b.data, b.len, "application/x-tar", &r) == 0) {
                     char msg[200];
                     if (both_changed)
