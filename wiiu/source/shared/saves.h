@@ -8,6 +8,7 @@
 
 typedef struct {
     char   title_id[17];    // "0005000010143500"
+    char   hub_id[17];      // the id the hub uses; differs when the hub's save came from another region's copy
     char   name[64];        // from meta.xml, e.g. "The Legend of Zelda: The Wind Waker HD"
     char   path[256];       // save root, e.g. "storage_mlc01:/usr/save/00050000/10143500"
     char   storage[8];      // "NAND" or "USB"
@@ -54,6 +55,12 @@ int saves_backup(const Game *g, const char *backup_dir, char *out_path, size_t o
 
 // Fingerprint of a save's contents (see saves.c). out = 40 hex chars.
 int saves_content_hash(const uint8_t *tar, size_t len, char out[41]);
+
+// After saves_restore: read the written files back. Returns how many don't match (0 = all good).
+int saves_verify(const Game *g, const uint8_t *tar, size_t len);
+
+// The id to use when talking to the hub about this game.
+const char *saves_hub_id(const Game *g);
 
 // Remember fingerprints between runs (call once with a file path; save after scanning).
 void saves_cache_open(const char *file);

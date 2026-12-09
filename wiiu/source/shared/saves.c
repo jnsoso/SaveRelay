@@ -143,43 +143,80 @@ void saves_sort(Game *games, int count) {
     qsort(games, (size_t)count, sizeof(Game), cmp_game);
 }
 
-void saves_apply_hub_list(Game *games, int count, const char *text) {
-    for (int i = 0; i < count; i++) { games[i].hub_version = 0; games[i].hub_hash[0] = 0; games[i].hub_for_me = 0; games[i].base_hash[0] = 0; }
-    const char *line = text;
-    while (line && *line) {
-        const char *nl = strchr(line, '\n');
-        size_t len = nl ? (size_t)(nl - line) : strlen(line);
-        char buf[256];
-        if (len >= sizeof(buf)) len = sizeof(buf) - 1;
-        memcpy(buf, line, len);
-        buf[len] = 0;
+const char *saves_hub_id(const Game *g) {
+    return g->hub_id[0] ? g->hub_id : g->title_id;
+}
 
-        // game_id|name|version|time|size|device|hash|sent_to_you
-        char *f[9] = {0};
-        int nf = 0;
-        char *s = buf;
-        while (nf < 9) {
-            f[nf++] = s;
-            char *bar = strchr(s, '|');
-            if (!bar) break;
-            *bar = 0;
-            s = bar + 1;
-        }
-        char *hash = nf >= 7 ? f[6] : NULL;   // optional 7th field: content hash
-        if (nf >= 6) {
+static void simple_name(const char *in, char *out, size_t n) {
+    size_t j = 0;
+    for (; *in && j + 1 < n; in++) {
+        char ch = *in;
+        if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
+        if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) out[j++] = ch;
+    }
+    out[j] = 0;
+}
+
+static void fill_hub(Game *g, char **f, int nf) {
+    snprintf(g->hub_id, sizeof(g->hub_id), "%s", f[0]);
+    g->hub_version = atoi(f[2]);
+    g->hub_time = atol(f[3]);
+    g->hub_size = atol(f[4]);
+    snprintf(g->hub_device, sizeof(g->hub_device), "%s", f[5]);
+    snprintf(g->hub_hash, sizeof(g->hub_hash), "%s", nf >= 7 ? f[6] : "");
+    g->hub_for_me = nf >= 8 && f[7][0] == '1';
+    snprintf(g->base_hash, sizeof(g->base_hash), "%s", nf >= 9 ? f[8] : "");
+}
+
+void saves_apply_hub_list(Game *games, int count, const char *text) {
+    for (int i = 0; i < count; i++) {
+        games[i].hub_version = 0; games[i].hub_hash[0] = 0; games[i].hub_for_me = 0;
+        games[i].base_hash[0] = 0; games[i].hub_id[0] = 0;
+    }
+    // Two passes: first exact title ids, then the same game from another region
+    // (e.g. a European copy in Cemu uploaded it), matched by name.
+    for (int pass = 0; pass < 2; pass++) {
+        const char *line = text;
+        while (line && *line) {
+            const char *nl = strchr(line, '\n');
+            size_t len = nl ? (size_t)(nl - line) : strlen(line);
+            char buf[256];
+            if (len >= sizeof(buf)) len = sizeof(buf) - 1;
+            memcpy(buf, line, len);
+            buf[len] = 0;
+            line = nl ? nl + 1 : NULL;
+
+            // game_id|name|version|time|size|device|hash|sent_to_you|base_hash
+            char *f[9] = {0};
+            int nf = 0;
+            char *s = buf;
+            while (nf < 9) {
+                f[nf++] = s;
+                char *bar = strchr(s, '|');
+                if (!bar) break;
+                *bar = 0;
+                s = bar + 1;
+            }
+            if (nf < 6) continue;
+            if (pass == 0) {
+                for (int i = 0; i < count; i++)
+                    if (!strcasecmp(games[i].title_id, f[0])) fill_hub(&games[i], f, nf);
+                continue;
+            }
+            // pass 1: skip ids this console has, or that already matched a game
+            int known = 0;
+            for (int i = 0; i < count && !known; i++)
+                if (!strcasecmp(games[i].title_id, f[0]) || !strcasecmp(games[i].hub_id, f[0])) known = 1;
+            if (known) continue;
+            char a[64], b[64];
+            simple_name(f[1], a, sizeof(a));
+            if (strlen(a) < 4) continue;
             for (int i = 0; i < count; i++) {
-                if (!strcasecmp(games[i].title_id, f[0])) {
-                    games[i].hub_version = atoi(f[2]);
-                    games[i].hub_time = atol(f[3]);
-                    games[i].hub_size = atol(f[4]);
-                    snprintf(games[i].hub_device, sizeof(games[i].hub_device), "%s", f[5]);
-                    snprintf(games[i].hub_hash, sizeof(games[i].hub_hash), "%s", hash ? hash : "");
-                    games[i].hub_for_me = nf >= 8 && f[7][0] == '1';
-                    snprintf(games[i].base_hash, sizeof(games[i].base_hash), "%s", nf >= 9 ? f[8] : "");
-                }
+                if (games[i].hub_id[0]) continue;
+                simple_name(games[i].name, b, sizeof(b));
+                if (!strcmp(a, b)) { fill_hub(&games[i], f, nf); break; }
             }
         }
-        line = nl ? nl + 1 : NULL;
     }
 }
 
@@ -307,6 +344,40 @@ static void prune(const char *abs, const char *rel, const Written *w) {
         else if (!was_written(w, r)) remove(a);
     }
     closedir(d);
+}
+
+// Read every file the download wrote back from storage and compare it byte for byte.
+typedef struct { MapCtx *m; const char *root; int bad; int checked; } VerifyCtx;
+
+static int verify_cb(const char *path, char type, const uint8_t *data, size_t size, void *vctx) {
+    VerifyCtx *v = vctx;
+    if (type != '0' && type != '7') return 0;
+    char out[200];
+    if (!restore_filter(path, out, sizeof(out), v->m)) return 0;
+    char full[400];
+    snprintf(full, sizeof(full), "%s/%s", v->root, out);
+    FILE *f = fopen(full, "rb");
+    v->checked++;
+    if (!f) { v->bad++; return 0; }
+    uint8_t buf[4096];
+    size_t off = 0, n;
+    int same = 1;
+    while (same && (n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        if (off + n > size || memcmp(buf, data + off, n) != 0) same = 0;
+        off += n;
+    }
+    fclose(f);
+    if (!same || off != size) v->bad++;
+    return 0;
+}
+
+int saves_verify(const Game *g, const uint8_t *tar, size_t len) {
+    MapCtx m;
+    memset(&m, 0, sizeof(m));
+    if (plan(g, tar, len, m.src, m.dst, sizeof(m.src)) < 0) return -1;
+    VerifyCtx v = { &m, g->path, 0, 0 };
+    if (tar_foreach(tar, len, verify_cb, &v) != 0) return -1;
+    return v.bad;
 }
 
 int saves_restore(const Game *g, const uint8_t *tar, size_t len, char *target_account, size_t tasz) {
