@@ -31,6 +31,8 @@ interface Connector {
     fun restore(gameId: String, tar: ByteArray): Int
     /** Copy the current save somewhere safe before overwriting. */
     fun backup(gameId: String, backupRoot: DocumentFile?): Boolean
+    /** Where the last restore() put the save, for showing to the user. */
+    val lastWrite: String? get() = null
 }
 
 // ---------------------------------------------------------------- SAF helpers
@@ -98,6 +100,15 @@ internal object Saf {
         }
     }
 
+    /** Read back what was written and make sure it matches, byte for byte. Returns the paths that don't. */
+    fun verify(ctx: Context, dir: DocumentFile, entries: List<Pair<String, ByteArray>>): List<String> =
+        entries.filter { (rel, data) ->
+            val parts = rel.split('/').filter { it.isNotEmpty() }
+            val f = path(dir, *parts.toTypedArray())
+            val back = f?.let { runCatching { ctx.contentResolver.openInputStream(it.uri)?.use { s -> s.readBytes() } }.getOrNull() }
+            back == null || !back.contentEquals(data)
+        }.map { it.first }
+
     /** Write entries under dir, creating folders as needed. */
     fun writeEntries(ctx: Context, dir: DocumentFile, entries: List<Pair<String, ByteArray>>): Int {
         var n = 0
@@ -125,6 +136,9 @@ class CemuConnector(private val ctx: Context, private val rootUri: Uri) : Connec
     override val launchPackage = "info.cemu.cemu"
 
     private val root: DocumentFile? get() = DocumentFile.fromTreeUri(ctx, rootUri)
+
+    override var lastWrite: String? = null
+        private set
 
     private fun savesDir(create: Boolean = false): DocumentFile? {
         val r = root ?: return null
@@ -203,6 +217,13 @@ class CemuConnector(private val ctx: Context, private val rootUri: Uri) : Connec
             val d = user?.let { Saf.child(it, name) } ?: continue
             Saf.deleteExcept(d, "user/$name/", written)
         }
+        // Make sure the save really landed: read every file back and compare.
+        val bad = Saf.verify(ctx, gameDir, out)
+        if (bad.isNotEmpty()) throw IllegalStateException(
+            "${bad.size} file(s) didn't save correctly (${bad.first()}). Is Cemu still open? Close it and try again.")
+        val base = if (root?.name == "mlc01") "mlc01" else "${root?.name ?: "Cemu"}/mlc01"
+        lastWrite = "$base/usr/save/00050000/${gameId.takeLast(8).lowercase()}/" +
+            (touchedUserDirs.firstOrNull()?.let { "user/$it" } ?: "")
         return n
     }
 
@@ -293,6 +314,8 @@ class FolderConnector(
         val r = root ?: throw IllegalStateException("Folder not found")
         val entries = Tar.read(tar).filter { !it.path.contains('/') }
         entries.forEach { Saf.writeFile(ctx, r, it.path, it.data) }
+        val bad = Saf.verify(ctx, r, entries.map { it.path to it.data })
+        if (bad.isNotEmpty()) throw IllegalStateException("${bad.first()} didn't save correctly. Close the emulator and try again.")
         return entries.size
     }
 
