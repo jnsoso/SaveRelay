@@ -1417,6 +1417,18 @@ class Handler(BaseHTTPRequestHandler):
             one = tar_extract_one(data, qv("path"))
             if one is None:
                 return self.err(404, "no such file in save")
+            # Xbox 360: a save from another profile is moved to the profile asking for it,
+            # so the game accepts it (the version on the hub is left as it was).
+            want = qv("xuid").upper()
+            if p[1] == "x360" and re.match(r"^[0-9A-F]{16}$", want):
+                import stfs
+                if stfs.is_package(one):
+                    try:
+                        pkg = stfs.Package(one)
+                        if pkg.profile_id != want:
+                            one = pkg.set_owner(profile_id=want)
+                    except stfs.StfsError:
+                        pass
             return self.send(200, one, "application/octet-stream")
 
         # Aurora: "please fetch my save over FTP"

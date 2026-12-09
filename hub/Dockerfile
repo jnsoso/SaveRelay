@@ -9,7 +9,7 @@
 # publish the ports (-p 8642:8642 -p 8643:8643/udp) and type the address into each app.
 FROM python:3.12-alpine
 WORKDIR /app
-COPY saverelay_hub.py .
+COPY saverelay_hub.py stfs.py ./
 VOLUME /data
 EXPOSE 8642 8643/udp
 CMD ["python", "-u", "saverelay_hub.py", "--data", "/data"]
