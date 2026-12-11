@@ -6,6 +6,8 @@
   SaveRelay away no longer leaves the bottom-screen controls stuck on the second display.
 - **Android: one transfer at a time.** Tapping Upload/Download twice (easy on the touch
   screen) can't start two transfers, and the save list doesn't rescan mid-transfer.
+- **Wii U: HOME no longer freezes on the game list.** The system HOME menu and SaveRelay's
+  own "HOME closes the app" were both reacting to the same press; now only SaveRelay does.
 - **Wii U: HOME during a transfer** now says it'll work once the transfer finishes, instead
   of looking frozen.
 
