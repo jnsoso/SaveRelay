@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Wii U: HOME closes SaveRelay without freezing the console.** The screen's memory is now
+  handed back whenever SaveRelay leaves the foreground, so the Wii U Menu can start.
 - **PC app comes back after updating itself.** It now starts the new version before closing
   the old one.
 - **Hub checks for updates every 15 minutes** when a device asks, instead of every 6 hours.
