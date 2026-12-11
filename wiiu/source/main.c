@@ -3,6 +3,7 @@
 #include <coreinit/cache.h>
 #include <coreinit/memdefaultheap.h>
 #include <coreinit/screen.h>
+#include <coreinit/systeminfo.h>
 #include <coreinit/thread.h>
 #include <coreinit/time.h>
 #include <mocha/mocha.h>
@@ -688,6 +689,10 @@ static void do_update(void) {
 
 int main(void) {
     WHBProcInit();
+    // We handle HOME ourselves (it closes SaveRelay). Left on, the system's HOME menu
+    // would also open on the same press, and the two fighting each other left the
+    // screen stuck on the game list.
+    OSEnableHomeButtonMenu(FALSE);
     screen_init();
     VPADInit();
     KPADInit();
