@@ -215,6 +215,25 @@ INITIALIZE_PLUGIN() {
     g_notify_ok = NotificationModule_InitLibrary() == NOTIFICATION_MODULE_RESULT_SUCCESS;
 }
 
+// The SaveRelay app can't overwrite its own .wuhb while it's running, so an update is
+// saved next to it as "saverelay.wuhb.new". Swap it in as soon as SaveRelay closes: the
+// Wii U Menu starting right after is our cue, so no restart is needed.
+#define APP_PATH "fs:/vol/external01/wiiu/apps/saverelay.wuhb"
+static void finish_app_update() {
+    const char *fresh = APP_PATH ".new", *old = APP_PATH ".old";
+    FILE *f = fopen(fresh, "rb");
+    if (!f) return;
+    fclose(f);
+    remove(old);
+    FILE *cur = fopen(APP_PATH, "rb");
+    if (cur) {
+        fclose(cur);
+        if (rename(APP_PATH, old) != 0) return;          // still in use - try next time
+    }
+    if (rename(fresh, APP_PATH) != 0) { rename(old, APP_PATH); return; }
+    remove(old);
+}
+
 DEINITIALIZE_PLUGIN() {
     if (g_thread_running) { int ret; OSJoinThread(&g_thread, &ret); g_thread_running = false; }
     if (g_notify_ok) NotificationModule_DeInitLibrary();
@@ -222,6 +241,7 @@ DEINITIALIZE_PLUGIN() {
 
 ON_APPLICATION_START() {
     wait_for_worker(0);   // tidy up a finished backup from earlier
+    if (!is_game(OSGetTitleID())) finish_app_update();   // e.g. at the Wii U Menu
     uint64_t now_title = OSGetTitleID();
     long now = (long)time(nullptr);
 
