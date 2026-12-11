@@ -105,7 +105,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh(discoverIfMissing: Boolean = false) {
-        if (loading) return
+        // Don't rescan saves while a transfer is reading or writing them.
+        if (loading || busy != null) return
         loading = true
         viewModelScope.launch {
             if (settings.hub.isEmpty() && discoverIfMissing) {
@@ -532,6 +533,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun upload(row: GameRow, dest: Destination, label: String = "", force: Boolean = false) {
         val c = row.connector ?: return
+        if (busy != null) return   // one transfer at a time
         viewModelScope.launch {
             busy = if (dest.id.isEmpty()) "Uploading ${row.name}..." else "Sending ${row.name} to ${dest.label}..."
             val result = withContext(Dispatchers.IO) {
@@ -564,6 +566,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun download(row: GameRow, version: Int?) {
         val c = row.connector ?: return
+        if (busy != null) return   // one transfer at a time
         viewModelScope.launch {
             busy = "Downloading ${row.name}..."
             val result = withContext(Dispatchers.IO) {
