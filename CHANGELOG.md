@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Thor bottom screen now closes with the app.** Pressing home, opening recents or swiping
+  SaveRelay away no longer leaves the bottom-screen controls stuck on the second display.
+- **Android: one transfer at a time.** Tapping Upload/Download twice (easy on the touch
+  screen) can't start two transfers, and the save list doesn't rescan mid-transfer.
+- **Wii U: HOME during a transfer** now says it'll work once the transfer finishes, instead
+  of looking frozen.
+
 - **Wii U app is much snappier.** Frames are written straight into screen memory instead of
   one pixel at a time (about 1.3 million system calls a frame before), the game-art glow is
   worked out once per game instead of every frame, and holding the d-pad scrolls at a steady
