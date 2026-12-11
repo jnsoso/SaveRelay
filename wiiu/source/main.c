@@ -2,6 +2,8 @@
 // Everything visual lives in ui.c, save logic in saves.c, networking in http.c.
 #include <coreinit/cache.h>
 #include <coreinit/memdefaultheap.h>
+#include <coreinit/memfrmheap.h>
+#include <coreinit/memheap.h>
 #include <coreinit/screen.h>
 #include <coreinit/systeminfo.h>
 #include <coreinit/thread.h>
@@ -24,7 +26,7 @@
 #include "saves.h"
 #include "ui.h"
 
-#define APP_VERSION  "v1.0.0-beta.1"
+#define APP_VERSION  "v1.0.0-beta.3"
 #define SD_DIR       "fs:/vol/external01/wiiu/saverelay"
 #define CONFIG_PATH  SD_DIR "/config.txt"
 #define APP_PATH     "fs:/vol/external01/wiiu/apps/saverelay.wuhb"
@@ -48,22 +50,46 @@ static int      g_usb_mounted;
 
 // ---------------------------------------------------------------- screen
 
+// The screen's memory lives in MEM1 and is handed back every time SaveRelay leaves the
+// foreground (the same way wut's own console does it). The Wii U Menu needs that memory
+// to start; keeping it is the likely reason HOME froze the whole console.
+#define SCREEN_HEAP_TAG 0x53524C59u
+static int g_has_screen;
+static uint32_t screen_acquired(void *ctx) {
+    (void)ctx;
+    MEMHeapHandle heap = MEMGetBaseHeapHandle(MEM_BASE_HEAP_MEM1);
+    MEMRecordStateForFrmHeap(heap, SCREEN_HEAP_TAG);
+    g_tv_buf = MEMAllocFromFrmHeapEx(heap, g_tv_size, 0x100);
+    g_drc_buf = MEMAllocFromFrmHeapEx(heap, g_drc_size, 0x100);
+    if (g_tv_buf) OSScreenSetBufferEx(SCREEN_TV, g_tv_buf);
+    if (g_drc_buf) OSScreenSetBufferEx(SCREEN_DRC, g_drc_buf);
+    g_has_screen = g_tv_buf && g_drc_buf;
+    return 0;
+}
+static uint32_t screen_released(void *ctx) {
+    (void)ctx;
+    g_has_screen = 0;
+    MEMFreeByStateToFrmHeap(MEMGetBaseHeapHandle(MEM_BASE_HEAP_MEM1), SCREEN_HEAP_TAG);
+    g_tv_buf = g_drc_buf = NULL;
+    return 0;
+}
+
 static void screen_init(void) {
     OSScreenInit();
     g_tv_size = OSScreenGetBufferSizeEx(SCREEN_TV);
     g_drc_size = OSScreenGetBufferSizeEx(SCREEN_DRC);
-    g_tv_buf = MEMAllocFromDefaultHeapEx(g_tv_size, 0x100);
-    g_drc_buf = MEMAllocFromDefaultHeapEx(g_drc_size, 0x100);
-    OSScreenSetBufferEx(SCREEN_TV, g_tv_buf);
-    OSScreenSetBufferEx(SCREEN_DRC, g_drc_buf);
+    screen_acquired(NULL);
     OSScreenEnableEx(SCREEN_TV, TRUE);
     OSScreenEnableEx(SCREEN_DRC, TRUE);
+    ProcUIRegisterCallback(PROCUI_CALLBACK_ACQUIRE, screen_acquired, NULL, 100);
+    ProcUIRegisterCallback(PROCUI_CALLBACK_RELEASE, screen_released, NULL, 100);
 }
 
 static void screen_shutdown(void) {
-    if (g_tv_buf) MEMFreeToDefaultHeap(g_tv_buf);
-    if (g_drc_buf) MEMFreeToDefaultHeap(g_drc_buf);
-    g_tv_buf = g_drc_buf = NULL;
+    if (g_has_screen) {
+        OSScreenShutdown();
+        screen_released(NULL);
+    }
 }
 
 // Find the buffer OSScreen will show next, so we can write the whole frame straight into
@@ -102,6 +128,7 @@ static void blit(OSScreenID screen, void *base, uint32_t size, const uint32_t *s
 }
 
 static void present(void) {
+    if (!g_has_screen) return;   // in the background: the screen isn't ours right now
     ui_draw(&g_canvas, &g_app);
     gfx_downscale(&g_canvas, &g_drc);
     blit(SCREEN_TV, g_tv_buf, g_tv_size, g_canvas_px, UI_W, UI_H);
@@ -734,7 +761,7 @@ static int proc_running(int quitting) {
     }
     if (st == PROCUI_STATUS_RELEASE_FOREGROUND) {
         ProcUIDrawDoneRelease();
-        if (quitting) exit_step("released the foreground");
+        if (quitting) exit_step("released the foreground, waiting for the system");
     }
     return st != PROCUI_STATUS_EXITING;
 }
@@ -969,7 +996,6 @@ int main(void) {
     release_storage();
     // Screen off first, then free its memory (the other way round, the screen can still be
     // reading memory we've already handed back).
-    OSScreenShutdown();
     screen_shutdown();
     exit_step("screen off");
     // No KPADShutdown() here: with a Pro Controller connected it may hang on the way out.
