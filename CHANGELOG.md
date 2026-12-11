@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **PC app comes back after updating itself.** It now starts the new version before closing
+  the old one.
+- **Hub checks for updates every 15 minutes** when a device asks, instead of every 6 hours.
+- **Thor Settings shows the real version** instead of a fixed "1.0.0-beta.1".
+- **Wii U updates install by closing SaveRelay.** It can't overwrite itself while open, so the
+  new version waits next to it and the auto-backup plugin swaps it in when you leave.
+- **Wii U: closing with HOME.** Skips a controller shutdown step that could hang with a Pro
+  Controller, shows "Closing SaveRelay...", and keeps a short exit log on the SD card.
 - **Thor bottom screen now closes with the app.** Pressing home, opening recents or swiping
   SaveRelay away no longer leaves the bottom-screen controls stuck on the second display.
 - **Android: one transfer at a time.** Tapping Upload/Download twice (easy on the touch
