@@ -109,12 +109,22 @@ static void present(void) {
     g_app.frame++;
 }
 
-// Keep the loading animation moving while we wait on the network.
+static void read_input(uint32_t *trig, uint32_t *hold);
+
+// Keep the loading animation moving while we wait on the network. Also notice HOME:
+// the app can't leave mid-transfer (the save would be cut off half-written), so say so
+// on screen instead of looking frozen.
 static void net_tick(void) {
     static OSTime last = 0;
     OSTime now = OSGetTime();
     if (g_app.view == VIEW_BUSY && OSTicksToMilliseconds(now - last) >= 100) {
         last = now;
+        uint32_t trig, hold;
+        read_input(&trig, &hold);
+        if ((trig & VPAD_BUTTON_HOME) && !strstr(g_app.busy_text, "HOME")) {
+            size_t n = strlen(g_app.busy_text);
+            snprintf(g_app.busy_text + n, sizeof(g_app.busy_text) - n, " (HOME works when this finishes)");
+        }
         present();
     }
 }
