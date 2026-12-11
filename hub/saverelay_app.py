@@ -175,11 +175,17 @@ def main():
         srv.shutdown()
 
     def restart(new_exe):
-        icon.stop()
-        srv.shutdown()
-        srv.server_close()
-        subprocess.Popen([new_exe, "--after-update"])
-        os._exit(0)
+        # Start the new version FIRST. Stopping the tray icon ends the main thread, and
+        # Python then exits right away, so anything after icon.stop() might never run
+        # (that's how 1.0.0-beta.1 updated itself and then didn't come back).
+        # The new copy waits for this one to let go of the port before it starts.
+        flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0   # DETACHED_PROCESS | NEW_PROCESS_GROUP
+        subprocess.Popen([new_exe, "--after-update"], creationflags=flags, close_fds=True)
+        try:
+            srv.shutdown()
+            srv.server_close()
+        finally:
+            os._exit(0)
 
     hub.APP_RESTART = restart
 

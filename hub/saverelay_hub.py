@@ -384,9 +384,10 @@ def is_newer(latest, have):
         return False
 
 
-def check_for_update(force=False):
+def check_for_update(force=False, max_age=None):
     import urllib.request
-    if not UPDATE_REPO or (not force and time.time() - UPDATE["checked"] < UPDATE_CHECK_EVERY):
+    max_age = UPDATE_CHECK_EVERY if max_age is None else max_age
+    if not UPDATE_REPO or (not force and time.time() - UPDATE["checked"] < max_age):
         return UPDATE
     UPDATE["checked"] = time.time()
     try:
@@ -1244,7 +1245,9 @@ class Handler(BaseHTTPRequestHandler):
             target = qv("target")
             if target not in UPDATE_TARGETS:
                 return self.err(400, "unknown target")
-            check_for_update()
+            # A device asking is a good moment to look again - but at most every 15 minutes,
+            # so a room full of consoles can't run into GitHub's request limit.
+            check_for_update(max_age=15 * 60)
             if is_newer(UPDATE["version"], qv("have")) and UPDATE_TARGETS[target][0] in UPDATE["assets"]:
                 return self.send(200, f"UPDATE {UPDATE['version']}|{UPDATE['notes'].splitlines()[0][:100] if UPDATE['notes'] else ''}\n")
             return self.send(200, f"OK {UPDATE['version'] or qv('have')}\n")
