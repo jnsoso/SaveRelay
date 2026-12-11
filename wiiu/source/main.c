@@ -12,6 +12,7 @@
 #include <sysapp/launch.h>
 #include <vpad/input.h>
 #include <whb/proc.h>
+#include <proc_ui/procui.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -705,6 +706,39 @@ static void exit_step(const char *what) {
     fclose(f);
 }
 
+// Let go of the console's storage before asking to leave. Holding the system/USB storage
+// open while the Wii U switches back to its Menu is the leading suspect for the hang on HOME.
+static int g_storage_released = 0;
+static void release_storage(void) {
+    if (g_storage_released) return;
+    g_storage_released = 1;
+    saves_cache_save();
+    Mocha_UnmountFS("storage_mlc01");
+    if (g_usb_mounted) Mocha_UnmountFS("storage_usb01");
+    Mocha_DeInitLibrary();
+    exit_step("unmounted storage");
+}
+
+// One step of the system's app lifecycle. Like WHBProcIsRunning(), but while closing it
+// writes each stage to the exit log, so a hang shows exactly where it stopped.
+static int proc_running(int quitting) {
+    static int last = -1;
+    ProcUIStatus st = ProcUIProcessMessages(TRUE);
+    if (quitting && (int)st != last) {
+        const char *n = st == PROCUI_STATUS_IN_FOREGROUND ? "status: foreground" :
+                        st == PROCUI_STATUS_IN_BACKGROUND ? "status: background" :
+                        st == PROCUI_STATUS_RELEASE_FOREGROUND ? "status: release foreground" :
+                        st == PROCUI_STATUS_EXITING ? "status: exiting" : "status: other";
+        exit_step(n);
+        last = (int)st;
+    }
+    if (st == PROCUI_STATUS_RELEASE_FOREGROUND) {
+        ProcUIDrawDoneRelease();
+        if (quitting) exit_step("released the foreground");
+    }
+    return st != PROCUI_STATUS_EXITING;
+}
+
 // ---------------------------------------------------------------- main
 
 int main(void) {
@@ -757,7 +791,7 @@ int main(void) {
 
     int repeat = 0;
     int quitting = 0;
-    while (WHBProcIsRunning()) {
+    while (proc_running(quitting)) {
         uint32_t trig, hold;
         read_input(&trig, &hold);
 
@@ -780,6 +814,7 @@ int main(void) {
             busy("Closing SaveRelay...", -1);   // so it's clear HOME was noticed
             remove(SD_DIR "/exit_log.txt");
             exit_step("HOME pressed");
+            release_storage();
             SYSLaunchMenu();
             exit_step("asked the system to go to the Wii U Menu");
         }
@@ -931,10 +966,7 @@ int main(void) {
 
     exit_step("main loop ended");
     for (int i = 0; i < g_app.count; i++) free(g_games[i].icon);
-    Mocha_UnmountFS("storage_mlc01");
-    if (g_usb_mounted) Mocha_UnmountFS("storage_usb01");
-    Mocha_DeInitLibrary();
-    exit_step("unmounted storage");
+    release_storage();
     // Screen off first, then free its memory (the other way round, the screen can still be
     // reading memory we've already handed back).
     OSScreenShutdown();
