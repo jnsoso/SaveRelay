@@ -71,15 +71,37 @@ class MainActivity : ComponentActivity() {
         vm.refresh()
     }
 
+    // The bottom screen is a separate window, so Android won't hide it for us when the app
+    // goes away (home button, recents, swiping the app closed). Close it whenever the app
+    // isn't on screen; onResume puts it back.
+    override fun onPause() {
+        super.onPause()
+        if (isFinishing) closeSecondScreen()
+    }
+
+    override fun onStop() {
+        closeSecondScreen()
+        super.onStop()
+    }
+
     override fun onDestroy() {
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
-        bottom?.dismiss()
-        bottom = null
+        closeSecondScreen()
         super.onDestroy()
+    }
+
+    private fun closeSecondScreen() {
+        try { bottom?.dismiss() } catch (_: Exception) {}
+        bottom = null
     }
 
     /** Ayn Thor and friends: put the touch controls on the second (bottom) screen. */
     private fun updateSecondScreen() {
+        // Not on screen (e.g. a display event while in the background): keep it closed.
+        if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            closeSecondScreen()
+            return
+        }
         val dm = getSystemService(DisplayManager::class.java)
         @Suppress("DEPRECATION")
         val mine = windowManager.defaultDisplay.displayId
