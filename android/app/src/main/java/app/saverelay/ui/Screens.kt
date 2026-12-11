@@ -445,7 +445,7 @@ internal fun SettingsScreen(vm: AppViewModel) {
                 }
             }
         }
-        Text("SaveRelay 1.0.0-beta.1  -  saves never leave your home network.", style = T.small.copy(color = C.Faint),
+        Text("SaveRelay ${vm.appVersion()}  -  saves never leave your home network.", style = T.small.copy(color = C.Faint),
             modifier = Modifier.padding(vertical = 18.dp))
     }
 }
