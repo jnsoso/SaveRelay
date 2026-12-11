@@ -643,46 +643,66 @@ static int file_exists(const char *p) {
 }
 
 // Write next to the old file first, then swap, so a failed download never breaks the app.
+// Write a file safely: download next to it, then swap it in. Returns 0 when the new file
+// is in place, 1 when it's saved as "<dest>.new" but the old one couldn't be moved yet
+// (SaveRelay can't replace its own .wuhb while it's running - the plugin swaps it in
+// at the next startup), and -1 when nothing could be written.
 static int replace_file(const char *dest, const uint8_t *data, size_t len) {
-    char tmp[300];
-    snprintf(tmp, sizeof(tmp), "%s.download", dest);
+    char tmp[300], old[300];
+    snprintf(tmp, sizeof(tmp), "%s.new", dest);
+    snprintf(old, sizeof(old), "%s.old", dest);
     FILE *f = fopen(tmp, "wb");
     if (!f) return -1;
     size_t w = fwrite(data, 1, len, f);
-    fclose(f);
-    if (w != len) { remove(tmp); return -1; }
-    remove(dest);
-    return rename(tmp, dest);
+    if (fclose(f) != 0 || w != len) { remove(tmp); return -1; }
+    remove(old);
+    if (file_exists(dest) && rename(dest, old) != 0) return 1;   // in use: finish later
+    if (rename(tmp, dest) != 0) { rename(old, dest); return 1; }
+    remove(old);
+    return 0;
 }
 
 static void do_update(void) {
     HttpResult r;
-    busy("Downloading the update...", 20);
+    // The plugin goes first: it's what finishes installing the app after a restart.
+    int plugin = 0;
+    if (file_exists(PLUGIN_PATH)) {
+        busy("Updating the auto-backup plugin...", 15);
+        if (http_get(g_app.hub_addr, "/api/update/wiiu-plugin", &r) == 0)
+            plugin = replace_file(PLUGIN_PATH, r.body.data, r.body.len) >= 0;
+        http_result_free(&r);
+    }
+    busy("Downloading the update...", 40);
     if (http_get(g_app.hub_addr, "/api/update/wiiu", &r) != 0) {
         message(0, "Update failed", r.error);
         http_result_free(&r);
         return;
     }
-    busy("Installing...", 60);
-    int ok = replace_file(APP_PATH, r.body.data, r.body.len) == 0;
+    busy("Installing...", 80);
+    int res = replace_file(APP_PATH, r.body.data, r.body.len);
     http_result_free(&r);
-    if (!ok) {
+    if (res < 0) {
         message(0, "Update failed", "Couldn't write to the SD card. Is it full or locked?");
         return;
     }
-    // Update the auto-backup plugin too, if it's installed.
-    int plugin = 0;
-    if (file_exists(PLUGIN_PATH)) {
-        busy("Updating the auto-backup plugin...", 85);
-        if (http_get(g_app.hub_addr, "/api/update/wiiu-plugin", &r) == 0)
-            plugin = replace_file(PLUGIN_PATH, r.body.data, r.body.len) == 0;
-        http_result_free(&r);
-    }
     char m[300];
-    snprintf(m, sizeof(m), "SaveRelay %s is installed%s. Press HOME to close SaveRelay, then open it again.%s",
-             g_update_version, plugin ? " (and the auto-backup plugin)" : "",
-             plugin ? " The plugin update takes effect after a restart." : "");
-    message(1, "Updated!", m);
+    if (res == 0)
+        snprintf(m, sizeof(m), "SaveRelay %s is installed. Press HOME to close SaveRelay, then open it again.%s",
+                 g_update_version, plugin ? " Restart your Wii U to update the auto-backup plugin too." : "");
+    else
+        snprintf(m, sizeof(m), "SaveRelay %s is downloaded. Press HOME to close SaveRelay - it finishes "
+                 "installing as you leave - then open it again. (Still the old version? Restart your Wii U once.)",
+                 g_update_version);
+    message(1, res == 0 ? "Updated!" : "Almost done", m);
+}
+
+// Leaves a short trail on the SD card while closing, so if the console ever hangs on the
+// way out we can read exactly which step it got stuck on (SD:/wiiu/saverelay/exit_log.txt).
+static void exit_step(const char *what) {
+    FILE *f = fopen(SD_DIR "/exit_log.txt", "a");
+    if (!f) return;
+    fprintf(f, "%ld %s\n", (long)time(NULL), what);
+    fclose(f);
 }
 
 // ---------------------------------------------------------------- main
@@ -757,7 +777,11 @@ int main(void) {
 
         if ((trig & VPAD_BUTTON_HOME) && !quitting && g_app.view != VIEW_BUSY) {
             quitting = 1;
+            busy("Closing SaveRelay...", -1);   // so it's clear HOME was noticed
+            remove(SD_DIR "/exit_log.txt");
+            exit_step("HOME pressed");
             SYSLaunchMenu();
+            exit_step("asked the system to go to the Wii U Menu");
         }
         if (quitting) { OSSleepTicks(OSMillisecondsToTicks(16)); continue; }
 
@@ -905,14 +929,21 @@ int main(void) {
         else OSSleepTicks(OSMillisecondsToTicks(16));
     }
 
+    exit_step("main loop ended");
     for (int i = 0; i < g_app.count; i++) free(g_games[i].icon);
     Mocha_UnmountFS("storage_mlc01");
     if (g_usb_mounted) Mocha_UnmountFS("storage_usb01");
     Mocha_DeInitLibrary();
-    screen_shutdown();
+    exit_step("unmounted storage");
+    // Screen off first, then free its memory (the other way round, the screen can still be
+    // reading memory we've already handed back).
     OSScreenShutdown();
-    KPADShutdown();
+    screen_shutdown();
+    exit_step("screen off");
+    // No KPADShutdown() here: with a Pro Controller connected it may hang on the way out.
+    // The system cleans up controllers itself when the app closes.
     VPADShutdown();
+    exit_step("done");
     WHBProcShutdown();
     return 0;
 }
