@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Wii U: smoother animations.** Everything is timed by the clock now instead of by frames:
+  the loading spinner turns smoothly, the progress bar glides, the green check draws itself
+  with a ring and a soft ripple, and messages at the bottom slide in and fade out.
 - **Wii U: HOME closes SaveRelay without freezing the console.** The screen's memory is now
   handed back whenever SaveRelay leaves the foreground, so the Wii U Menu can start.
 - **PC app comes back after updating itself.** It now starts the new version before closing
