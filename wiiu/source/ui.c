@@ -20,11 +20,12 @@ SmartAction ui_smart_action(const Game *g) {
 #define LIST_X     40
 #define LIST_W     740
 #define LIST_Y     112
-#define ROW_H      70
-#define ROW_GAP    6
+#define ROW_H      82
+#define ROW_GAP    8
 #define PANEL_X    804
 #define PANEL_W    436
-#define VISIBLE_ROWS 7
+#define VISIBLE_ROWS 6
+#define LIST_BOTTOM (LIST_Y + VISIBLE_ROWS * (ROW_H + ROW_GAP) - ROW_GAP)
 
 static const uint32_t TILE_COLORS[] = { 0x34456B, 0x4A3A6B, 0x2C5A4E, 0x6A4A36, 0x325A6B, 0x5C3A55, 0x4F5A2F };
 
@@ -244,11 +245,90 @@ static void draw_footer(Canvas *c, App *a) {
     gfx_text_right(c, &font_small, UI_W - 40, y - font_small.line_h / 2, a->version, C_FAINT);
 }
 
+// ---------------------------------------------------------------- motion + backdrop
+// The list highlight and scrolling glide to where they're going instead of jumping, and
+// the background takes on the colours of the selected game, fading between games.
+static struct {
+    int      init;
+    unsigned ms;
+    float    sel, scroll;      // drawn positions, chasing a->sel / a->scroll
+    float    bg[3], bg_to[3];  // backdrop tint, chasing the selected game's colour
+    const Game *bg_key;
+    int      view, sel_seen;   // to notice when a screen opens or the selection moves
+    unsigned view_ms, sel_ms;
+} M;
+
+static float approach(float cur, float to, float dt, float tau) {
+    float k = 1.0f - expf(-dt / tau);
+    float v = cur + (to - cur) * k;
+    return fabsf(to - v) < 0.002f ? to : v;
+}
+
+static void game_colour(const Game *g, float out[3]) {
+    uint32_t c;
+    if (g && g->icon) {
+        unsigned r = 0, gg = 0, b = 0;
+        for (int i = 0; i < 64 * 64; i += 3) {
+            unsigned p = g->icon[i];
+            r += (p >> 16) & 255; gg += (p >> 8) & 255; b += p & 255;
+        }
+        unsigned n = (64 * 64 + 2) / 3;
+        c = ((r / n) << 16) | ((gg / n) << 8) | (b / n);
+    } else c = g ? tile_color(g->title_id) : C_ACCENT;
+    out[0] = (c >> 16) & 255; out[1] = (c >> 8) & 255; out[2] = c & 255;
+}
+
+static void motion_update(App *a) {
+    const Game *g = a->count ? &a->games[a->sel] : NULL;
+    float dt = M.init ? (float)(unsigned)(a->ms - M.ms) : 0;
+    if (dt > 100) dt = 100;
+    M.ms = a->ms;
+    if (g != M.bg_key) { game_colour(g, M.bg_to); M.bg_key = g; }
+    if (a->sel != M.sel_seen) { M.sel_seen = a->sel; M.sel_ms = a->ms; }
+    if (!M.init) {
+        M.init = 1; M.sel = a->sel; M.scroll = a->scroll;
+        for (int i = 0; i < 3; i++) M.bg[i] = M.bg_to[i];
+        return;
+    }
+    M.sel = approach(M.sel, (float)a->sel, dt, 55);
+    M.scroll = approach(M.scroll, (float)a->scroll, dt, 70);
+    for (int i = 0; i < 3; i++) M.bg[i] = approach(M.bg[i], M.bg_to[i], dt, 160);
+}
+
+static int motion_busy(const App *a) {
+    if (!M.init) return 0;
+    if (M.sel != (float)a->sel || M.scroll != (float)a->scroll) return 1;
+    for (int i = 0; i < 3; i++) if (M.bg[i] != M.bg_to[i]) return 1;
+    return 0;
+}
+
+// Background: a dark wash of the game's colour at the top, fading to near-black.
+static void backdrop_rows(Canvas *c, int y0, int y1) {
+    const int base[3] = { (C_BG >> 16) & 255, (C_BG >> 8) & 255, C_BG & 255 };
+    for (int y = y0; y < y1; y++) {
+        float t = (float)y / UI_H;
+        float k = 0.30f * (1 - t) * (1 - t);         // strength: strongest at the top
+        uint32_t col = 0;
+        for (int ch = 0; ch < 3; ch++) {
+            int v = (int)(base[ch] + (M.bg[ch] * 0.55f - base[ch]) * k);
+            col |= (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v) << (16 - ch * 8);
+        }
+        uint32_t *row = &c->px[y * c->w];
+        for (int x = 0; x < c->w; x++) row[x] = col;
+    }
+}
+
+// A soft glow just outside a rounded rect: a few faint outlines, wider and fainter.
+static void soft_glow(Canvas *c, int x, int y, int w, int h, int r, uint32_t col, int strength) {
+    for (int i = 1; i <= 4; i++)
+        gfx_round_rect_outline(c, x - i * 2, y - i * 2, w + i * 4, h + i * 4, r + i * 2, 2, col, strength / (i + 1));
+}
+
 // ---------------------------------------------------------------- list + panel
 
 static void draw_list(Canvas *c, App *a) {
     if (a->count == 0) {
-        gfx_round_rect(c, LIST_X, LIST_Y, LIST_W, 520, 20, C_SURFACE, 255);
+        gfx_round_rect(c, LIST_X, LIST_Y, LIST_W, LIST_BOTTOM - LIST_Y, 20, C_SURFACE, 230);
         gfx_text_center(c, &font_bold, LIST_X + LIST_W / 2, LIST_Y + 210, "No saves found", C_TEXT);
         gfx_text_center(c, &font_body, LIST_X + LIST_W / 2, LIST_Y + 252,
                         "Play a game and save once, then press ZR to refresh.", C_MUTED);
@@ -256,41 +336,58 @@ static void draw_list(Canvas *c, App *a) {
     }
     if (a->sel < a->scroll) a->scroll = a->sel;
     if (a->sel >= a->scroll + VISIBLE_ROWS) a->scroll = a->sel - VISIBLE_ROWS + 1;
+    motion_update(a);
 
-    for (int r = 0; r < VISIBLE_ROWS && a->scroll + r < a->count; r++) {
-        int i = a->scroll + r;
+    const int step = ROW_H + ROW_GAP;
+    int first = (int)floorf(M.scroll) - 1, last = (int)floorf(M.scroll) + VISIBLE_ROWS + 1;
+    if (first < 0) first = 0;
+    if (last > a->count - 1) last = a->count - 1;
+
+    // 1) row backgrounds
+    for (int i = first; i <= last; i++) {
+        int y = LIST_Y + (int)lroundf((i - M.scroll) * step);
+        if (y + ROW_H < LIST_Y - step || y > LIST_BOTTOM + step) continue;
+        gfx_round_rect(c, LIST_X, y, LIST_W, ROW_H, 18, C_SURFACE, 215);
+    }
+    // 2) the highlight, gliding between rows
+    int hy = LIST_Y + (int)lroundf((M.sel - M.scroll) * step);
+    soft_glow(c, LIST_X, hy, LIST_W, ROW_H, 18, C_ACCENT, 90);
+    gfx_round_rect(c, LIST_X, hy, LIST_W, ROW_H, 18, C_SURFACE2, 255);
+    gfx_round_rect(c, LIST_X, hy, LIST_W, ROW_H, 18, C_ACCENT, 30);
+    gfx_round_rect_outline(c, LIST_X, hy, LIST_W, ROW_H, 18, 3, C_ACCENT, 255);
+    gfx_round_rect(c, LIST_X + 6, hy + 18, 4, ROW_H - 36, 2, C_ACCENT, 255);   // accent bar
+
+    // 3) row contents
+    for (int i = first; i <= last; i++) {
+        int y = LIST_Y + (int)lroundf((i - M.scroll) * step);
+        if (y + ROW_H < LIST_Y - step || y > LIST_BOTTOM + step) continue;
         Game *g = &a->games[i];
-        int y = LIST_Y + r * (ROW_H + ROW_GAP);
-        int selected = (i == a->sel);
-        gfx_round_rect(c, LIST_X, y, LIST_W, ROW_H, 16, selected ? C_SURFACE2 : C_SURFACE, 255);
-        if (selected) {
-            gfx_round_rect(c, LIST_X, y, LIST_W, ROW_H, 16, C_ACCENT, 22);
-            gfx_round_rect_outline(c, LIST_X, y, LIST_W, ROW_H, 16, 3, C_ACCENT, 255);
-        }
-        draw_tile(c, g, LIST_X + 14, y + 11, 48, 12);
+        float near = 1.0f - fminf(1.0f, fabsf(i - M.sel));   // 1 on the highlighted row
+        int ts = 56 + (int)(6 * near);                       // its icon grows a little
+        draw_tile(c, g, LIST_X + 22 + (62 - ts) / 2, y + (ROW_H - ts) / 2, ts, 14);
 
         const char *label;
         uint32_t col;
         state_text(ui_sync_state(g), &label, &col);
         int chip_w = gfx_text_width(&font_small, label) + 34;
 
-        int tx = LIST_X + 80;
-        gfx_text_fit(c, &font_bold, tx, y + 8, LIST_W - 80 - chip_w - 36, g->name, C_TEXT);
+        int tx = LIST_X + 100;
+        gfx_text_fit(c, &font_bold, tx, y + 9, LIST_W - 100 - chip_w - 36, g->name, C_TEXT);
         char sub[96], ago[40];
         ui_format_ago(a->now, g->local_time, ago, sizeof(ago));
         snprintf(sub, sizeof(sub), "%s  -  saved %s", g->storage, ago);
-        gfx_text(c, &font_small, tx, y + 40, sub, C_MUTED);
-        chip(c, LIST_X + LIST_W - 18, y + (ROW_H - 32) / 2, label, col, 1);
+        gfx_text_fit(c, &font_body, tx, y + 44, LIST_W - 100 - chip_w - 36, sub, C_MUTED);
+        chip(c, LIST_X + LIST_W - 20, y + (ROW_H - 32) / 2, label, col, 1);
     }
 
-    // scrollbar
+    // scrollbar (glides with the list)
     if (a->count > VISIBLE_ROWS) {
-        int track_h = VISIBLE_ROWS * (ROW_H + ROW_GAP) - ROW_GAP;
+        int track_h = LIST_BOTTOM - LIST_Y;
         int thumb_h = track_h * VISIBLE_ROWS / a->count;
         if (thumb_h < 40) thumb_h = 40;
-        int thumb_y = LIST_Y + (track_h - thumb_h) * a->scroll / (a->count - VISIBLE_ROWS);
-        gfx_round_rect(c, LIST_X + LIST_W + 8, LIST_Y, 4, track_h, 2, C_SURFACE, 255);
-        gfx_round_rect(c, LIST_X + LIST_W + 8, thumb_y, 4, thumb_h, 2, C_FAINT, 255);
+        int thumb_y = LIST_Y + (int)((track_h - thumb_h) * M.scroll / (a->count - VISIBLE_ROWS));
+        gfx_round_rect(c, LIST_X + LIST_W + 8, LIST_Y, 4, track_h, 2, C_SURFACE2, 255);
+        gfx_round_rect(c, LIST_X + LIST_W + 8, thumb_y, 4, thumb_h, 2, C_MUTED, 255);
     }
 }
 
@@ -388,38 +485,46 @@ static void icon_glow(Canvas *c, const Game *g, int x, int y, int w, int h, int 
 }
 
 static void draw_panel(Canvas *c, App *a) {
-    int x = PANEL_X, y = LIST_Y, w = PANEL_W, h = FOOTER_Y - LIST_Y - 20;
+    int x = PANEL_X, y = LIST_Y, w = PANEL_W, h = LIST_BOTTOM - LIST_Y;
+    for (int i = 3; i >= 1; i--)   // soft drop shadow
+        gfx_round_rect(c, x - i, y + i * 3, w + i * 2, h, 20 + i, 0x000000, 34);
     gfx_round_rect(c, x, y, w, h, 20, C_SURFACE, 255);
+    gfx_round_rect_outline(c, x, y, w, h, 20, 1, 0xFFFFFF, 18);
     if (a->count == 0) return;
     Game *g = &a->games[a->sel];
     int px = x + 28, pw = w - 56;
-    icon_glow(c, g, x, y, w, 200, 20);
+    if (g->icon) icon_glow(c, g, x, y, w, 210, 20);
+    else for (int i = 0; i < 10; i++)   // no icon: a soft wash of the tile's colour instead
+        gfx_round_rect(c, x, y, w, 210 - i * 19, 20, tile_color(g->title_id), 9);
+    // the details rise into place when you move to another game
+    y += (int)(10 * (1 - ease_out(since(a, M.sel_ms) / 200.0f)));
 
-    draw_tile(c, g, px, y + 24, 72, 18);
-    gfx_text(c, &font_small, px + 92, y + 28, g->title_id, C_FAINT);
+    for (int i = 3; i >= 1; i--) gfx_round_rect(c, px - i, y + 24 + i * 2, 88 + i * 2, 88, 22, 0x000000, 40);
+    draw_tile(c, g, px, y + 24, 88, 22);
+    gfx_text(c, &font_small, px + 108, y + 32, g->title_id, C_MUTED);
     const char *label;
     uint32_t col;
     SyncState st = ui_sync_state(g);
     state_text(st, &label, &col);
-    chip(c, px + 92, y + 60, label, col, 0);
+    chip(c, px + 108, y + 66, label, col, 0);
 
     // name: up to two lines under the tile
-    int yy = y + 112;
+    int yy = y + 124;
     if (gfx_text_wrap(NULL, &font_bold, 0, 0, pw, g->name, 0) > 2 * (font_bold.line_h + 4))
         gfx_text_fit(c, &font_bold, px, yy, pw, g->name, C_TEXT);
     else
         gfx_text_wrap(c, &font_bold, px, yy, pw, g->name, C_TEXT);
-    yy = y + 204;
+    yy = y + 212;
 
     char buf[96], ago[40];
-    gfx_text(c, &font_small, px, yy, "ON THIS CONSOLE", C_FAINT);
+    gfx_text(c, &font_small, px, yy, "ON THIS CONSOLE", C_MUTED);
     yy += 30;
     ui_format_ago(a->now, g->local_time, ago, sizeof(ago));
     yy = kv(c, px, yy, pw, "Last saved", ago) - 4;
     yy = kv(c, px, yy, pw, "Storage", g->storage) - 4;
     gfx_rect(c, px, yy + 4, pw, 1, C_BORDER, 255);
     yy += 20;
-    gfx_text(c, &font_small, px, yy, "ON THE HUB", C_FAINT);
+    gfx_text(c, &font_small, px, yy, "ON THE HUB", C_MUTED);
     yy += 30;
     if (g->hub_version) {
         ui_format_ago(a->now, g->hub_time, ago, sizeof(ago));
@@ -450,18 +555,24 @@ static void draw_panel(Canvas *c, App *a) {
 
 // ---------------------------------------------------------------- overlays
 
-static void dim(Canvas *c) { gfx_rect(c, 0, 0, UI_W, UI_H, 0x000000, 170); }
+// Pop-ups fade the screen behind them and rise into place as they open.
+static float g_open = 1;   // 0..1, how far the current pop-up has opened (set each frame)
+static void dim(Canvas *c) { gfx_rect(c, 0, 0, UI_W, UI_H, 0x000000, (int)(170 * g_open)); }
 
 int ui_animating(const App *a) {
     if (a->view == VIEW_BUSY || a->hub_state == HUB_CHECKING) return 1;
+    if (motion_busy(a)) return 1;
+    if (M.init && since(a, M.view_ms) < 260) return 1;
+    if (M.init && a->view == VIEW_LIST && since(a, M.sel_ms) < 220) return 1;
     if (a->view == VIEW_MESSAGE && since(a, a->msg_start) < MSG_ANIM_MS) return 1;
     if (a->toast_start && a->toast[0] && since(a, a->toast_start) < TOAST_MS + 50) return 1;
     return 0;
 }
 
 static void card(Canvas *c, int w, int h, int *ox, int *oy) {
-    int x = (UI_W - w) / 2, y = (FOOTER_Y - h) / 2 + 10;
-    gfx_round_rect(c, x + 0, y + 8, w, h, 24, 0x000000, 90);   // soft shadow
+    int x = (UI_W - w) / 2, y = (FOOTER_Y - h) / 2 + 10 + (int)(30 * (1 - g_open));
+    for (int i = 4; i >= 1; i--)   // soft shadow
+        gfx_round_rect(c, x - i * 2, y + i * 4, w + i * 4, h, 24 + i * 2, 0x000000, 30);
     gfx_round_rect(c, x, y, w, h, 24, C_SURFACE, 255);
     gfx_round_rect_outline(c, x, y, w, h, 24, 2, C_BORDER, 255);
     *ox = x; *oy = y;
@@ -712,12 +823,20 @@ static void draw_toast(Canvas *c, App *a) {
 }
 
 void ui_draw(Canvas *c, App *a) {
-    gfx_clear(c, C_BG);
-    draw_header(c, a);
+    if (!M.init) motion_update(a);
+    if (a->view != M.view) { M.view = a->view; M.view_ms = a->ms; }
+    g_open = ease_out(since(a, M.view_ms) / 220.0f);
+    backdrop_rows(c, 0, UI_H);
     if (a->view == VIEW_SETTINGS) {
+        draw_header(c, a);
         draw_settings(c, a);
     } else {
         draw_list(c, a);
+        // Rows sliding in or out while scrolling are cut off at the list's edges by
+        // repainting the background above and below it.
+        backdrop_rows(c, 0, LIST_Y - 10);
+        backdrop_rows(c, LIST_BOTTOM + 10, UI_H);
+        draw_header(c, a);
         draw_panel(c, a);
     }
     if (a->view == VIEW_CONFIRM) draw_confirm(c, a);
