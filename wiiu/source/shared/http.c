@@ -20,16 +20,17 @@
 void (*http_tick)(void) = 0;
 
 // Wait until the socket can be read (or written). Returns >0 when ready, 0 on timeout.
-// Waits in short slices so http_tick runs about 10 times a second.
+// Waits in short slices and calls http_tick every time - also while data is flowing - so
+// the loading animation keeps moving smoothly (http_tick decides how often to draw).
 static int wait_ready(int s, int for_write, int seconds) {
-    for (int slice = 0; slice < seconds * 10; slice++) {
+    for (int slice = 0; slice < seconds * 60; slice++) {
         fd_set set;
         FD_ZERO(&set);
         FD_SET(s, &set);
-        struct timeval tv = { 0, 100000 };
+        struct timeval tv = { 0, 16000 };
         int r = select(s + 1, for_write ? NULL : &set, for_write ? &set : NULL, NULL, &tv);
-        if (r != 0) return r;
         if (http_tick) http_tick();
+        if (r != 0) return r;
     }
     return 0;
 }
