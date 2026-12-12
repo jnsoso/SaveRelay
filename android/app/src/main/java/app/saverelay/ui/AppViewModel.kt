@@ -14,6 +14,7 @@ import app.saverelay.data.Destination
 import app.saverelay.data.Connector
 import app.saverelay.data.FolderConnector
 import app.saverelay.data.FolderSetup
+import app.saverelay.data.GitHubUpdates
 import app.saverelay.data.HubClient
 import app.saverelay.data.HubException
 import app.saverelay.data.HubSave
@@ -79,6 +80,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var versions by mutableStateOf<List<HubVersion>>(emptyList()); private set
     var showSettings by mutableStateOf(false)
     var updateVersion by mutableStateOf<String?>(null); private set
+    // Set when the update was found on GitHub directly (hub not reachable): where to get it.
+    private var updateApkUrl: String? = null
     var nowPlaying by mutableStateOf<List<Triple<String, String, Long>>>(emptyList()); private set
     var sendTo by mutableStateOf<SendTo?>(null)
     var dualScreen by mutableStateOf(false)
@@ -175,9 +178,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val play = if (hubState == HubState.ONLINE) withContext(Dispatchers.IO) {
                 runCatching { HubClient(settings.hub).playtime() }.getOrDefault(emptyMap())
             } else emptyMap()
-            if (hubState == HubState.ONLINE && updateVersion == null) {
-                updateVersion = withContext(Dispatchers.IO) {
+            if (hubState == HubState.ONLINE && (updateVersion == null || updateApkUrl != null)) {
+                val v = withContext(Dispatchers.IO) {
                     runCatching { HubClient(settings.hub).checkUpdate("android", appVersion()) }.getOrNull()
+                }
+                if (v != null) { updateVersion = v; updateApkUrl = null }
+            } else if (hubState != HubState.ONLINE && updateVersion == null) {
+                // No hub right now (away from home, PC off): ask GitHub directly instead.
+                withContext(Dispatchers.IO) { runCatching { GitHubUpdates.check(appVersion()) }.getOrNull() }?.let {
+                    updateVersion = it.version
+                    updateApkUrl = it.apkUrl
                 }
             }
             nowPlaying = if (hubState == HubState.ONLINE) withContext(Dispatchers.IO) {
@@ -317,7 +327,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "0"
     }.getOrDefault("0")
 
-    /** Download the new APK through the hub and hand it to Android's installer. */
+    /** Download the new APK (through the hub, or straight from GitHub) and hand it to Android's installer. */
     fun installUpdate() {
         val app = getApplication<Application>()
         if (android.os.Build.VERSION.SDK_INT >= 26 && !app.packageManager.canRequestPackageInstalls()) {
@@ -337,7 +347,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val dir = java.io.File(app.cacheDir, "updates").apply { mkdirs() }
                     val f = java.io.File(dir, "SaveRelay-update.apk")
-                    f.writeBytes(HubClient(settings.hub).downloadUpdate("android"))
+                    val direct = updateApkUrl
+                    f.writeBytes(if (direct != null) GitHubUpdates.download(direct) else HubClient(settings.hub).downloadUpdate("android"))
                     f
                 }
             }
