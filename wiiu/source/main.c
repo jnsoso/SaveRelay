@@ -127,8 +127,11 @@ static void blit(OSScreenID screen, void *base, uint32_t size, const uint32_t *s
     }
 }
 
+static unsigned now_ms(void) { return (unsigned)OSTicksToMilliseconds(OSGetTime()); }
+
 static void present(void) {
     if (!g_has_screen) return;   // in the background: the screen isn't ours right now
+    g_app.ms = now_ms();
     ui_draw(&g_canvas, &g_app);
     gfx_downscale(&g_canvas, &g_drc);
     blit(SCREEN_TV, g_tv_buf, g_tv_size, g_canvas_px, UI_W, UI_H);
@@ -146,7 +149,7 @@ static void read_input(uint32_t *trig, uint32_t *hold);
 static void net_tick(void) {
     static OSTime last = 0;
     OSTime now = OSGetTime();
-    if (g_app.view == VIEW_BUSY && OSTicksToMilliseconds(now - last) >= 100) {
+    if (g_app.view == VIEW_BUSY && OSTicksToMilliseconds(now - last) >= 33) {   // ~30 fps
         last = now;
         uint32_t trig, hold;
         read_input(&trig, &hold);
@@ -168,7 +171,7 @@ static void busy(const char *text, int progress) {
 static void message(int ok, const char *title, const char *body) {
     g_app.view = VIEW_MESSAGE;
     g_app.msg_ok = ok;
-    g_app.msg_frames = 18;
+    g_app.msg_start = now_ms();
     snprintf(g_app.msg_title, sizeof(g_app.msg_title), "%s", title);
     snprintf(g_app.msg_body, sizeof(g_app.msg_body), "%s", body);
 }
@@ -176,7 +179,7 @@ static void message(int ok, const char *title, const char *body) {
 static void toast(int ok, const char *text) {
     snprintf(g_app.toast, sizeof(g_app.toast), "%s", text);
     g_app.toast_ok = ok;
-    g_app.toast_frames = 150;
+    g_app.toast_start = now_ms();
 }
 
 // ---------------------------------------------------------------- input
@@ -833,8 +836,6 @@ int main(void) {
         } else repeat = 0;
 
         g_app.now = (long)time(NULL);
-        if (g_app.toast_frames > 0) g_app.toast_frames--;
-        if (g_app.msg_frames > 0) g_app.msg_frames--;
 
         if ((trig & VPAD_BUTTON_HOME) && !quitting && g_app.view != VIEW_BUSY) {
             quitting = 1;
@@ -981,14 +982,20 @@ int main(void) {
         // Also redraw whenever what's on screen changed by itself (a busy job finished,
         // the hub came online...). Without this, the last "Connecting..." screen could
         // stay up until a button was pressed.
-        static int last_toast = 0, last_view = -1, last_hub = -1, last_sel = -1, last_count = -1;
-        int animating = g_app.toast_frames > 0 || last_toast > 0 || g_app.msg_frames > 0;
+        static int last_anim = 0, last_view = -1, last_hub = -1, last_sel = -1, last_count = -1;
+        g_app.ms = now_ms();
+        int animating = ui_animating(&g_app);
         int changed = g_app.view != last_view || g_app.hub_state != last_hub ||
-                      g_app.sel != last_sel || g_app.count != last_count;
-        last_toast = g_app.toast_frames;
+                      g_app.sel != last_sel || g_app.count != last_count || animating != last_anim;
+        last_anim = animating;
         last_view = g_app.view; last_hub = g_app.hub_state; last_sel = g_app.sel; last_count = g_app.count;
-        if (trig || animating || changed || g_app.frame < 2) present();
-        else OSSleepTicks(OSMillisecondsToTicks(16));
+        if (trig || animating || changed || g_app.frame < 2) {
+            // Draw, then wait out the rest of a 60 Hz frame so motion has an even rhythm.
+            OSTime start = OSGetTime();
+            present();
+            int spent = (int)OSTicksToMilliseconds(OSGetTime() - start);
+            if (spent < 16) OSSleepTicks(OSMillisecondsToTicks(16 - spent));
+        } else OSSleepTicks(OSMillisecondsToTicks(16));
     }
 
     exit_step("main loop ended");

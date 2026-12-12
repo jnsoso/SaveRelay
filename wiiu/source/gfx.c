@@ -113,6 +113,43 @@ void gfx_line(Canvas *c, float x0, float y0, float x1, float y1, float th, uint3
         }
 }
 
+void gfx_arc(Canvas *c, float cx, float cy, float r, float th, float a0, float sweep,
+             float fade, uint32_t color, int alpha) {
+    const float TAU = 6.2831853f;
+    if (sweep <= 0) return;
+    if (sweep > TAU) sweep = TAU;
+    float hw = th / 2, ro = r + hw + 1;
+    int x0 = (int)floorf(cx - ro), x1 = (int)ceilf(cx + ro);
+    int y0 = (int)floorf(cy - ro), y1 = (int)ceilf(cy + ro);
+    // round caps at both ends
+    float ex = cx + r * cosf(a0 + sweep), ey = cy + r * sinf(a0 + sweep);
+    for (int j = y0; j <= y1; j++)
+        for (int i = x0; i <= x1; i++) {
+            float dx = i + 0.5f - cx, dy = j + 0.5f - cy;
+            float d = sqrtf(dx * dx + dy * dy);
+            float cov = hw + 0.5f - fabsf(d - r);
+            if (cov <= 0) continue;
+            if (cov > 1) cov = 1;
+            if (sweep >= TAU) { plot(c, i, j, color, (int)(alpha * cov)); continue; }   // full ring: no angle math
+            float ang = atan2f(dy, dx) - a0;
+            ang = fmodf(ang, TAU);
+            if (ang < 0) ang += TAU;
+            float k;
+            if (ang <= sweep) {
+                float pos = ang / sweep;   // 0 at the tail, 1 at the head
+                k = (fade > 0 && pos < fade) ? pos / fade : 1.0f;
+            } else {
+                // only the head gets a round cap (the tail fades instead when fade > 0)
+                float qx = i + 0.5f - ex, qy = j + 0.5f - ey;
+                float cap = hw + 0.5f - sqrtf(qx * qx + qy * qy);
+                if (cap <= 0) continue;
+                cov = cap > 1 ? 1 : cap;
+                k = 1.0f;
+            }
+            plot(c, i, j, color, (int)(alpha * cov * k));
+        }
+}
+
 // ---------------------------------------------------------------- text
 
 static const Glyph *glyph(const Font *f, char ch) {

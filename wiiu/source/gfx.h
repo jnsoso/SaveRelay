@@ -31,6 +31,10 @@ void gfx_round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t color
 void gfx_round_rect_outline(Canvas *c, int x, int y, int w, int h, int r, int thick, uint32_t color, int alpha);
 void gfx_circle(Canvas *c, float cx, float cy, float r, uint32_t color, int alpha);
 void gfx_line(Canvas *c, float x0, float y0, float x1, float y1, float thick, uint32_t color, int alpha);
+// Anti-aliased ring stroke from angle a0 sweeping `sweep` radians clockwise (0 = 3 o'clock).
+// fade > 0 makes the start of the arc fade out over that fraction of it (a spinner's tail).
+void gfx_arc(Canvas *c, float cx, float cy, float r, float thick, float a0, float sweep,
+             float fade, uint32_t color, int alpha);
 
 // Text. y is the top of the line box. Returns the x after the last glyph.
 int  gfx_text(Canvas *c, const Font *f, int x, int y, const char *s, uint32_t color);

@@ -18,7 +18,8 @@ typedef struct {
     int      sel;
     int      scroll;
     long     now;            // unix time, for "3 h ago"
-    unsigned frame;          // animation counter
+    unsigned frame;          // frames drawn
+    unsigned ms;             // clock in milliseconds; every animation is timed by this
 
     HubState hub_state;
     char     hub_addr[64];   // "192.168.1.20:8642"
@@ -37,7 +38,7 @@ typedef struct {
 
     // message
     int      msg_ok;
-    int      msg_frames;     // counts down while the icon pops in
+    unsigned msg_start;      // ms when the message appeared (its icon animates in)
     char     msg_title[80];
     char     msg_body[600];
 
@@ -64,7 +65,7 @@ typedef struct {
     // toast
     char     toast[120];
     int      toast_ok;
-    int      toast_frames;
+    unsigned toast_start;    // ms when the toast appeared; 0 = none
 
     const char *version;
     const char *device_label;  // "Wii U"
@@ -94,4 +95,6 @@ SmartAction ui_smart_action(const Game *g);
 void ui_forget_icons(void);
 
 void ui_draw(Canvas *c, App *a);
+// True while something on screen is moving, so the app should keep redrawing.
+int  ui_animating(const App *a);
 void ui_format_ago(long now, long t, char *out, size_t sz);

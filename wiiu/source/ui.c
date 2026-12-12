@@ -123,21 +123,24 @@ static int hint(Canvas *c, int x, int y, const char *btn, const char *label) {
     return gfx_text(c, &font_body, tx, y - font_body.line_h / 2, label, C_MUTED) + 30;
 }
 
+// ---- animation timing (all in milliseconds, so motion is smooth whatever the frame rate)
+#define MSG_ANIM_MS   900
+#define TOAST_MS     2600
+static float clamp01(float t) { return t < 0 ? 0 : t > 1 ? 1 : t; }
+static float ease_out(float t) { t = clamp01(t); return 1 - (1 - t) * (1 - t) * (1 - t); }
+static float ease_out_back(float t) {   // overshoots a little, then settles
+    t = clamp01(t);
+    const float k = 1.7f;
+    float u = t - 1;
+    return 1 + (k + 1) * u * u * u + k * u * u;
+}
+static float since(const App *a, unsigned start) { return (float)(unsigned)(a->ms - start); }
+
 static void arrow(Canvas *c, int cx, int cy, int up, uint32_t col) {
     int d = up ? -1 : 1;
     gfx_line(c, cx, cy - 9 * d, cx, cy + 9 * d, 3, col, 255);
     gfx_line(c, cx, cy + 10 * d, cx - 7, cy + 3 * d, 3, col, 255);
     gfx_line(c, cx, cy + 10 * d, cx + 7, cy + 3 * d, 3, col, 255);
-}
-
-static void check_mark(Canvas *c, int cx, int cy, int s, uint32_t col) {
-    gfx_line(c, cx - s, cy, cx - s / 3, cy + s * 2 / 3, 4, col, 255);
-    gfx_line(c, cx - s / 3, cy + s * 2 / 3, cx + s, cy - s * 2 / 3, 4, col, 255);
-}
-
-static void cross_mark(Canvas *c, int cx, int cy, int s, uint32_t col) {
-    gfx_line(c, cx - s, cy - s, cx + s, cy + s, 4, col, 255);
-    gfx_line(c, cx - s, cy + s, cx + s, cy - s, 4, col, 255);
 }
 
 static void chip(Canvas *c, int x, int y, const char *text, uint32_t col, int right_align) {
@@ -192,7 +195,10 @@ static void draw_header(Canvas *c, App *a) {
     gfx_round_rect(c, x, y, w, 36, 18, C_SURFACE, 255);
     gfx_round_rect_outline(c, x, y, w, 36, 18, 2, C_BORDER, 255);
     gfx_circle(c, x + 20, y + 18, 5, col, 255);
-    if (a->hub_state == HUB_CHECKING) gfx_circle(c, x + 20, y + 18, 5 + (a->frame / 3) % 6, col, 60);
+    if (a->hub_state == HUB_CHECKING) {   // a soft ring that grows and fades, once a second
+        float p = (float)(a->ms % 1100) / 1100.0f;
+        gfx_arc(c, x + 20, y + 18, 5 + 9 * ease_out(p), 2, 0, 6.2831853f, 0, col, (int)(150 * (1 - p)));
+    }
     gfx_text(c, &font_small, x + 32, y + (36 - font_small.line_h) / 2, label, C_TEXT);
 }
 
@@ -446,6 +452,13 @@ static void draw_panel(Canvas *c, App *a) {
 
 static void dim(Canvas *c) { gfx_rect(c, 0, 0, UI_W, UI_H, 0x000000, 170); }
 
+int ui_animating(const App *a) {
+    if (a->view == VIEW_BUSY || a->hub_state == HUB_CHECKING) return 1;
+    if (a->view == VIEW_MESSAGE && since(a, a->msg_start) < MSG_ANIM_MS) return 1;
+    if (a->toast_start && a->toast[0] && since(a, a->toast_start) < TOAST_MS + 50) return 1;
+    return 0;
+}
+
 static void card(Canvas *c, int w, int h, int *ox, int *oy) {
     int x = (UI_W - w) / 2, y = (FOOTER_Y - h) / 2 + 10;
     gfx_round_rect(c, x + 0, y + 8, w, h, 24, 0x000000, 90);   // soft shadow
@@ -489,12 +502,14 @@ static void draw_busy(Canvas *c, App *a) {
     dim(c);
     int x, y, w = 600, h = 200;
     card(c, w, h, &x, &y);
-    // spinner
-    for (int i = 0; i < 8; i++) {
-        float ang = (i + (a->frame / 4) % 8) * 0.785398f;
-        int alpha = 40 + i * 26;
-        float cx = x + 70 + 18 * cosf(ang), cy = y + 76 + 18 * sinf(ang);
-        gfx_circle(c, cx, cy, 4.5f, C_ACCENT, alpha);
+    // spinner: a comet-tail arc that turns smoothly and gently stretches and shrinks
+    {
+        float t = (float)(a->ms % 1000) / 1000.0f;
+        float grow = (float)(a->ms % 1600) / 1600.0f;
+        float sweep = 1.6f + 2.4f * (0.5f - 0.5f * cosf(grow * 6.2831853f));
+        float head = t * 6.2831853f;
+        gfx_arc(c, x + 70, y + 76, 20, 6, 0, 6.2831853f, 0, C_SURFACE2, 255);   // track
+        gfx_arc(c, x + 70, y + 76, 20, 6, head - sweep, sweep, 0.6f, C_ACCENT, 255);
     }
     gfx_text_fit(c, &font_bold, x + 120, y + 60, w - 160, a->busy_text, C_TEXT);
     int bx = x + 40, by = y + 136, bw = w - 80;
@@ -503,7 +518,10 @@ static void draw_busy(Canvas *c, App *a) {
         int fw = bw * a->busy_progress / 100;
         if (fw > 12) gfx_round_rect(c, bx, by, fw, 12, 6, C_ACCENT, 255);
     } else {
-        int seg = bw / 3, off = (int)((a->frame * 8) % (bw + seg)) - seg;
+        // a segment that glides across, easing in and out at the ends
+        float p = (float)(a->ms % 1400) / 1400.0f;
+        float e = p < 0.5f ? 4 * p * p * p : 1 - powf(-2 * p + 2, 3) / 2;
+        int seg = bw / 3, off = (int)(e * (bw + seg)) - seg;
         int sx = bx + (off < 0 ? 0 : off), ex = bx + off + seg;
         if (ex > bx + bw) ex = bx + bw;
         if (ex - sx > 12) gfx_round_rect(c, sx, by, ex - sx, 12, 6, C_ACCENT, 255);
@@ -518,14 +536,29 @@ static void draw_message(Canvas *c, App *a) {
     int x, y;
     card(c, w, h, &x, &y);
     uint32_t col = a->msg_ok ? C_GREEN : C_RED;
-    // pop in: grow past full size, then settle
-    float t = 1.0f - a->msg_frames / 18.0f;
-    float scale = t < 0.7f ? t / 0.7f * 1.15f : 1.15f - (t - 0.7f) / 0.3f * 0.15f;
-    if (scale < 0.05f) scale = 0.05f;
-    gfx_circle(c, x + w / 2, y + 76, 52 * scale, col, 18);
-    gfx_circle(c, x + w / 2, y + 76, 38 * scale, col, 45);
-    if (a->msg_ok) check_mark(c, x + w / 2, y + 76, (int)(16 * scale), col);
-    else cross_mark(c, x + w / 2, y + 76, (int)(13 * scale), col);
+    // The badge pops in, a ring draws around it, then the check (or cross) draws itself
+    // stroke by stroke, and a faint halo ripples out once.
+    float ms = since(a, a->msg_start);
+    float cx = x + w / 2, cy = y + 76;
+    float pop = ease_out_back(ms / 320.0f);
+    if (pop < 0.02f) pop = 0.02f;
+    float halo = clamp01((ms - 250) / 650.0f);
+    if (halo > 0 && halo < 1) gfx_arc(c, cx, cy, 40 + 26 * ease_out(halo), 3, 0, 6.2831853f, 0, col, (int)(90 * (1 - halo)));
+    gfx_circle(c, cx, cy, 40 * pop, col, 40);
+    float ring = ease_out((ms - 60) / 420.0f);
+    if (ring > 0) gfx_arc(c, cx, cy, 40 * pop, 4, -1.5707963f, ring * 6.2831853f, 0, col, 255);
+    float draw = clamp01((ms - 220) / 300.0f);
+    float s1 = clamp01(draw / 0.4f), s2 = clamp01((draw - 0.4f) / 0.6f);
+    if (a->msg_ok) {
+        float s = 16;   // check: short stroke down, then long stroke up
+        float ax = cx - s, ay = cy, bx = cx - s / 3, by2 = cy + s * 2 / 3, ex = cx + s, ey = cy - s * 2 / 3;
+        if (s1 > 0) gfx_line(c, ax, ay, ax + (bx - ax) * s1, ay + (by2 - ay) * s1, 5, col, 255);
+        if (s2 > 0) gfx_line(c, bx, by2, bx + (ex - bx) * s2, by2 + (ey - by2) * s2, 5, col, 255);
+    } else {
+        float s = 13;
+        if (s1 > 0) gfx_line(c, cx - s, cy - s, cx - s + 2 * s * s1, cy - s + 2 * s * s1, 5, col, 255);
+        if (s2 > 0) gfx_line(c, cx + s, cy - s, cx + s - 2 * s * s2, cy - s + 2 * s * s2, 5, col, 255);
+    }
     gfx_text_center(c, &font_title, x + w / 2, y + 128, a->msg_title, C_TEXT);
     int bh = 0;
     // centred wrapped body: draw line by line using wrap into left-aligned block
@@ -663,10 +696,14 @@ static void draw_history(Canvas *c, App *a) {
 }
 
 static void draw_toast(Canvas *c, App *a) {
-    if (a->toast_frames <= 0 || !a->toast[0]) return;
-    int alpha = a->toast_frames > 20 ? 255 : a->toast_frames * 12;
+    if (!a->toast_start || !a->toast[0]) return;
+    float ms = since(a, a->toast_start);
+    if (ms >= TOAST_MS) return;
+    float in = ease_out(ms / 220.0f), out = clamp01((TOAST_MS - ms) / 300.0f);
+    int alpha = (int)(255 * in * out);
+    int lift = (int)(18 * (1 - in));   // slides up into place
     int tw = gfx_text_width(&font_body, a->toast);
-    int w = tw + 76, h = 52, x = (UI_W - w) / 2, y = FOOTER_Y - h - 18;
+    int w = tw + 76, h = 52, x = (UI_W - w) / 2, y = FOOTER_Y - h - 18 + lift;
     gfx_round_rect(c, x, y, w, h, 26, C_SURFACE2, alpha);
     gfx_round_rect_outline(c, x, y, w, h, 26, 2, C_BORDER, alpha);
     uint32_t col = a->toast_ok ? C_GREEN : C_RED;
