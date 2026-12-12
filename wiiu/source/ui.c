@@ -80,17 +80,34 @@ static void initials(const char *name, char out[3]) {
 // Game tile: real icon if the app loaded one, otherwise a coloured tile with initials.
 static void draw_tile(Canvas *c, const Game *g, int x, int y, int size, int radius) {
     if (g->icon) {
-        // icon is 64x64; scale with nearest-neighbour then mask the corners
-        // icon is 64x64: scale it and cut the corners round (so it sits nicely on any background)
-        for (int j = 0; j < size; j++)
+        // Shrink the full-size icon to the tile by averaging each block of source pixels
+        // (sharp, no jaggies), then cut the corners round so it sits on any background.
+        const unsigned *src = g->icon_hi ? g->icon_hi : g->icon;
+        int sz = g->icon_hi ? 128 : 64;
+        int s0[256], s1[256];
+        if (size > 256) size = 256;
+        for (int i = 0; i < size; i++) {
+            s0[i] = i * sz / size; s1[i] = (i + 1) * sz / size;
+            if (s1[i] <= s0[i]) s1[i] = s0[i] + 1;
+        }
+        for (int j = 0; j < size; j++) {
+            int py = y + j;
+            if ((unsigned)py >= (unsigned)c->h) continue;
             for (int i = 0; i < size; i++) {
-                int px = x + i, py = y + j;
-                if ((unsigned)px >= (unsigned)c->w || (unsigned)py >= (unsigned)c->h) continue;
+                int px = x + i;
+                if ((unsigned)px >= (unsigned)c->w) continue;
                 int dx = i < radius ? radius - i : (i >= size - radius ? i - (size - radius - 1) : 0);
                 int dy = j < radius ? radius - j : (j >= size - radius ? j - (size - radius - 1) : 0);
                 if (dx && dy && dx * dx + dy * dy > radius * radius) continue;
-                c->px[py * c->w + px] = g->icon[(j * 64 / size) * 64 + (i * 64 / size)];
+                unsigned r = 0, gg = 0, b = 0, n = 0;
+                for (int sy = s0[j]; sy < s1[j]; sy++)
+                    for (int sx = s0[i]; sx < s1[i]; sx++) {
+                        unsigned p = src[sy * sz + sx];
+                        r += (p >> 16) & 255; gg += (p >> 8) & 255; b += p & 255; n++;
+                    }
+                c->px[py * c->w + px] = ((r / n) << 16) | ((gg / n) << 8) | (b / n);
             }
+        }
         gfx_round_rect_outline(c, x, y, size, size, radius, 1, 0xFFFFFF, 30);
         return;
     }

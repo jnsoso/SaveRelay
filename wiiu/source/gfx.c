@@ -3,14 +3,28 @@
 #include <math.h>
 #include <string.h>
 
+// Mix src over dst. No divisions (they're slow on the Wii U's CPU): red and blue are
+// mixed together in one multiply, green in another, with the weight scaled to 0..256.
 static inline uint32_t blend(uint32_t dst, uint32_t src, int a) {
     if (a <= 0) return dst;
     if (a >= 255) return src;
-    int ia = 255 - a;
-    uint32_t r = (((src >> 16) & 255) * a + ((dst >> 16) & 255) * ia + 127) / 255;
-    uint32_t g = (((src >> 8) & 255) * a + ((dst >> 8) & 255) * ia + 127) / 255;
-    uint32_t b = ((src & 255) * a + (dst & 255) * ia + 127) / 255;
-    return (r << 16) | (g << 8) | b;
+    uint32_t w = (uint32_t)a + ((uint32_t)a >> 7), iw = 256 - w;
+    uint32_t rb = (((src & 0xFF00FF) * w + (dst & 0xFF00FF) * iw) >> 8) & 0xFF00FF;
+    uint32_t g = (((src & 0x00FF00) * w + (dst & 0x00FF00) * iw) >> 8) & 0x00FF00;
+    return rb | g;
+}
+
+// Fill row[x0..x1) with color at alpha: straight stores when opaque, otherwise the
+// colour's share is worked out once for the whole run.
+static inline void span(uint32_t *row, int x0, int x1, uint32_t color, int a) {
+    if (a <= 0 || x1 <= x0) return;
+    if (a >= 255) { for (int i = x0; i < x1; i++) row[i] = color; return; }
+    uint32_t w = (uint32_t)a + ((uint32_t)a >> 7), iw = 256 - w;
+    uint32_t crb = (color & 0xFF00FF) * w, cg = (color & 0x00FF00) * w;
+    for (int i = x0; i < x1; i++) {
+        uint32_t d = row[i];
+        row[i] = (((crb + (d & 0xFF00FF) * iw) >> 8) & 0xFF00FF) | (((cg + (d & 0x00FF00) * iw) >> 8) & 0x00FF00);
+    }
 }
 
 static inline void plot(Canvas *c, int x, int y, uint32_t color, int a) {
@@ -26,10 +40,7 @@ void gfx_clear(Canvas *c, uint32_t color) {
 void gfx_rect(Canvas *c, int x, int y, int w, int h, uint32_t color, int alpha) {
     int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
     int x1 = x + w > c->w ? c->w : x + w, y1 = y + h > c->h ? c->h : y + h;
-    for (int j = y0; j < y1; j++) {
-        uint32_t *row = &c->px[j * c->w];
-        for (int i = x0; i < x1; i++) row[i] = blend(row[i], color, alpha);
-    }
+    for (int j = y0; j < y1; j++) span(&c->px[j * c->w], x0, x1, color, alpha);
 }
 
 // coverage of a pixel by a rounded rect, using distance to the corner circle
@@ -50,17 +61,23 @@ static float rr_cover(float px, float py, float x, float y, float w, float h, fl
 void gfx_round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t color, int alpha) {
     if (r * 2 > w) r = w / 2;
     if (r * 2 > h) r = h / 2;
+    int cx0 = x < 0 ? 0 : x, cx1 = x + w > c->w ? c->w : x + w;
     for (int j = y; j < y + h; j++) {
         if (j < 0 || j >= c->h) continue;
-        int in_band = (j >= y + r && j < y + h - r);
-        for (int i = x; i < x + w; i++) {
-            if (i < 0 || i >= c->w) continue;
-            if (in_band || (i >= x + r && i < x + w - r)) {
-                plot(c, i, j, color, alpha);
-            } else {
-                float cov = rr_cover(i + 0.5f, j + 0.5f, (float)x, (float)y, (float)w, (float)h, (float)r);
-                if (cov > 0) plot(c, i, j, color, (int)(alpha * cov));
-            }
+        uint32_t *row = &c->px[j * c->w];
+        if (j >= y + r && j < y + h - r) { span(row, cx0, cx1, color, alpha); continue; }
+        // a corner row: the middle is solid, only the ends need antialiasing
+        int m0 = x + r, m1 = x + w - r;
+        span(row, m0 < cx0 ? cx0 : m0, m1 > cx1 ? cx1 : m1, color, alpha);
+        for (int i = x; i < m0; i++) {
+            if (i < cx0 || i >= cx1) continue;
+            float cov = rr_cover(i + 0.5f, j + 0.5f, (float)x, (float)y, (float)w, (float)h, (float)r);
+            if (cov > 0) row[i] = blend(row[i], color, (int)(alpha * cov));
+        }
+        for (int i = m1 < x ? x : m1; i < x + w; i++) {
+            if (i < cx0 || i >= cx1) continue;
+            float cov = rr_cover(i + 0.5f, j + 0.5f, (float)x, (float)y, (float)w, (float)h, (float)r);
+            if (cov > 0) row[i] = blend(row[i], color, (int)(alpha * cov));
         }
     }
 }
@@ -68,11 +85,13 @@ void gfx_round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t color
 void gfx_round_rect_outline(Canvas *c, int x, int y, int w, int h, int r, int t, uint32_t color, int alpha) {
     for (int j = y; j < y + h; j++) {
         if (j < 0 || j >= c->h) continue;
+        // the inside of the outline is empty: jump straight across it
+        int s0 = x + w, s1 = x + w;
+        if (j >= y + t + r && j < y + h - t - r) { s0 = x + t; s1 = x + w - t; }
+        else if (j >= y + t && j < y + h - t) { s0 = x + t + r; s1 = x + w - t - r; }
         for (int i = x; i < x + w; i++) {
+            if (i == s0 && s1 > s0) { i = s1 - 1; continue; }
             if (i < 0 || i >= c->w) continue;
-            // quick reject of interior
-            if (i >= x + t + r && i < x + w - t - r && j >= y + t && j < y + h - t) continue;
-            if (j >= y + t + r && j < y + h - t - r && i >= x + t && i < x + w - t) continue;
             float o = rr_cover(i + 0.5f, j + 0.5f, x, y, w, h, r);
             float in = rr_cover(i + 0.5f, j + 0.5f, x + t, y + t, w - 2 * t, h - 2 * t, r > t ? r - t : 0);
             float cov = o - in;
@@ -231,21 +250,37 @@ int gfx_text_wrap(Canvas *c, const Font *f, int x, int y, int max_w, const char 
     return line_y - y;
 }
 
+// 1280x720 -> 854x480 is a 3:2 shrink, so every 3x3 block of the big picture becomes 2x2.
+// Each small pixel is the exact area average: weights 2,1 (or 1,2) across and down, /9.
+// Done without divisions or per-pixel index maths; anything else falls back to sampling.
+static inline uint32_t mix4(uint32_t a, uint32_t b, uint32_t c2, uint32_t d, int wa, int wb, int wc, int wd) {
+    uint32_t rb = (a & 0xFF00FF) * wa + (b & 0xFF00FF) * wb + (c2 & 0xFF00FF) * wc + (d & 0xFF00FF) * wd;
+    uint32_t g = (a & 0x00FF00) * wa + (b & 0x00FF00) * wb + (c2 & 0x00FF00) * wc + (d & 0x00FF00) * wd;
+    // divide each lane by 9: x * 7282 >> 16 (exact for these ranges, rounded)
+    uint32_t r = (((rb >> 16) & 0xFFFF) * 7282 + 32768) >> 16;
+    uint32_t bl = ((rb & 0xFFFF) * 7282 + 32768) >> 16;
+    uint32_t gg = (((g >> 8) & 0xFFFF) * 7282 + 32768) >> 16;
+    return (r << 16) | (gg << 8) | bl;
+}
+
 void gfx_downscale(const Canvas *src, Canvas *dst) {
-    // area-average box filter, fixed point
+    if (src->w * 2 < dst->w * 3 - 2 || src->h * 2 != dst->h * 3) {
+        for (int y = 0; y < dst->h; y++)
+            for (int x = 0; x < dst->w; x++)
+                dst->px[y * dst->w + x] = src->px[(y * src->h / dst->h) * src->w + x * src->w / dst->w];
+        return;
+    }
+    const int sw = src->w;
     for (int y = 0; y < dst->h; y++) {
-        int sy0 = y * src->h / dst->h, sy1 = (y + 1) * src->h / dst->h;
-        if (sy1 <= sy0) sy1 = sy0 + 1;
+        int sy = (y >> 1) * 3 + (y & 1);           // first of the two source rows
+        int wy0 = (y & 1) ? 1 : 2, wy1 = 3 - wy0;  // their weights
+        const uint32_t *r0 = src->px + sy * sw, *r1 = r0 + sw;
+        uint32_t *d = dst->px + y * dst->w;
         for (int x = 0; x < dst->w; x++) {
-            int sx0 = x * src->w / dst->w, sx1 = (x + 1) * src->w / dst->w;
-            if (sx1 <= sx0) sx1 = sx0 + 1;
-            uint32_t r = 0, g = 0, b = 0, n = 0;
-            for (int j = sy0; j < sy1; j++)
-                for (int i = sx0; i < sx1; i++) {
-                    uint32_t p = src->px[j * src->w + i];
-                    r += (p >> 16) & 255; g += (p >> 8) & 255; b += p & 255; n++;
-                }
-            dst->px[y * dst->w + x] = ((r / n) << 16) | ((g / n) << 8) | (b / n);
+            int sx = (x >> 1) * 3 + (x & 1);
+            int sx1 = sx + 1 < sw ? sx + 1 : sw - 1;
+            int wx0 = (x & 1) ? 1 : 2, wx1 = 3 - wx0;
+            d[x] = mix4(r0[sx], r0[sx1], r1[sx], r1[sx1], wx0 * wy0, wx1 * wy0, wx0 * wy1, wx1 * wy1);
         }
     }
 }

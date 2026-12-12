@@ -288,7 +288,8 @@ static void digits_to_addr(const char *d, char *addr, size_t sz) {
 
 // ---------------------------------------------------------------- icons
 
-// meta/iconTex.tga is a 128x128 uncompressed 32-bit TGA. Shrink to 64x64.
+// meta/iconTex.tga is a 128x128 uncompressed 32-bit TGA. Keep it at full size for the tiles,
+// plus a 64x64 copy for working out colours.
 static void load_icon(Game *g) {
     g->icon_loaded = 1;
     char p[300];
@@ -307,6 +308,13 @@ static void load_icon(Game *g) {
     fclose(f);
     g->icon = malloc(64 * 64 * 4);
     if (!g->icon) { free(pix); return; }
+    g->icon_hi = malloc(128 * 128 * 4);   // full size, so the tiles stay sharp
+    if (g->icon_hi)
+        for (int y = 0; y < 128; y++) {
+            const uint8_t *row = pix + (top_down ? y : 127 - y) * 128 * 4;
+            for (int x = 0; x < 128; x++)
+                g->icon_hi[y * 128 + x] = (unsigned)row[x * 4 + 2] << 16 | (unsigned)row[x * 4 + 1] << 8 | row[x * 4];
+        }
     for (int y = 0; y < 64; y++)
         for (int x = 0; x < 64; x++) {
             unsigned r = 0, gg = 0, b = 0;
@@ -351,7 +359,7 @@ static void scan_all(void) {
     static int cache_ready = 0;
     if (!cache_ready) { saves_cache_open(SD_DIR "/fingerprints.txt"); cache_ready = 1; }
     ui_forget_icons();
-    for (int i = 0; i < g_app.count; i++) free(g_games[i].icon);
+    for (int i = 0; i < g_app.count; i++) { free(g_games[i].icon); free(g_games[i].icon_hi); }
     int count = 0;
     saves_scan(MLC_SAVES, "NAND", g_games, &count, MAX_GAMES);
     if (g_usb_mounted) saves_scan(USB_SAVES, "USB", g_games, &count, MAX_GAMES);
@@ -749,6 +757,26 @@ static void release_storage(void) {
     exit_step("unmounted storage");
 }
 
+// Letting go of storage can take a few seconds, so it runs on its own thread while the
+// "Closing SaveRelay..." spinner keeps turning on screen.
+static OSThread g_exit_thread;
+static uint8_t *g_exit_stack;
+#define EXIT_STACK_SIZE (64 * 1024)
+static int exit_thread_main(int argc, const char **argv) {
+    (void)argc; (void)argv;
+    release_storage();
+    return 0;
+}
+static int start_release_storage(void) {
+    g_exit_stack = (uint8_t *)MEMAllocFromDefaultHeapEx(EXIT_STACK_SIZE, 16);
+    if (!g_exit_stack) return 0;
+    if (!OSCreateThread(&g_exit_thread, exit_thread_main, 0, NULL, g_exit_stack + EXIT_STACK_SIZE,
+                        EXIT_STACK_SIZE, 16, OS_THREAD_ATTRIB_AFFINITY_ANY)) return 0;
+    OSSetThreadName(&g_exit_thread, "SaveRelay exit");
+    OSResumeThread(&g_exit_thread);
+    return 1;
+}
+
 // One step of the system's app lifecycle. Like WHBProcIsRunning(), but while closing it
 // writes each stage to the exit log, so a hang shows exactly where it stopped.
 static int proc_running(int quitting) {
@@ -821,6 +849,7 @@ int main(void) {
 
     int repeat = 0;
     int quitting = 0;
+    int exit_waiting = 0;   // storage is still being let go of on its own thread
     while (proc_running(quitting)) {
         uint32_t trig, hold;
         read_input(&trig, &hold);
@@ -842,11 +871,27 @@ int main(void) {
             busy("Closing SaveRelay...", -1);   // so it's clear HOME was noticed
             remove(SD_DIR "/exit_log.txt");
             exit_step("HOME pressed");
-            release_storage();
-            SYSLaunchMenu();
-            exit_step("asked the system to go to the Wii U Menu");
+            if (!start_release_storage()) {   // no thread: do it here (the spinner just pauses)
+                release_storage();
+                exit_waiting = 0;
+                SYSLaunchMenu();
+                exit_step("asked the system to go to the Wii U Menu");
+            } else exit_waiting = 1;
         }
-        if (quitting) { OSSleepTicks(OSMillisecondsToTicks(16)); continue; }
+        if (quitting) {
+            if (exit_waiting && OSIsThreadTerminated(&g_exit_thread)) {
+                int ret;
+                OSJoinThread(&g_exit_thread, &ret);
+                exit_waiting = 0;
+                SYSLaunchMenu();
+                exit_step("asked the system to go to the Wii U Menu");
+            }
+            OSTime start = OSGetTime();
+            present();   // keeps the spinner turning (does nothing once the screen is handed back)
+            int spent = (int)OSTicksToMilliseconds(OSGetTime() - start);
+            OSSleepTicks(OSMillisecondsToTicks(spent < 16 ? 16 - spent : 1));
+            continue;
+        }
 
         switch (g_app.view) {
             case VIEW_LIST:
@@ -1003,7 +1048,8 @@ int main(void) {
     }
 
     exit_step("main loop ended");
-    for (int i = 0; i < g_app.count; i++) free(g_games[i].icon);
+    if (exit_waiting) { int ret; OSJoinThread(&g_exit_thread, &ret); }
+    for (int i = 0; i < g_app.count; i++) { free(g_games[i].icon); free(g_games[i].icon_hi); }
     release_storage();
     // Screen off first, then free its memory (the other way round, the screen can still be
     // reading memory we've already handed back).
