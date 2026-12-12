@@ -838,7 +838,7 @@ def page(title, body, addr):
 <header><div class="logo">{LOGO_SVG}</div><h1>SaveRelay <span class="sub">Hub</span></h1>
 <nav style="display:flex;gap:6px;margin-left:18px"><a class="tab" href="/">Saves</a><a class="tab" href="/stats">Play time</a></nav>
 <div class="pill"><span class="dot"></span>Running at {html.escape(addr)}</div></header>
-{body}<p class="meta" style="margin-top:40px;text-align:center">SaveRelay Hub {HUB_VERSION}</p></div></body></html>"""
+{body}<p class="meta" style="margin-top:40px;text-align:center">SaveRelay Hub {HUB_VERSION} &middot; <a href="https://github.com/{UPDATE_REPO}/issues/new?template=bug_report.yml&amp;device=PC%20app&amp;version={HUB_VERSION}" target="_blank" rel="noopener" style="text-decoration:underline">Report a problem</a></p></div></body></html>"""
 
 
 def played(g):
