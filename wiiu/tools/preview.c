@@ -151,6 +151,13 @@ int main(int argc, char **argv) {
             a.ms = base + f * 33;
             ui_draw(&c, &a); snprintf(path, sizeof(path), "%s/anim_busy_%03d.ppm", argv[2], f); save_ppm(&c, path);
         }
+        // moving down the list: the highlight glides and the list scrolls smoothly
+        a.view = VIEW_LIST; a.sel = 0; a.scroll = 0; a.toast_start = 0;
+        for (int f = 0; f < 72; f++) {
+            a.ms = base + 2500 + f * 33;
+            if (f % 8 == 4 && a.sel < a.count - 1) a.sel++;
+            ui_draw(&c, &a); snprintf(path, sizeof(path), "%s/anim_list_%03d.ppm", argv[2], f); save_ppm(&c, path);
+        }
         a.view = VIEW_MESSAGE; a.msg_ok = 1; a.msg_start = base + 5000;
         for (int f = 0; f < 36; f++) {
             a.ms = base + 5000 + f * 33;
