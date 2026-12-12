@@ -1,11 +1,12 @@
-# Rebuilds every icon and splash image from tools/make_icon.py and commits them.
-# Runs when that script changes, or by hand from the Actions tab.
+# Rebuilds every icon and splash image (tools/make_icon.py) and the Wii U's
+# "Report a problem" QR code (tools/make_qr.py), and commits them.
+# Runs when either script changes, or by hand from the Actions tab.
 name: Icons
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['tools/make_icon.py']
+    paths: ['tools/make_icon.py', 'tools/make_qr.py']
 permissions:
   contents: write
 jobs:
@@ -15,12 +16,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Tools
         run: sudo apt-get update && sudo apt-get install -y librsvg2-bin fonts-inter
-      - name: Draw the icons
-        run: python3 tools/make_icon.py
+      - name: Draw the icons and the QR code
+        run: |
+          python3 -m pip install --user --break-system-packages qrcode || python3 -m pip install --user qrcode
+          python3 tools/make_icon.py
+          python3 tools/make_qr.py
       - name: Commit them
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          git add docs wiiu/meta xbox360 android/app/src/main/res/drawable
+          git add docs wiiu/meta wiiu/source/report_qr.h xbox360 android/app/src/main/res/drawable
           if git diff --cached --quiet; then echo "Icons already up to date"; else
             git commit -m "Icons: redraw from tools/make_icon.py" && git push; fi
