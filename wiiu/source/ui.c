@@ -166,13 +166,37 @@ static void state_text(SyncState s, const char **label, uint32_t *col) {
 
 // ---------------------------------------------------------------- header / footer
 
+// The SaveRelay icon: an "S" made of two pixel arrows (blue out, green back).
+// Same grid as tools/make_icon.py.
 static void draw_logo(Canvas *c, int x, int y) {
-    gfx_round_rect(c, x, y, 48, 48, 14, C_ACCENT, 255);
-    // two arrows: -> on top, <- on bottom
-    gfx_line(c, x + 13, y + 18, x + 35, y + 18, 3.5f, 0xFFFFFF, 255);
-    gfx_line(c, x + 35, y + 18, x + 29, y + 12, 3.5f, 0xFFFFFF, 255);
-    gfx_line(c, x + 13, y + 30, x + 35, y + 30, 3.5f, 0xFFFFFF, 255);
-    gfx_line(c, x + 13, y + 30, x + 19, y + 36, 3.5f, 0xFFFFFF, 255);
+    static const char *grid[16] = {
+        "........a....",
+        "........aa...",
+        ".aaaaaaaaaa..",
+        "aaaaaaaaaaa..",
+        "aa.......aa..",
+        "aa.......a...",
+        "aa...........",
+        ".aaaaabbbb...",
+        "..aaaabbbbb..",
+        "..........bb.",
+        "..b.......bb.",
+        ".bb.......bb.",
+        "bbbbbbbbbbb..",
+        "bbbbbbbbbb...",
+        ".bb..........",
+        "..b.........."
+    };
+    gfx_round_rect(c, x, y, 52, 52, 14, 0x12152C, 255);
+    gfx_round_rect_outline(c, x, y, 52, 52, 14, 1, 0xFFFFFF, 22);
+    const float cell = 2.6f;
+    float ox = x + (52 - 13 * cell) / 2, oy = y + (52 - 16 * cell) / 2;
+    for (int r = 0; r < 16; r++)
+        for (int col = 0; col < 13; col++) {
+            char ch = grid[r][col];
+            if (ch == '.') continue;
+            gfx_rect(c, (int)(ox + col * cell), (int)(oy + r * cell), 2, 2, ch == 'a' ? 0x7FA3FF : 0x4FDCAB, 255);
+        }
 }
 
 static void draw_header(Canvas *c, App *a) {
