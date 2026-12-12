@@ -24,6 +24,7 @@ typedef struct {
     long   local_time;      // newest file time in user/ (0 if unknown)
     int    icon_loaded;
     unsigned int *icon;     // 64x64 0x00RRGGBB, NULL if none (filled by the app)
+    unsigned int *icon_hi;  // the same icon at full 128x128, for sharp tiles (may be NULL)
 } Game;
 
 // Scan "<root>/<8-hex>/" folders (root is e.g. "storage_mlc01:/usr/save/00050000").
