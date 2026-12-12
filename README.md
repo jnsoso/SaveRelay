@@ -106,7 +106,6 @@ Ideas on the list (no dates, it's a hobby project):
 
 - **Community themes**: make your own look for SaveRelay and share it with others
 - **PS3 / PS4** support
-- **Xbox 360 save editor** (change things inside a save, Horizon-style)
 - **Play time** read from the console's own records
 - **Log details** attached to bug reports
 
