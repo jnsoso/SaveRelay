@@ -191,8 +191,8 @@ static void draw_logo(Canvas *c, int x, int y) {
         "........aa...",
         ".aaaaaaaaaa..",
         "aaaaaaaaaaa..",
-        "aa.......aa..",
-        "aa.......a...",
+        "aa......aa...",
+        "aa......a....",
         "aa...........",
         ".aaaaabbbb...",
         "..aaaabbbbb..",
@@ -206,13 +206,15 @@ static void draw_logo(Canvas *c, int x, int y) {
     };
     gfx_round_rect(c, x, y, 52, 52, 14, 0x12152C, 255);
     gfx_round_rect_outline(c, x, y, 52, 52, 14, 1, 0xFFFFFF, 22);
-    const float cell = 2.6f;
-    float ox = x + (52 - 13 * cell) / 2, oy = y + (52 - 16 * cell) / 2;
+    // Whole 3px cells, lined up on a multiple of 3: the GamePad shows the picture at 2/3
+    // size, so each cell lands on exactly 2x2 GamePad pixels and the arrows stay crisp.
+    const int cell = 3;
+    int ox = (x + (52 - 13 * cell) / 2) / 3 * 3, oy = (y + (52 - 16 * cell) / 2) / 3 * 3;
     for (int r = 0; r < 16; r++)
         for (int col = 0; col < 13; col++) {
             char ch = grid[r][col];
             if (ch == '.') continue;
-            gfx_rect(c, (int)(ox + col * cell), (int)(oy + r * cell), 2, 2, ch == 'a' ? 0x7FA3FF : 0x4FDCAB, 255);
+            gfx_rect(c, ox + col * cell, oy + r * cell, cell, cell, ch == 'a' ? 0x7FA3FF : 0x4FDCAB, 255);
         }
 }
 

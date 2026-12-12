@@ -149,7 +149,7 @@ static void read_input(uint32_t *trig, uint32_t *hold);
 static void net_tick(void) {
     static OSTime last = 0;
     OSTime now = OSGetTime();
-    if (g_app.view == VIEW_BUSY && OSTicksToMilliseconds(now - last) >= 33) {   // ~30 fps
+    if (g_app.view == VIEW_BUSY && OSTicksToMilliseconds(now - last) >= 16) {   // up to 60 fps
         last = now;
         uint32_t trig, hold;
         read_input(&trig, &hold);
