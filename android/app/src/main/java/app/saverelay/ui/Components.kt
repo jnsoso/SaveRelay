@@ -36,6 +36,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
 
 /** Highlights whatever has focus, so the app is easy to use with the Thor's D-pad. */
 @Composable
@@ -145,4 +154,77 @@ fun KV(k: String, v: String) {
 @Composable
 fun SectionLabel(text: String) {
     Text(text.uppercase(), style = T.label, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+}
+
+// ---------------------------------------------------------------- game colour + "done" badge
+
+/** The selected game's main colour: from its icon if there is one, else its tile colour. */
+fun gameColor(row: GameRow?): Color {
+    if (row == null) return C.Accent
+    row.icon?.let { icon ->
+        try {
+            val one = Bitmap.createScaledBitmap(icon.copy(Bitmap.Config.ARGB_8888, false), 1, 1, true)
+            return Color(one.getPixel(0, 0))
+        } catch (e: Exception) { /* fall through to the tile colour */ }
+    }
+    var h = 5381L
+    row.gameId.forEach { h = (h * 33 + it.code) and 0xFFFFFFFFL }
+    return C.Tiles[(h % C.Tiles.size).toInt()]
+}
+
+/** A soft wash of the selected game's colour across the top, fading as you switch games. */
+@Composable
+fun GameGlow(row: GameRow?, strength: Float = 0.30f) {
+    val target = remember(row?.key, row?.icon) { gameColor(row) }
+    val c by animateColorAsState(target, tween(450), label = "glow")
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+        0f to c.copy(alpha = strength), 0.55f to c.copy(alpha = 0f), 1f to Color.Transparent)))
+}
+
+private fun easeOutBack(t: Float): Float {
+    val k = 1.7f
+    val u = t - 1f
+    return 1f + (k + 1f) * u * u * u + k * u * u
+}
+
+/** The "done" moment, same as the Wii U: the badge pops in, a ring draws around it, the
+ *  check (or cross) draws itself stroke by stroke, and a soft ripple spreads out once. */
+@Composable
+fun DoneBadge(ok: Boolean, key: Any, size: Dp = 88.dp) {
+    val color = if (ok) C.Green else C.Red
+    val p = remember(key) { Animatable(0f) }
+    LaunchedEffect(key) { p.animateTo(1f, tween(900, easing = LinearEasing)) }
+    Canvas(Modifier.size(size)) {
+        val t = p.value * 900f
+        fun seg(start: Float, len: Float) = ((t - start) / len).coerceIn(0f, 1f)
+        val c = center
+        val full = this.size.minDimension / 2f
+        val r = full * 0.70f * easeOutBack(seg(0f, 320f)).coerceAtLeast(0.02f)
+        val halo = seg(250f, 650f)
+        if (halo > 0f && halo < 1f)
+            drawCircle(color.copy(alpha = 0.35f * (1f - halo)), radius = r + full * 0.28f * halo, center = c,
+                style = Stroke(width = 3.dp.toPx()))
+        drawCircle(color.copy(alpha = 0.16f), radius = r, center = c)
+        val ringT = seg(60f, 420f)
+        val ring = 1f - (1f - ringT) * (1f - ringT) * (1f - ringT)
+        if (ring > 0f)
+            drawArc(color, -90f, 360f * ring, false, topLeft = Offset(c.x - r, c.y - r), size = Size(r * 2, r * 2),
+                style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round))
+        val d = seg(220f, 300f)
+        val s1 = (d / 0.4f).coerceIn(0f, 1f)
+        val s2 = ((d - 0.4f) / 0.6f).coerceIn(0f, 1f)
+        val w = 5.dp.toPx()
+        if (ok) {
+            val s = r * 0.42f
+            val a = Offset(c.x - s, c.y)
+            val b = Offset(c.x - s / 3f, c.y + s * 2f / 3f)
+            val e = Offset(c.x + s, c.y - s * 2f / 3f)
+            if (s1 > 0f) drawLine(color, a, a + (b - a) * s1, w, StrokeCap.Round)
+            if (s2 > 0f) drawLine(color, b, b + (e - b) * s2, w, StrokeCap.Round)
+        } else {
+            val s = r * 0.34f
+            if (s1 > 0f) drawLine(color, Offset(c.x - s, c.y - s), Offset(c.x - s + 2 * s * s1, c.y - s + 2 * s * s1), w, StrokeCap.Round)
+            if (s2 > 0f) drawLine(color, Offset(c.x + s, c.y - s), Offset(c.x + s - 2 * s * s2, c.y - s + 2 * s * s2), w, StrokeCap.Round)
+        }
+    }
 }

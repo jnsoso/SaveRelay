@@ -46,6 +46,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -67,7 +72,10 @@ fun App(vm: AppViewModel) {
         TopScreen(vm)
         return
     }
-    Box(Modifier.fillMaxSize().background(C.Bg).systemBarsPadding()) {
+    Box(Modifier.fillMaxSize().background(C.Bg)) {
+        GameGlow(vm.selected)
+    }
+    Box(Modifier.fillMaxSize().systemBarsPadding()) {
         Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
             Header(vm)
             if (vm.showSettings) SettingsScreen(vm) else Home(vm)
@@ -209,12 +217,17 @@ internal fun GameList(vm: AppViewModel, modifier: Modifier, onPick: (GameRow) ->
         items(rows, key = { it.key }) { row ->
             val selected = row.key == vm.selected?.key
             val shape = RoundedCornerShape(16.dp)
+            // The selected row lights up smoothly and its game art grows a little.
+            val bg by animateColorAsState(if (selected) C.Surface2 else C.Surface.copy(alpha = 0.92f), tween(180), label = "row")
+            val tint by animateFloatAsState(if (selected) 0.16f else 0f, tween(220), label = "tint")
+            val grow by animateFloatAsState(if (selected) 1.1f else 1f, spring(dampingRatio = 0.55f, stiffness = 500f), label = "grow")
             Row(
-                Modifier.fillMaxWidth().clip(shape).background(if (selected) C.Surface2 else C.Surface)
+                Modifier.fillMaxWidth().clip(shape).background(bg)
+                    .background(Brush.horizontalGradient(listOf(C.Accent.copy(alpha = tint), Color.Transparent)))
                     .focusRing(shape, selected).clickable { onPick(row) }.padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GameTile(row.name, row.gameId, row.icon, 48.dp)
+                Box(Modifier.scale(grow)) { GameTile(row.name, row.gameId, row.icon, 48.dp) }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(row.name, style = T.body.copy(fontWeight = FontWeight.SemiBold, fontSize = 17.sp),
@@ -515,12 +528,16 @@ private fun ConnectorRow(name: String, system: String, folder: String?, onPick: 
 
 @Composable
 private fun Scrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    // Pop-ups fade the screen behind them and rise into place, like on the Wii U.
+    val appear = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { appear.animateTo(1f, tween(240)) }
     Box(
-        Modifier.fillMaxSize().background(Color(0xB0000000))
+        Modifier.fillMaxSize().graphicsLayer { alpha = appear.value }.background(Color(0xB0000000))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.padding(20.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}) {
+        Box(Modifier.padding(20.dp).graphicsLayer { translationY = (1f - appear.value) * 60f }
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}) {
             content()
         }
     }
@@ -568,19 +585,10 @@ private fun MessageDialog(m: Message, onDismiss: () -> Unit) {
     Scrim(onDismiss) {
         DialogCard {
             val color = if (m.ok) C.Green else C.Red
-            // The "done" moment: the icon pops in with a little bounce and a buzz.
-            val pop = remember(m) { Animatable(0.3f) }
+            // The "done" moment: the badge draws itself (same as the Wii U), with a buzz.
             val haptics = LocalHapticFeedback.current
-            LaunchedEffect(m) {
-                if (m.ok) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                pop.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 380f))
-            }
-            Box(Modifier.align(Alignment.CenterHorizontally).scale(pop.value).size(72.dp).clip(CircleShape)
-                .background(color.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(56.dp).clip(CircleShape).background(color.copy(alpha = 0.20f)), contentAlignment = Alignment.Center) {
-                    Text(if (m.ok) "✓" else "!", color = color, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                }
-            }
+            LaunchedEffect(m) { if (m.ok) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+            Box(Modifier.align(Alignment.CenterHorizontally)) { DoneBadge(m.ok, m) }
             Spacer(Modifier.height(14.dp))
             Text(m.title, style = T.title, modifier = Modifier.align(Alignment.CenterHorizontally))
             Spacer(Modifier.height(10.dp))
@@ -655,9 +663,12 @@ private fun Toast(vm: AppViewModel) {
         delay(3000)
         vm.toast = null
     }
+    val appear = remember(text) { Animatable(0f) }
+    LaunchedEffect(text) { appear.animateTo(1f, tween(220)) }
     Box(Modifier.fillMaxSize().padding(bottom = 28.dp), contentAlignment = Alignment.BottomCenter) {
         Row(
-            Modifier.clip(RoundedCornerShape(50)).background(C.Surface2).border(1.dp, C.Border, RoundedCornerShape(50))
+            Modifier.graphicsLayer { alpha = appear.value; translationY = (1f - appear.value) * 30f }
+                .clip(RoundedCornerShape(50)).background(C.Surface2).border(1.dp, C.Border, RoundedCornerShape(50))
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

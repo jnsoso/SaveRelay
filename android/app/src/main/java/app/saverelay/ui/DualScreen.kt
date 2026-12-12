@@ -37,6 +37,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.saverelay.data.PLATFORM_NAMES
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.scale
 
 /*
  * Dual-screen layout (Ayn Thor and other two-screen devices).
@@ -57,6 +64,7 @@ private fun Backdrop(icon: android.graphics.Bitmap?) {
 fun TopScreen(vm: AppViewModel) {
     Box(Modifier.fillMaxSize().background(C.Bg)) {
     Backdrop(vm.selected?.icon)
+    GameGlow(vm.selected, 0.22f)
     Column(Modifier.fillMaxSize().padding(horizontal = 32.dp)) {
         Header(vm)
         val row = vm.selected
@@ -70,7 +78,11 @@ fun TopScreen(vm: AppViewModel) {
             }
             return
         }
-        Row(Modifier.fillMaxWidth().weight(1f).padding(bottom = 8.dp)) {
+        // Switching games fades the details across instead of jumping.
+        Crossfade(targetState = row.key, modifier = Modifier.fillMaxWidth().weight(1f),
+            animationSpec = tween(220), label = "hero") { key ->
+        val row = vm.rows.firstOrNull { it.key == key } ?: row
+        Row(Modifier.fillMaxSize().padding(bottom = 8.dp)) {
             // hero
             Column(Modifier.weight(0.55f).fillMaxHeight()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -114,6 +126,7 @@ fun TopScreen(vm: AppViewModel) {
                     }
                 }
             }
+        }
         }
         // controller hints
         Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(26.dp),
@@ -161,6 +174,7 @@ private fun Hint(btn: String, label: String) {
 @Composable
 fun BottomScreen(vm: AppViewModel) {
     Box(Modifier.fillMaxSize().background(C.Bg)) {
+        GameGlow(vm.selected, 0.18f)
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             if (vm.showSettings) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
@@ -184,12 +198,16 @@ fun BottomScreen(vm: AppViewModel) {
                     items(rows, key = { it.key }) { row ->
                         val on = row.key == vm.selected?.key
                         val shape = RoundedCornerShape(14.dp)
+                        val bg by animateColorAsState(if (on) C.Surface2 else C.Surface.copy(alpha = 0.92f), tween(180), label = "row")
+                        val tint by animateFloatAsState(if (on) 0.16f else 0f, tween(220), label = "tint")
+                        val grow by animateFloatAsState(if (on) 1.1f else 1f, spring(dampingRatio = 0.55f, stiffness = 500f), label = "grow")
                         Row(
-                            Modifier.fillMaxWidth().clip(shape).background(if (on) C.Surface2 else C.Surface)
+                            Modifier.fillMaxWidth().clip(shape).background(bg)
+                                .background(Brush.horizontalGradient(listOf(C.Accent.copy(alpha = tint), Color.Transparent)))
                                 .focusRing(shape, on).clickable { vm.select(row) }.padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            GameTile(row.name, row.gameId, row.icon, 38.dp)
+                            Box(Modifier.scale(grow)) { GameTile(row.name, row.gameId, row.icon, 38.dp) }
                             Spacer(Modifier.width(12.dp))
                             Text(row.name, style = T.body.copy(fontWeight = FontWeight.SemiBold), maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
