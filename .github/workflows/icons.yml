@@ -1,0 +1,26 @@
+# Rebuilds every icon and splash image from tools/make_icon.py and commits them.
+# Runs when that script changes, or by hand from the Actions tab.
+name: Icons
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['tools/make_icon.py']
+permissions:
+  contents: write
+jobs:
+  icons:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y librsvg2-bin fonts-inter
+      - name: Draw the icons
+        run: python3 tools/make_icon.py
+      - name: Commit them
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add docs wiiu/meta xbox360 android/app/src/main/res/drawable
+          if git diff --cached --quiet; then echo "Icons already up to date"; else
+            git commit -m "Icons: redraw from tools/make_icon.py" && git push; fi
