@@ -231,10 +231,14 @@ static void draw_footer(Canvas *c, App *a) {
     gfx_rect(c, 0, FOOTER_Y, UI_W, 1, C_BORDER, 255);
     int y = FOOTER_Y + 34, x = 40;
     switch (a->view) {
+        case VIEW_REPORT:
+            x = hint(c, x, y, "B", "Back");
+            break;
         case VIEW_SETTINGS:
             x = hint(c, x, y, "D-Pad", "Change digit");
             x = hint(c, x, y, "A", "Save");
             x = hint(c, x, y, "Y", "Find hub automatically");
+            x = hint(c, x, y, "X", "Report a problem");
             x = hint(c, x, y, "B", "Back");
             break;
         case VIEW_CONFIRM:
@@ -753,6 +757,49 @@ static void draw_settings(Canvas *c, App *a) {
     gfx_text(c, &font_body, x + 40, ty, "Backups of your saves are kept on the SD card in wiiu/saverelay/backups.", C_TEXT);
 }
 
+// ---------------------------------------------------------------- report a problem
+// A QR code to SaveRelay's bug report form: scan it with a phone and the form opens with
+// "Wii U" already filled in. Nothing is sent from the Wii U itself.
+#if __has_include("report_qr.h")
+#include "report_qr.h"
+#endif
+
+static void draw_report(Canvas *c, App *a) {
+    dim(c);
+    int w = 980, h = 470;
+    int x = (UI_W - w) / 2, y = (FOOTER_Y - h) / 2 + 10 + (int)(30 * (1 - g_open));
+    for (int i = 4; i >= 1; i--)
+        gfx_round_rect(c, x - i * 2, y + i * 4, w + i * 4, h, 24 + i * 2, 0x000000, 30);
+    gfx_round_rect(c, x, y, w, h, 24, C_SURFACE, 255);
+    gfx_round_rect_outline(c, x, y, w, h, 24, 1, C_BORDER, 255);
+
+    int qs = 320, qx = x + 40, qy = y + 110;   // QR area (white, with a quiet zone)
+    gfx_round_rect(c, qx, qy, qs, qs, 16, 0xFFFFFF, 255);
+#ifdef REPORT_QR_SIZE
+    float cell = (qs - 40) / (float)REPORT_QR_SIZE;
+    for (int r = 0; r < REPORT_QR_SIZE; r++)
+        for (int k = 0; k < REPORT_QR_SIZE; k++)
+            if (report_qr[r][k] == '#')
+                gfx_rect(c, qx + 20 + (int)(k * cell), qy + 20 + (int)(r * cell),
+                         (int)((k + 1) * cell) - (int)(k * cell), (int)((r + 1) * cell) - (int)(r * cell), 0x000000, 255);
+    const char *url = REPORT_URL_SHORT;
+#else
+    gfx_text_center(c, &font_body, qx + qs / 2, qy + qs / 2 - 14, "(QR code missing)", 0x555555);
+    const char *url = "github.com/jnsoso/SaveRelay/issues";
+#endif
+
+    int tx = qx + qs + 40, tw = w - (tx - x) - 40;
+    gfx_text(c, &font_title, x + 40, y + 30, "Report a problem", C_TEXT);
+    int ty = qy + 4;
+    gfx_text_fit(c, &font_bold, tx, ty, tw, "Scan this with your phone", C_TEXT); ty += 44;
+    gfx_text_fit(c, &font_body, tx, ty, tw, "It opens SaveRelay's bug report", C_MUTED); ty += 34;
+    gfx_text_fit(c, &font_body, tx, ty, tw, "form with \"Wii U\" filled in.", C_MUTED); ty += 52;
+    gfx_text(c, &font_small, tx, ty, "YOUR VERSION", C_MUTED); ty += 30;
+    gfx_text_fit(c, &font_bold, tx, ty, tw, a->version, C_TEXT); ty += 52;
+    gfx_text(c, &font_small, tx, ty, "OR GO TO", C_MUTED); ty += 30;
+    gfx_text_fit(c, &font_body, tx, ty, tw, url, C_TEXT);
+}
+
 static void draw_sendto(Canvas *c, App *a) {
     dim(c);
     int w = 680, row_h = 72;
@@ -851,7 +898,7 @@ void ui_draw(Canvas *c, App *a) {
     if (a->view != M.view) { M.view = a->view; M.view_ms = a->ms; }
     g_open = ease_out(since(a, M.view_ms) / 220.0f);
     backdrop_rows(c, 0, UI_H);
-    if (a->view == VIEW_SETTINGS) {
+    if (a->view == VIEW_SETTINGS || a->view == VIEW_REPORT) {
         draw_header(c, a);
         draw_settings(c, a);
     } else {
@@ -868,6 +915,7 @@ void ui_draw(Canvas *c, App *a) {
     if (a->view == VIEW_MESSAGE) draw_message(c, a);
     if (a->view == VIEW_SENDTO) draw_sendto(c, a);
     if (a->view == VIEW_HISTORY) draw_history(c, a);
+    if (a->view == VIEW_REPORT) draw_report(c, a);
     draw_footer(c, a);
     if (a->view == VIEW_LIST || a->view == VIEW_SETTINGS) draw_toast(c, a);
 }

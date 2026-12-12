@@ -972,9 +972,13 @@ int main(void) {
                     }
                     g_app.view = VIEW_SETTINGS;
                 }
+                if (trig & VPAD_BUTTON_X) g_app.view = VIEW_REPORT;
                 if (trig & VPAD_BUTTON_B) g_app.view = VIEW_LIST;
                 break;
             }
+            case VIEW_REPORT:
+                if (trig & (VPAD_BUTTON_A | VPAD_BUTTON_B)) g_app.view = VIEW_SETTINGS;
+                break;
             default:
                 break;
         }
