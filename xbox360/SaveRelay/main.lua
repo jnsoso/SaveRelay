@@ -439,6 +439,8 @@ function main()
       table.insert(items, "Update SaveRelay to " .. new_version)
       table.insert(kinds, "update")
     end
+    table.insert(items, "Report a problem")
+    table.insert(kinds, "report")
     table.insert(items, "Exit")
     table.insert(kinds, "exit")
 
@@ -449,6 +451,12 @@ function main()
     if pick == "exit" then return
     elseif pick == "update" then install_update(new_version); return
     elseif pick == "settings" then ask_server()
+    elseif pick == "report" then
+      msgbox("Report a problem",
+        "Found a bug? Tell us on GitHub from your phone or PC:\n\n" ..
+        "github.com/jnsoso/SaveRelay/issues\n\n" ..
+        "Press \"New issue\", pick \"Report a problem\" and include:\n" ..
+        "Device: Xbox 360\nVersion: " .. APP_VERSION, "OK")
     elseif type(pick) == "table" then
       if not hub then
         msgbox("Hub offline", err or "Couldn't reach the hub.", "OK")
