@@ -240,7 +240,12 @@ def main():
             time.sleep(0.4)
         args = [new_exe, "--after-update"] + ([] if visible else ["--background"])
         flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0   # DETACHED_PROCESS | NEW_PROCESS_GROUP
-        subprocess.Popen(args, creationflags=flags, close_fds=True)
+        # Start the new copy as a fresh app: without this it inherits this copy's unpacked
+        # files folder and runs out of it, so Windows can't clean that folder up when this
+        # copy closes ("Failed to remove temporary directory").
+        env = {k: v for k, v in os.environ.items() if not (k.startswith("_PYI") or k.startswith("_MEI"))}
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        subprocess.Popen(args, creationflags=flags, close_fds=True, env=env)
         try:
             srv.shutdown()
             srv.server_close()
