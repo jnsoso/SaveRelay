@@ -75,6 +75,7 @@ int main(int argc, char **argv) {
     a.version = "v1.0.0-beta.1";
     a.device_label = "for Wii U";
     a.frame = 10;
+    a.ms = 100000;
     char path[512];
 
 #define SHOT(name) do { ui_draw(&c, &a); snprintf(path, sizeof(path), "%s/wiiu_%s_tv.ppm", out, name); save_ppm(&c, path); \
@@ -82,9 +83,9 @@ int main(int argc, char **argv) {
 
     a.view = VIEW_LIST; a.sel = 0;
     snprintf(a.toast, sizeof(a.toast), "Wind Waker HD was sent to this Wii U - press X");
-    a.toast_ok = 1; a.toast_frames = 60;
+    a.toast_ok = 1; a.toast_start = a.ms - 1000;
     SHOT("0_sent_to_you");
-    a.toast_frames = 0;
+    a.toast_start = 0;
     SHOT("1_list");
 
     a.view = VIEW_SENDTO; a.sel = 2; a.dest_count = 3; a.dest_sel = 1;
@@ -106,7 +107,7 @@ int main(int argc, char **argv) {
     a.view = VIEW_BUSY; snprintf(a.busy_text, sizeof(a.busy_text), "Backing up your current save..."); a.busy_progress = 45;
     SHOT("3_busy");
 
-    a.view = VIEW_MESSAGE; a.msg_ok = 1; a.msg_frames = 0;
+    a.view = VIEW_MESSAGE; a.msg_ok = 1; a.msg_start = a.ms - 2000;
     snprintf(a.msg_title, sizeof(a.msg_title), "Save downloaded");
     snprintf(a.msg_body, sizeof(a.msg_body), "Wind Waker HD is ready to play with the save from Nick's Thor. A backup of your old save is on the SD card.");
     games[0].hub_hash[0] = 'a'; games[0].hub_hash[1] = 'a'; games[0].hub_hash[2] = 'a'; games[0].hub_hash[3] = 'a';
@@ -114,9 +115,9 @@ int main(int argc, char **argv) {
 
     a.view = VIEW_LIST; a.sel = 3;
     snprintf(a.toast, sizeof(a.toast), "Uploaded Super Smash Bros. for Wii U to the hub");
-    a.toast_ok = 1; a.toast_frames = 60;
+    a.toast_ok = 1; a.toast_start = a.ms - 1000;
     SHOT("5_list_toast");
-    a.toast_frames = 0;
+    a.toast_start = 0;
 
     a.view = VIEW_CONFIRM; a.sel = 2; a.pending = ACT_FORCE_UPLOAD;
     snprintf(a.dlg_title, sizeof(a.dlg_title), "Both changed");
@@ -138,5 +139,23 @@ int main(int argc, char **argv) {
 
     a.view = VIEW_LIST; a.sel = 2; a.hub_state = HUB_OFFLINE;
     SHOT("7_offline");
+
+    // Animation frames (only with a second argument): the loading spinner and the
+    // "done" badge, 30 frames a second, for checking motion on a PC.
+    if (argc > 2) {
+        unsigned base = a.ms;
+        a.hub_state = HUB_ONLINE;
+        a.view = VIEW_BUSY; a.busy_progress = -1;
+        snprintf(a.busy_text, sizeof(a.busy_text), "Uploading to the hub...");
+        for (int f = 0; f < 60; f++) {
+            a.ms = base + f * 33;
+            ui_draw(&c, &a); snprintf(path, sizeof(path), "%s/anim_busy_%03d.ppm", argv[2], f); save_ppm(&c, path);
+        }
+        a.view = VIEW_MESSAGE; a.msg_ok = 1; a.msg_start = base + 5000;
+        for (int f = 0; f < 36; f++) {
+            a.ms = base + 5000 + f * 33;
+            ui_draw(&c, &a); snprintf(path, sizeof(path), "%s/anim_done_%03d.ppm", argv[2], f); save_ppm(&c, path);
+        }
+    }
     return 0;
 }
