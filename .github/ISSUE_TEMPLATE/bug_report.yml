@@ -1,0 +1,45 @@
+name: Report a problem
+description: Something in SaveRelay didn't work the way it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping make SaveRelay better! A few quick details help a lot.
+        Please don't paste anything private (like your hub address or account names).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Which device?
+      description: Wii U, Xbox 360, Ayn Thor / Android, or the PC app.
+      placeholder: Wii U
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: SaveRelay version
+      description: Shown in Settings on each device (for example 1.0.0-beta.7).
+      placeholder: 1.0.0-beta.7
+  - type: input
+    id: game
+    attributes:
+      label: Which game? (if it's about a save)
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
+      placeholder: |
+        1. Open SaveRelay on ...
+        2. Press ...
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else? (screenshots, error messages)
