@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Wii U: new look.** Bigger, easier-to-read text; the background takes on the selected
+  game's colours; the highlight glides between games and the list scrolls smoothly;
+  pop-ups fade in and rise into place; softer shadows and glows throughout.
 - **Wii U: smoother animations.** Everything is timed by the clock now instead of by frames:
   the loading spinner turns smoothly, the progress bar glides, the green check draws itself
   with a ring and a soft ripple, and messages at the bottom slide in and fade out.
