@@ -6,7 +6,6 @@ body:
     attributes:
       value: |
         Thanks for helping make SaveRelay better! A few quick details help a lot.
-        Please don't paste anything private (like your hub address or account names).
   - type: textarea
     id: what
     attributes:
