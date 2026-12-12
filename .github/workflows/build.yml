@@ -126,12 +126,12 @@ jobs:
       - name: Build SaveRelay-PC.exe
         shell: bash
         run: |
-          pip install pyinstaller pystray pillow
+          pip install pyinstaller pystray pillow pywebview
           python -c "from PIL import Image; Image.open('docs/logo.png').save('hub/saverelay.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
           cp docs/logo.png hub/logo.png
           cd hub
           pyinstaller --onefile --noconsole --name SaveRelay-PC --icon saverelay.ico \
-            --add-data "logo.png;." --hidden-import pystray._win32 --hidden-import stfs saverelay_app.py
+            --add-data "logo.png;." --hidden-import pystray._win32 --hidden-import stfs --hidden-import webview.platforms.edgechromium saverelay_app.py
       - uses: actions/upload-artifact@v4
         with:
           name: SaveRelay-PC
