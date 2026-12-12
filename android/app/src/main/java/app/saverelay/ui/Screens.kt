@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -456,6 +457,18 @@ internal fun SettingsScreen(vm: AppViewModel) {
                 FOLDER_SYSTEMS.filter { s -> vm.settings.folders.none { it.platform == s.first } }.forEach { s ->
                     FilterChip("+ ${s.second}", false) { pendingSystem = s; folderPicker.launch(null) }
                 }
+            }
+        }
+        Card {
+            Text("Report a problem", style = T.h2)
+            Text("Opens SaveRelay's bug report form on GitHub with this device and version filled in. " +
+                "You check it over and press Submit yourself - nothing is sent automatically.", style = T.muted)
+            Spacer(Modifier.height(12.dp))
+            val uri = LocalUriHandler.current
+            Btn("Report a problem") {
+                val q = { s: String -> java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20") }
+                uri.openUri("https://github.com/${app.saverelay.data.GitHubUpdates.REPO}/issues/new" +
+                    "?template=bug_report.yml&device=${q("Ayn Thor / Android")}&version=${q(vm.appVersion())}")
             }
         }
         Text("SaveRelay ${vm.appVersion()}  -  saves never leave your home network.", style = T.small.copy(color = C.Faint),
