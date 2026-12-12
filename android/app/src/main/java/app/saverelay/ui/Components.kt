@@ -55,17 +55,45 @@ fun Modifier.focusRing(shape: RoundedCornerShape = RoundedCornerShape(16.dp), se
         .border(if (focused || selected) 2.dp else 1.dp, if (focused || selected) C.Accent else C.Border, shape)
 }
 
+// The SaveRelay icon: an "S" made of two pixel arrows (blue out, green back).
+// Same grid as tools/make_icon.py.
+private val LOGO_GRID = listOf(
+    "........a....",
+    "........aa...",
+    ".aaaaaaaaaa..",
+    "aaaaaaaaaaa..",
+    "aa.......aa..",
+    "aa.......a...",
+    "aa...........",
+    ".aaaaabbbb...",
+    "..aaaabbbbb..",
+    "..........bb.",
+    "..b.......bb.",
+    ".bb.......bb.",
+    "bbbbbbbbbbb..",
+    "bbbbbbbbbb...",
+    ".bb..........",
+    "..b.........."
+)
+
 @Composable
 fun Logo(size: Dp = 40.dp) {
-    Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.3f)).background(C.Accent), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(size * 0.55f)) {
-            val w = this.size.width
-            val s = w / 22f
-            val stroke = 2.6f * s
-            fun l(x0: Float, y0: Float, x1: Float, y1: Float) =
-                drawLine(Color.White, Offset(x0 * s, y0 * s), Offset(x1 * s, y1 * s), stroke, StrokeCap.Round)
-            l(2f, 7f, 20f, 7f); l(20f, 7f, 15f, 2f)
-            l(20f, 15f, 2f, 15f); l(2f, 15f, 7f, 20f)
+    Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(Color(0xFF12152C))
+        .border(1.dp, Color(0x16FFFFFF), RoundedCornerShape(size * 0.28f)), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(size * 0.78f)) {
+            val rows = LOGO_GRID.size
+            val cols = LOGO_GRID[0].length
+            val cell = minOf(this.size.width / cols, this.size.height / rows)
+            val ox = (this.size.width - cols * cell) / 2f
+            val oy = (this.size.height - rows * cell) / 2f
+            val gap = cell * 0.12f
+            for (r in 0 until rows) for (c in 0 until cols) {
+                val ch = LOGO_GRID[r][c]
+                if (ch == '.') continue
+                drawRect(if (ch == 'a') Color(0xFF7FA3FF) else Color(0xFF4FDCAB),
+                    topLeft = Offset(ox + c * cell + gap, oy + r * cell + gap),
+                    size = androidx.compose.ui.geometry.Size(cell - 2 * gap, cell - 2 * gap))
+            }
         }
     }
 }
