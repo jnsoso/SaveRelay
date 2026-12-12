@@ -433,6 +433,8 @@ UPDATE_TARGETS = {
 
 # Set by the PC app: how to restart into a freshly downloaded SaveRelay.exe.
 APP_RESTART = None
+# Set by the PC app: bring its window to the front (used when it's started a second time).
+APP_SHOW = None
 
 
 def is_pc_app():
@@ -1239,6 +1241,14 @@ class Handler(BaseHTTPRequestHandler):
 
         if p == ["ping"]:
             return self.send(200, f"SAVERELAY {API_VERSION}\n")
+
+        # The PC app was opened again: show the window that's already running.
+        # Only this PC itself may ask, so nothing on the network can pop windows up.
+        if p == ["app", "show"]:
+            if self.client_address[0] not in ("127.0.0.1", "::1") or not APP_SHOW:
+                return self.err(404, "not found")
+            APP_SHOW()
+            return self.send(200, "OK\n")
 
         # update check:  /api/update?target=wiiu&have=1.0.0-beta.1  ->  "UPDATE <version>|<size>" or "OK <latest>"
         if p == ["update"]:

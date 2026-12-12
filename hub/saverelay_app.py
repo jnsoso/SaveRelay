@@ -1,10 +1,12 @@
 """SaveRelay for Windows: the hub as a normal PC app.
 
 No black command window. SaveRelay sits in the system tray (bottom right, by the
-clock) and opens its own window when you click it. Built into SaveRelay-PC.exe by
+clock) and opens its own window when you click it: a real app window (pywebview,
+which uses the Edge WebView2 that comes with Windows 10 and 11), not a browser tab.
+Closing the window keeps SaveRelay running in the tray. Built into SaveRelay-PC.exe by
 GitHub Actions (see .github/workflows/build.yml); you can also run it with Python:
 
-    pip install pystray pillow
+    pip install pystray pillow pywebview
     pythonw saverelay_app.py
 
     --background   start hidden in the tray (used when starting with Windows)
@@ -76,8 +78,8 @@ def port_free(port):
         s.close()
 
 
-def open_window(port):
-    """Open SaveRelay in its own app window (Edge's app mode: no tabs or address bar)."""
+def open_browser_window(port):
+    """Fallback when the app window can't be used: Edge's app mode (no tabs or address bar)."""
     target = url(port)
     if sys.platform == "win32":
         for exe in (r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
@@ -87,6 +89,29 @@ def open_window(port):
                 subprocess.Popen([exe, f"--app={target}", "--window-size=1180,860"])
                 return
     webbrowser.open(target)
+
+
+def ask_running_app_to_show(port):
+    """SaveRelay is already open: ask it to bring its window to the front."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/app/show", timeout=3) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+# Shown in the window while SaveRelay restarts into a new version.
+RESTARTING_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;background:#07080a;color:#f2f4f8;
+  font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif}
+.wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px}
+.ring{width:46px;height:46px;border-radius:50%;border:5px solid #181b21;border-top-color:#5b8cff;
+  animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+h1{font-size:26px;font-weight:600;margin:0}
+p{margin:0;color:#8a919e;font-size:15px}
+</style></head><body><div class="wrap"><div class="ring"></div>
+<h1>Updating SaveRelay&hellip;</h1><p>It'll open again by itself in a few seconds.</p></div></body></html>"""
 
 
 # ---------------------------------------------------------------- start with Windows
@@ -132,7 +157,7 @@ def main():
     except OSError:
         pass
 
-    # Already running? Just show the window.
+    # Already running? Just show its window.
     if not port_free(port):
         if after_update:                      # the old version is still closing
             for _ in range(40):
@@ -140,8 +165,8 @@ def main():
                 if port_free(port):
                     break
         if not port_free(port):
-            if hub_running(port):
-                open_window(port)
+            if hub_running(port) and not ask_running_app_to_show(port):
+                open_browser_window(port)     # an older SaveRelay without its own window
             return
 
     # A windowed .exe has nowhere to print to, so keep a small log file instead.
@@ -160,8 +185,29 @@ def main():
     import pystray
     from PIL import Image
 
+    try:
+        import webview                        # pywebview: a real app window
+    except Exception as e:
+        print(f"  App window unavailable ({e}); using Edge instead.")
+        webview = None
+
+    state = {"window": None, "quitting": False, "visible": not background}
+
+    def show_window():
+        w = state["window"]
+        if not w:
+            return open_browser_window(port)
+        try:
+            w.show()
+            w.restore()
+            state["visible"] = True
+            w.on_top = True                   # pop it in front of whatever's open...
+            w.on_top = False                  # ...without keeping it there
+        except Exception as e:
+            print(f"  Couldn't show the window: {e}")
+
     def on_open(icon=None, item=None):
-        open_window(port)
+        show_window()
 
     def on_autostart(icon, item):
         set_autostart(not autostart_enabled())
@@ -171,16 +217,30 @@ def main():
             os.startfile(hub.DATA_DIR)
 
     def on_quit(icon, item):
+        state["quitting"] = True
         icon.stop()
-        srv.shutdown()
+        try:
+            srv.shutdown()
+        finally:
+            if state["window"]:
+                state["window"].destroy()     # ends the window loop; main() then returns
+            else:
+                os._exit(0)
 
     def restart(new_exe):
-        # Start the new version FIRST. Stopping the tray icon ends the main thread, and
-        # Python then exits right away, so anything after icon.stop() might never run
-        # (that's how 1.0.0-beta.1 updated itself and then didn't come back).
-        # The new copy waits for this one to let go of the port before it starts.
+        # Show "Updating..." in the window, start the new version, then leave. The new
+        # copy waits for this one to let go of the port, then opens its own window.
+        w = state["window"]
+        visible = state["visible"]
+        if w and visible:
+            try:
+                w.load_html(RESTARTING_HTML)
+            except Exception:
+                pass
+            time.sleep(0.4)
+        args = [new_exe, "--after-update"] + ([] if visible else ["--background"])
         flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0   # DETACHED_PROCESS | NEW_PROCESS_GROUP
-        subprocess.Popen([new_exe, "--after-update"], creationflags=flags, close_fds=True)
+        subprocess.Popen(args, creationflags=flags, close_fds=True)
         try:
             srv.shutdown()
             srv.server_close()
@@ -188,6 +248,7 @@ def main():
             os._exit(0)
 
     hub.APP_RESTART = restart
+    hub.APP_SHOW = show_window
 
     image = Image.open(resource("logo.png"))
     icon = pystray.Icon(
@@ -205,14 +266,50 @@ def main():
 
     def ready(icon):
         icon.visible = True
-        if not background and not after_update:     # after an update the old window reloads itself
-            open_window(port)
+        if not background and not after_update and not webview:
+            open_browser_window(port)
+        if not background and not after_update:
             try:
-                icon.notify("SaveRelay is running. It stays here by the clock - click it any time.", "SaveRelay")
+                icon.notify("SaveRelay is running. Closing the window keeps it here by the clock.", "SaveRelay")
             except Exception:
                 pass
 
-    icon.run(setup=ready)
+    if not webview:
+        icon.run(setup=ready)
+        return
+
+    # The tray icon gets its own thread; the window needs the main one.
+    threading.Thread(target=icon.run, kwargs={"setup": ready}, daemon=True).start()
+
+    window = webview.create_window(
+        "SaveRelay", url(port), width=1180, height=860, min_size=(760, 560),
+        hidden=background, background_color="#07080A", text_select=True)
+    state["window"] = window
+
+    def on_closing():
+        # The X button hides the window; SaveRelay keeps running in the tray.
+        if state["quitting"]:
+            return True
+        window.hide()
+        state["visible"] = False
+        return False
+
+    window.events.closing += on_closing
+    try:
+        webview.start(private_mode=False, storage_path=os.path.join(data, "webview"))
+    except Exception as e:
+        # No WebView2 on this PC (rare on Windows 10/11): carry on with Edge instead.
+        print(f"  App window failed ({e}); using Edge instead.")
+        state["window"] = None
+        if not background:
+            open_browser_window(port)
+        while not state["quitting"]:
+            time.sleep(1)
+    try:
+        icon.stop()
+    except Exception:
+        pass
+    os._exit(0)
 
 
 if __name__ == "__main__":
