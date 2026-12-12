@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **PC app has its own window.** SaveRelay opens in a real app window instead of an Edge page.
+  Closing it keeps SaveRelay running by the clock; opening SaveRelay again brings the same
+  window back. Updates show an "Updating SaveRelay..." screen and reopen by themselves.
 - **Wii U: new look.** Bigger, easier-to-read text; the background takes on the selected
   game's colours; the highlight glides between games and the list scrolls smoothly;
   pop-ups fade in and rise into place; softer shadows and glows throughout.
