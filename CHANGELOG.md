@@ -9,6 +9,10 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
 
 ## Unreleased
 
+### New
+- **Activity page on the hub.** Every upload, download, restore, update and problem from all your
+  devices, grouped by day, with filters for each device and kind, and a search box.
+
 ### Fixed
 - **PC app shows new updates by itself.** The hub now looks for a new version every 15 minutes,
   so the "Update available" banner appears without closing and reopening the app.
