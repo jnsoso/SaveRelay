@@ -7,6 +7,12 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.11 - Update fix
+
+### Fixed
+- **Updates find the newest version.** GitHub doesn't always list the newest release first, so
+  the hub could miss a new version (beta.10). It now compares version numbers instead.
+
 ## 1.0.0-beta.10 - Themes
 
 ### New
