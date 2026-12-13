@@ -1815,6 +1815,170 @@ def render_themes(addr, notice=""):
     return page("Themes - SaveRelay Hub", body, addr)
 
 
+MAKER_CSS = """
+.mk{display:grid;grid-template-columns:360px 1fr;gap:22px;align-items:start}
+.mk-panel{background:var(--s1);border:1px solid var(--b);border-radius:20px;padding:20px;position:sticky;top:16px}
+.mk-panel h3{margin:18px 0 8px;font-size:13px;letter-spacing:.1em;color:var(--m)}.mk-panel h3:first-child{margin-top:0}
+.mk-row{display:flex;align-items:center;gap:12px;margin:6px 0}
+.mk-row label{flex:1}
+.mk-row input[type=color]{width:46px;height:34px;border:1px solid var(--b);border-radius:10px;background:none;padding:2px;cursor:pointer}
+.mk-in{width:100%;background:var(--s2);border:1px solid var(--b);border-radius:12px;padding:10px 12px;color:var(--t);font:inherit;margin:4px 0}
+.mk-opts{display:flex;gap:6px;flex-wrap:wrap}
+.mk-opt{background:var(--s2);border:1px solid var(--b);color:var(--m);border-radius:99px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+.mk-opt.on{background:#5b8cff;border-color:#5b8cff;color:#fff}
+.mk-btns{display:flex;flex-direction:column;gap:8px;margin-top:18px}
+.mk-btns .btn{text-align:center;cursor:pointer;font:inherit;font-weight:600;color:var(--t)}.mk-btns .btn.p{color:#fff}
+.mk-warn{color:#fbbf24;font-size:13px;min-height:18px;margin-top:6px}
+.mk-stage{display:flex;flex-direction:column;gap:18px}
+.mk-cap{font-size:12px;letter-spacing:.1em;color:var(--m);margin:0 0 6px}
+details summary{cursor:pointer;color:var(--m);font-size:14px;margin-top:10px}
+@media (max-width:900px){.mk{grid-template-columns:1fr}.mk-panel{position:static}}
+"""
+
+# The previews are plain HTML drawn with CSS variables, so they change as you pick colours.
+MAKER_PREVIEWS = """<!--noswap--><div class="mk-stage" id="stage">
+<div><p class="mk-cap">PC APP</p>
+<div class="pv pc"><div class="pv-bg"></div><div class="pv-in">
+ <div class="pv-head"><span class="pv-logo"></span><b>SaveRelay</b><span class="pv-dim">Hub</span>
+  <span class="pv-tab on">Saves</span><span class="pv-tab">Play time</span><span class="pv-tab">Activity</span><span class="pv-pill"><i></i>Running</span></div>
+ <div class="pv-stats"><div><b>24</b><span>games backed up</span></div><div><b>3</b><span>devices</span></div><div><b>118</b><span>versions</span></div></div>
+ <div class="pv-list"><div class="pv-row sel"><span class="pv-tile a"></span><div><b>Super Kart Racing</b><span>v7 &middot; 2 h ago from Wii U</span></div><span class="pv-chip">Wii U</span></div>
+ <div class="pv-row"><span class="pv-tile b"></span><div><b>Hero Quest HD</b><span>v3 &middot; yesterday from Thor</span></div><span class="pv-chip">Wii U</span></div>
+ <div class="pv-row"><span class="pv-tile c"></span><div><b>Space Shooter 2</b><span>v1 &middot; 3 days ago from Xbox 360</span></div><span class="pv-chip">Xbox 360</span></div></div>
+ <div style="display:flex;gap:8px;margin-top:10px"><span class="pv-btn p">Update now</span><span class="pv-btn">History</span></div>
+</div></div></div>
+<div style="display:grid;grid-template-columns:1.6fr 1fr;gap:18px">
+<div><p class="mk-cap">WII U</p><div class="pv tv"><div class="pv-bg"></div><div class="pv-in">
+ <div class="pv-head"><span class="pv-logo"></span><b>SaveRelay</b><span class="pv-dim">for Wii U</span><span class="pv-pill"><i></i>Hub connected</span></div>
+ <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:10px">
+  <div class="pv-list"><div class="pv-row sel"><span class="pv-tile a"></span><div><b>Super Kart Racing</b><span>In sync</span></div></div>
+  <div class="pv-row"><span class="pv-tile b"></span><div><b>Hero Quest HD</b><span>Newer on hub</span></div></div>
+  <div class="pv-row"><span class="pv-tile c"></span><div><b>Puzzle Land</b><span>Not on hub</span></div></div></div>
+  <div class="pv-panel"><span class="pv-tile a big"></span><b>Super Kart Racing</b><span>Saved 2 h ago</span><span class="pv-btn p" style="margin-top:auto">A&nbsp; Sync</span></div>
+ </div></div></div></div>
+<div><p class="mk-cap">AYN THOR</p><div class="pv thor"><div class="pv-bg"></div><div class="pv-in">
+ <div class="pv-head"><span class="pv-logo"></span><b>SaveRelay</b></div>
+ <div class="pv-panel" style="min-height:70px"><span class="pv-tile a"></span><b>Super Kart Racing</b><span>v7 from Wii U</span></div>
+ <div class="pv-split"></div>
+ <div class="pv-list"><div class="pv-row sel"><span class="pv-tile a"></span><div><b>Super Kart</b><span>In sync</span></div></div>
+ <div class="pv-row"><span class="pv-tile b"></span><div><b>Hero Quest</b><span>Newer</span></div></div></div>
+ <div style="display:flex;gap:6px;margin-top:8px"><span class="pv-btn p">Play</span><span class="pv-btn">Upload</span></div>
+</div></div></div></div></div>
+<style>
+.pv{position:relative;overflow:hidden;border-radius:calc(var(--r) + 6px);background:var(--bg);color:var(--text);border:1px solid #ffffff14;
+  box-shadow:0 20px 50px #0007;font-size:13px}
+.pv.tv{aspect-ratio:16/9}.pv.thor{aspect-ratio:9/14}
+.pv-bg{position:absolute;inset:0;background:radial-gradient(500px 240px at 10% -10%,color-mix(in srgb,var(--accent) 22%,transparent),transparent 60%)}
+.pv-bg::before{content:"";position:absolute;inset:0;background-image:var(--pat);background-size:var(--patsize);background-position:var(--patpos)}
+.pv-in{position:relative;padding:16px;display:flex;flex-direction:column;gap:10px;height:100%;box-sizing:border-box}
+.pv-head{display:flex;align-items:center;gap:8px}.pv-head b{font-size:16px}
+.pv-logo{width:22px;height:22px;border-radius:calc(var(--r) * .5);background:linear-gradient(135deg,var(--accent),var(--accent2))}
+.pv-dim{color:var(--faint)}
+.pv-tab{padding:4px 10px;border-radius:99px;background:var(--surface);border:1px solid var(--border);color:var(--muted);font-size:12px}
+.pv-tab.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.pv-tab:first-of-type{margin-left:10px}
+.pv-pill{margin-left:auto;display:flex;gap:6px;align-items:center;background:var(--surface);border:1px solid var(--border);border-radius:99px;padding:4px 10px;font-size:12px}
+.pv-pill i{width:7px;height:7px;border-radius:50%;background:var(--accent2)}
+.pv-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.pv-stats div{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:10px}
+.pv-stats b{display:block;font-size:20px}.pv-stats span,.pv-row span,.pv-panel span{color:var(--muted);font-size:11px}
+.pv-list{display:flex;flex-direction:column;gap:6px}
+.pv-row{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:8px 10px}
+.pv-row div{flex:1;display:flex;flex-direction:column;min-width:0}.pv-row b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pv-row.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:var(--surface2)}
+.pv-tile{width:28px;height:28px;border-radius:calc(var(--r) * .6);flex:none}
+.pv-tile.a{background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 50%,#000))}
+.pv-tile.b{background:linear-gradient(135deg,var(--accent2),color-mix(in srgb,var(--accent2) 50%,#000))}
+.pv-tile.c{background:var(--surface2);border:1px solid var(--border)}
+.pv-tile.big{width:54px;height:54px}
+.pv-chip{margin-left:auto;font-size:11px;color:var(--accent2)!important;background:color-mix(in srgb,var(--accent2) 15%,transparent);padding:3px 8px;border-radius:99px}
+.pv-panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:12px;display:flex;flex-direction:column;gap:6px}
+.pv-btn{background:var(--surface2);border:1px solid var(--border);border-radius:calc(var(--r) * .8);padding:6px 12px;font-weight:600;font-size:12px;text-align:center}
+.pv-btn.p{background:var(--accent);border-color:var(--accent);color:#fff}
+.pv-split{height:2px;background:#000;margin:0 -16px;opacity:.6}
+</style><!--/noswap-->"""
+
+MAKER_JS = r"""
+const K=['bg','surface','surface2','border','text','muted','faint','accent','accent2'];
+const AUTO=['surface2','border','muted','faint'];
+let th=Object.assign({},START),touched=new Set(START.custom||[]);
+const $=s=>document.querySelector(s);
+const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const hex=a=>'#'+a.map(x=>Math.max(0,Math.min(255,Math.round(x))).toString(16).padStart(2,'0')).join('');
+const mix=(a,b,t)=>hex(rgb(a).map((x,i)=>x+(rgb(b)[i]-x)*t));
+const lum=h=>{const c=rgb(h).map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*c[0]+.7152*c[1]+.0722*c[2]};
+const contrast=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+function derive(){if(!touched.has('surface2'))th.surface2=mix(th.surface,th.text,.06);if(!touched.has('border'))th.border=mix(th.surface,th.text,.12);
+ if(!touched.has('muted'))th.muted=mix(th.text,th.bg,.42);if(!touched.has('faint'))th.faint=mix(th.text,th.bg,.65)}
+function pat(){const c=th.accent+(th.pattern==='stars'?'33':'1c'),p=th.pattern;
+ if(p==='dots')return[`radial-gradient(${c} 1.2px,transparent 1.8px)`,'22px 22px','0 0'];
+ if(p==='grid')return[`linear-gradient(${c} 1px,transparent 1px),linear-gradient(90deg,${c} 1px,transparent 1px)`,'34px 34px','0 0'];
+ if(p==='scanlines')return[`repeating-linear-gradient(0deg,${c} 0 1px,transparent 1px 4px)`,'auto','0 0'];
+ if(p==='diagonal')return[`repeating-linear-gradient(45deg,${c} 0 2px,transparent 2px 16px)`,'auto','0 0'];
+ if(p==='stars')return[`radial-gradient(${c} 1px,transparent 1.6px),radial-gradient(${c} 1.5px,transparent 2px),radial-gradient(${th.accent2}40 1px,transparent 1.6px)`,'90px 110px,170px 150px,230px 210px','0 0,40px 60px,120px 30px'];
+ return['none','auto','0 0']}
+function paint(){derive();const st=$('#stage');for(const k of K){st.style.setProperty('--'+k,th[k]);const i=$('#c-'+k);if(i&&i.value!==th[k])i.value=th[k]}
+ const [p,s,o]=pat();st.style.setProperty('--pat',p);st.style.setProperty('--patsize',s);st.style.setProperty('--patpos',o);
+ st.style.setProperty('--r',{sharp:'4px',normal:'12px',round:'20px'}[th.corners]);
+ for(const b of document.querySelectorAll('.mk-opt'))b.classList.toggle('on',th[b.dataset.k]===b.dataset.v);
+ const w=[];if(contrast(th.text,th.surface)<4.5)w.push('Text may be hard to read on the cards.');
+ if(contrast(th.accent,'#ffffff')<2.2)w.push('White text on the accent colour may be hard to read.');$('#warn').textContent=w.join(' ');
+ $('#code').value=code()}
+function ascii(s,n){return(s||'').replace(/[^\x20-\x7e]/g,'').trim().slice(0,n)}
+const PATS=['none','dots','grid','scanlines','stars','diagonal'],CORN=['sharp','normal','round'];
+function code(){th.name=ascii($('#name').value,24)||'My theme';th.author=ascii($('#author').value,20)||'someone';
+ let b='';for(const k of K)for(const v of rgb(th[k]))b+=String.fromCharCode(v);
+ b+=String.fromCharCode(PATS.indexOf(th.pattern)*3+CORN.indexOf(th.corners))+th.name+'\0'+th.author;
+ return 'SR1-'+btoa(b).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
+for(const k of K){const i=$('#c-'+k);if(i)i.oninput=()=>{th[k]=i.value;if(AUTO.includes(k))touched.add(k);paint()}}
+for(const b of document.querySelectorAll('.mk-opt'))b.onclick=()=>{th[b.dataset.k]=b.dataset.v;paint()};
+$('#name').oninput=paint;$('#author').oninput=paint;
+$('#reset').onclick=()=>{touched.clear();paint()};
+const A=['Neon','Cosmic','Velvet','Midnight','Pixel','Turbo','Frosty','Lava','Lunar','Electric','Retro','Hyper','Dusty','Candy','Shadow','Golden','Arctic','Jungle'];
+const B=['Arcade','Drive','Lagoon','Circuit','Dream','Garden','Orbit','Rush','Haze','Glow','Station','Valley','Wave','Night','Fizz','Comet','Bay','Byte'];
+const hsl=(h,s,l)=>{s/=100;l/=100;const f=n=>{const k=(n+h/30)%12,a=s*Math.min(l,1-l);return l-a*Math.max(-1,Math.min(k-3,9-k,1))};return hex([f(0),f(8),f(4)].map(x=>x*255))};
+$('#surprise').onclick=()=>{const r=n=>Math.floor(Math.random()*n),h=r(360),h2=(h+60+r(240))%360,light=Math.random()<.15;
+ Object.assign(th,light?{bg:hsl(h,30,94),surface:hsl(h,40,99),text:hsl(h,25,12)}:{bg:hsl(h,35,4+r(4)),surface:hsl(h,30,9+r(4)),text:hsl(h,30,94)});
+ th.accent=hsl(h2,75+r(25),light?45:55+r(12));th.accent2=hsl((h2+90+r(180))%360,70+r(30),light?40:58+r(10));
+ th.pattern=['none','dots','grid','scanlines','stars','diagonal'][r(6)];th.corners=['sharp','normal','round'][r(3)];
+ touched.clear();$('#name').value=A[r(A.length)]+' '+B[r(B.length)];paint()};
+$('#copy').onclick=e=>{navigator.clipboard.writeText(code());e.target.textContent='Copied!';setTimeout(()=>e.target.textContent='Copy theme code',1500)};
+$('#submit').onclick=()=>{const c=code();window.open(SUBMIT+'&title='+encodeURIComponent('Theme: '+th.name)+'&code='+encodeURIComponent(c),'_blank')};
+for(const f of document.querySelectorAll('form.mk-send'))f.onsubmit=()=>{f.querySelector('input[name=code]').value=code()};
+paint();
+"""
+
+
+def render_theme_maker(addr, start=None):
+    t = start or DEFAULT_THEME
+    data = dict(t)
+    labels = [("bg", "Background"), ("surface", "Cards"), ("accent", "Accent"), ("accent2", "Second accent"), ("text", "Text")]
+    adv = [("surface2", "Selected card"), ("border", "Borders"), ("muted", "Soft text"), ("faint", "Faint text")]
+    row = lambda k, l: f'<div class="mk-row"><label for="c-{k}">{l}</label><input type="color" id="c-{k}" value="{t[k]}"></div>'
+    opts = lambda key, vals: '<div class="mk-opts">' + "".join(
+        f'<button type="button" class="mk-opt" data-k="{key}" data-v="{v}">{v.capitalize()}</button>' for v in vals) + "</div>"
+    submit = f"https://github.com/{UPDATE_REPO}/issues/new?template=theme.yml"
+    panel = (f'<div class="mk-panel"><h3>NAME</h3><input class="mk-in" id="name" maxlength="24" value="{html.escape(t["name"] if start else "")}" placeholder="My awesome theme">'
+             f'<input class="mk-in" id="author" maxlength="20" value="{html.escape(t["author"] if start else "")}" placeholder="Your name">'
+             f'<h3>COLOURS</h3>{"".join(row(k, l) for k, l in labels)}'
+             f'<details><summary>More colours</summary>{"".join(row(k, l) for k, l in adv)}'
+             f'<button type="button" class="mk-opt" id="reset" style="margin-top:6px">Work these out for me</button></details>'
+             f'<h3>BACKGROUND PATTERN</h3>{opts("pattern", THEME_PATTERNS)}'
+             f'<h3>CORNERS</h3>{opts("corners", THEME_CORNERS)}<div class="mk-warn" id="warn"></div>'
+             f'<div class="mk-btns"><button type="button" class="btn" id="surprise" style="font-size:16px">&#127922; Surprise me</button>'
+             f'<form class="mk-send" method="post" action="/themes/save"><input type="hidden" name="code"><button class="btn p" style="width:100%">Save to my themes</button></form>'
+             f'<form class="mk-send" method="post" action="/themes/use"><input type="hidden" name="code"><button class="btn" style="width:100%">Use on this PC</button></form>'
+             f'<button type="button" class="btn" id="copy">Copy theme code</button>'
+             f'<button type="button" class="btn" id="submit">Submit to the gallery</button>'
+             f'<input class="mk-in" id="code" readonly style="font-size:12px;color:var(--m)" onclick="this.select()"></div></div>')
+    head = ('<div style="margin:6px 0 18px"><h2 style="font-size:30px;margin:0">Make a theme</h2>'
+            '<p class="meta" style="margin:6px 0 0">Pick colours, a pattern and corners, and watch SaveRelay change. '
+            'Then save it, use it, or share it with everyone.</p></div>')
+    body = (f"<style>{MAKER_CSS}</style>{head}<div class='mk'>{panel}<div>{MAKER_PREVIEWS}</div></div>"
+            f"<!--noswap--><script>const START={json.dumps(data)};const SUBMIT={json.dumps(submit)};{MAKER_JS}</script><!--/noswap-->")
+    return page("Make a theme - SaveRelay Hub", body, addr)
+
+
 def themes_text():
     """Every theme for the consoles: one tab-separated line each.
        T  source  name  author  bg surface surface2 border text muted faint accent accent2  pattern  corners"""
