@@ -470,6 +470,7 @@ static void backdrop_rows(Canvas *c, int y0, int y1) {
     for (int y = y0; y < y1; y++) {
         float t = (float)y / UI_H;
         float k = 0.30f * (1 - t) * (1 - t);         // strength: strongest at the top
+        if (C_BG == 0) k = 0;                        // true black (OLED) themes: no coloured glow
         uint32_t col = 0;
         for (int ch = 0; ch < 3; ch++) {
             int v = (int)(base[ch] + (M.bg[ch] * 0.55f - base[ch]) * k);
