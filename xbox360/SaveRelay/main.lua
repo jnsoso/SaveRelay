@@ -119,7 +119,22 @@ local function stamp()
   return tostring(math.random(100000, 999999))
 end
 
+-- SaveRelay keeps its own short log in its folder (log.txt), so problems are easy to find:
+-- grab it over FTP from ...\Scripts\Utility\SaveRelay\log.txt. Only the newest 300 lines are kept.
+local function log(msg)
+  if base == "" then return end
+  local ok, old = pcall(FileSystem.ReadFile, base .. "log.txt")
+  local keep = {}
+  if ok and type(old) == "string" then
+    for l in old:gmatch("[^\n]+") do table.insert(keep, l) end
+  end
+  while #keep >= 300 do table.remove(keep, 1) end
+  table.insert(keep, stamp() .. "  " .. tostring(msg))
+  pcall(FileSystem.WriteFile, base .. "log.txt", table.concat(keep, "\n") .. "\n")
+end
+
 local function notify(msg, kind)
+  log(msg)
   pcall(Script.ShowNotification, msg, kind or 0)
 end
 
@@ -384,9 +399,10 @@ local function game_menu(game, xuid, hubinfo, now)
   elseif a == "down" then download(game, xuid, hubinfo) end
 end
 
-function main()
+local function run()
   base = Script.GetBasePath()
   load_config()
+  log("SaveRelay " .. APP_VERSION .. " started")
 
   if cfg.server == "" then
     msgbox("Welcome to SaveRelay",
@@ -469,5 +485,17 @@ function main()
         game_menu(pick, xuid, hub[pick.title], now)
       end
     end
+  end
+end
+
+-- Aurora runs main(). Any crash is written to log.txt and shown as a readable message
+-- instead of Aurora's "a script error has occurred".
+function main()
+  local ok, err = xpcall(run, function(e) return tostring(e) end)
+  if not ok then
+    log("ERROR " .. err)
+    pcall(Script.ShowMessageBox, scriptTitle, "Something went wrong:\n\n" .. err ..
+      "\n\nThe details are saved in SaveRelay's log.txt.", "OK")
+    if SAVERELAY_RAISE then error(err) end   -- the tests want to see crashes
   end
 end
