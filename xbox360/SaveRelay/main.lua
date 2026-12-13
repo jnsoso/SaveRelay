@@ -14,7 +14,7 @@
 ]]
 
 scriptTitle = "SaveRelay"
-scriptAuthor = "SaveRelay contributors"
+scriptAuthor = "jnsoso"
 scriptVersion = 1
 scriptDescription = "Sync your saves with the SaveRelay Hub (Wii U, Xbox 360, Android and more)"
 scriptIcon = "icon.png"
