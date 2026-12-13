@@ -1552,6 +1552,8 @@ def _t(name, author, colours, pattern="none", corners="normal"):
 
 BUILTIN_THEMES = [
     _t("SaveRelay", "SaveRelay", "07080a 101216 181b21 22262e f2f4f8 8a919e 525865 5b8cff 34d399"),
+    # true black, so OLED screens switch those pixels off: deep, sharp, and easy on the battery
+    _t("OLED Black", "SaveRelay", "000000 0a0a0a 141414 1c1c1c f5f5f7 8e8e93 48484a 7aa7ff 4ade80"),
     _t("Midnight Arcade", "SaveRelay", "0b0618 150d2b 1e1440 2e2158 f5f0ff a99bd1 6b5f8f ff4fd8 4fe3ff", "grid"),
     _t("Retro Terminal", "SaveRelay", "030a05 07140b 0c1f12 143a20 b6ffc8 5fbf7a 357a48 39ff6a a8ff3e", "scanlines", "sharp"),
     _t("Deep Ocean", "SaveRelay", "03101a 06192a 0a2338 123450 e8f6ff 8cb3cc 4f7287 2ec4ff 5effc4", "dots", "round"),
