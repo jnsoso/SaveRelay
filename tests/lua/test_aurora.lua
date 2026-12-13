@@ -75,8 +75,8 @@ Script = {
 }
 Aurora = {
   GetIPAddress = function() return "10.0.0.20" end,
-  GetDate = function() return { Year = 2023, Month = 11, Day = 15 } end,
-  GetTime = function() return { Hour = 1, Minute = 0, Second = 0 } end,
+  GetDate = function() return { Year = 2023.0, Month = 11.0, Day = 15.0 } end,
+  GetTime = function() return { Hour = 1.0, Minute = 0.0, Second = 0.0 } end,
 }
 -- Like Aurora: user slots are 1 to 4, anything else is an error.
 local function slot(i) if type(i) ~= "number" or i < 1 or i > 4 then error("user index out of range, expected unsigned between 1 and 4") end end
@@ -84,7 +84,8 @@ Profile = {
   GetXUID = function(i) slot(i); return i == 1 and "E0000ABCDEF12345" or "0000000000000000" end,
   GetGamerTag = function(i) slot(i); return i == 1 and "Player" or "" end,
 }
-Sql = { ExecuteFetchRows = function() return { { TitleId = 1297287142, TitleName = "Halo 3" }, { TitleId = 1096157379, TitleName = "Another Game" } } end }
+-- Like Aurora: numbers come back as decimals, not whole numbers.
+Sql = { ExecuteFetchRows = function() return { { TitleId = 1297287142.0, TitleName = "Halo 3" }, { TitleId = 1096157379.0, TitleName = "Another Game" } } end }
 
 dofile(script_path)
 
