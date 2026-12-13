@@ -25,7 +25,7 @@ object Themes {
 
     val BUILTIN = listOf(
         t("SaveRelay", "07080a 101216 181b21 22262e f2f4f8 8a919e 525865 5b8cff 34d399"),
-        t("OLED Black", "000000 0a0a0a 141414 1c1c1c f5f5f7 8e8e93 48484a 7aa7ff 4ade80"),
+        t("OLED", "000000 0a0a0a 141414 1c1c1c f5f5f7 8e8e93 48484a 7aa7ff 4ade80"),
         t("Midnight Arcade", "0b0618 150d2b 1e1440 2e2158 f5f0ff a99bd1 6b5f8f ff4fd8 4fe3ff", "grid"),
         t("Retro Terminal", "030a05 07140b 0c1f12 143a20 b6ffc8 5fbf7a 357a48 39ff6a a8ff3e", "scanlines", "sharp"),
         t("Deep Ocean", "03101a 06192a 0a2338 123450 e8f6ff 8cb3cc 4f7287 2ec4ff 5effc4", "dots", "round"),
