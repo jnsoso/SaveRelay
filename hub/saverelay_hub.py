@@ -862,12 +862,16 @@ def ago(t):
 
 
 def page(title, body, addr):
+    return theme_page(_page(title, body, addr), pc_theme())
+
+
+def _page(title, body, addr):
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect width='26' height='26' rx='7' fill='%235b8cff'/%3E%3Cpath d='M5 9h15l-4-4M21 17H6l4 4' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>{CSS}</style></head><body><div class="wrap">
 <header><div class="logo">{LOGO_SVG}</div><h1>SaveRelay <span class="sub">Hub</span></h1>
-<nav style="display:flex;gap:6px;margin-left:18px"><a class="tab" href="/">Saves</a><a class="tab" href="/stats">Play time</a><a class="tab" href="/activity">Activity</a><a class="tab" href="/whats-new">What's new</a></nav>
+<nav style="display:flex;gap:6px;margin-left:18px"><a class="tab" href="/">Saves</a><a class="tab" href="/stats">Play time</a><a class="tab" href="/activity">Activity</a><a class="tab" href="/themes">Themes</a><a class="tab" href="/whats-new">What's new</a></nav>
 <div class="pill"><span class="dot"></span>Running at {html.escape(addr)}</div></header>
 {body}<p class="meta" style="margin-top:40px;text-align:center">SaveRelay Hub {HUB_VERSION} &middot; <a href="https://github.com/{UPDATE_REPO}/issues/new?template=bug_report.yml&amp;device=PC%20app&amp;version={HUB_VERSION}" target="_blank" rel="noopener" style="text-decoration:underline">Report a problem</a></p></div></body></html>"""
 
@@ -1754,6 +1758,70 @@ def theme_preview_html(t, h=150):
             f'<div style="position:relative;display:flex;flex-direction:column;gap:5px">{rows}</div></div><!--/noswap-->')
 
 
+THEMES_CSS = """
+.th-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
+.th-card{background:var(--s1);border:1px solid var(--b);border-radius:18px;padding:12px;display:flex;flex-direction:column;gap:10px;
+  animation:rise .45s var(--ease) both;transition:transform .18s var(--ease),border-color .18s}
+.th-card:hover{transform:translateY(-2px);border-color:#5b8cff66}
+.th-card.on{border-color:#5b8cff;box-shadow:0 0 0 2px #5b8cff55}
+.th-name{font-weight:700;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.th-by{color:var(--m);font-size:13px}
+.th-acts{display:flex;gap:8px;flex-wrap:wrap}
+.th-acts form{margin:0}
+.th-sec{font-size:20px;margin:34px 0 6px}
+.th-sub{color:var(--m);margin:0 0 14px}
+.th-hero{display:flex;gap:18px;align-items:center;flex-wrap:wrap;background:linear-gradient(120deg,#5b8cff33,#34d39922 60%,transparent);
+  border:1px solid var(--b);border-radius:22px;padding:24px;margin-bottom:10px}
+.th-hero h2{margin:0;font-size:30px}.th-hero p{margin:6px 0 0;color:var(--m)}
+.th-import{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}
+.th-import input{background:var(--s2);border:1px solid var(--b);border-radius:12px;padding:10px 13px;color:var(--t);font:inherit;width:260px}
+.th-badge{font-size:11px;font-weight:700;letter-spacing:.06em;padding:3px 8px;border-radius:99px;background:#34d39926;color:#34d399}
+button.btn{color:var(--t);font:inherit;font-weight:600;font-size:14px}button.btn.p{color:#fff}
+.th-note{background:var(--s1);border:1px solid var(--b);border-radius:14px;padding:12px 16px;margin:0 0 16px}
+"""
+
+
+def render_themes(addr, notice=""):
+    cur = pc_theme()
+    sections = {"builtin": [], "gallery": [], "mine": []}
+    for src, t in all_themes():
+        code = theme_code(t)
+        on = t == cur
+        acts = (f'<form method="post" action="/themes/use"><input type="hidden" name="code" value="{code}">'
+                f'<button class="btn{" p" if not on else ""}" style="cursor:pointer">{"In use" if on else "Use on this PC"}</button></form>'
+                f'<a class="btn" href="/themes/make?code={code}">Remix</a>'
+                f'<button class="btn" style="cursor:pointer" onclick="navigator.clipboard.writeText(\'{code}\');this.textContent=\'Copied!\'">Copy code</button>')
+        if src == "mine":
+            acts += (f'<form method="post" action="/themes/delete" onsubmit="return confirm(\'Delete this theme?\')">'
+                     f'<input type="hidden" name="name" value="{html.escape(t["name"])}"><button class="btn" style="cursor:pointer">Delete</button></form>')
+        sections[src].append(
+            f'<div class="th-card{" on" if on else ""}">{theme_preview_html(t)}<div><div class="th-name">{html.escape(t["name"])}'
+            f'{"<span class=th-badge>IN USE</span>" if on else ""}</div><div class="th-by">by {html.escape(t["author"])}</div></div>'
+            f'<div class="th-acts">{acts}</div></div>')
+    hero = ('<div class="th-hero"><div><h2>Themes</h2><p>Give SaveRelay your own look. Each device picks its own theme: '
+            'this page sets the PC app, and the Wii U and Thor have their own Themes screens.</p></div>'
+            '<a class="btn p" href="/themes/make" style="font-size:16px;padding:12px 20px">Make your own</a>'
+            '<form class="th-import" method="post" action="/themes/save"><input name="code" placeholder="Paste a theme code (SR1-...)" required>'
+            '<button class="btn" style="cursor:pointer">Add</button></form></div>')
+    note = f'<div class="th-note">{html.escape(notice)}</div>' if notice else ""
+    gal = "".join(sections["gallery"]) or ('<div class="empty" style="grid-column:1/-1">No community themes yet. '
+                                           'Make one and press "Submit to gallery" to be the first!</div>')
+    mine = "".join(sections["mine"]) or ('<div class="empty" style="grid-column:1/-1">Themes you make or paste in show up here, '
+                                         'and on your Wii U and Thor too.</div>')
+    body = (f"<style>{THEMES_CSS}</style>{hero}{note}"
+            f'<h2 class="th-sec" id="mine">My themes</h2><p class="th-sub">Made by you, or pasted in from a code.</p><div class="th-grid">{mine}</div>'
+            f'<h2 class="th-sec">Community gallery</h2><p class="th-sub">Shared by SaveRelay players.</p><div class="th-grid">{gal}</div>'
+            f'<h2 class="th-sec">Built in</h2><p class="th-sub">Comes with SaveRelay.</p><div class="th-grid">{"".join(sections["builtin"])}</div>')
+    return page("Themes - SaveRelay Hub", body, addr)
+
+
+def themes_text():
+    """Every theme for the consoles: one tab-separated line each.
+       T  source  name  author  bg surface surface2 border text muted faint accent accent2  pattern  corners"""
+    return "".join("\t".join(["T", src, t["name"], t["author"]] + [t[k].lstrip("#") for k in THEME_KEYS] +
+                             [t["pattern"], t["corners"]]) + "\n" for src, t in all_themes())
+
+
 # ============================================================ activity log
 # Everything that happens, from every device: uploads, downloads, restores, updates and
 # problems. Kept in saverelay_data/activity.jsonl (the newest 1000 events).
@@ -1953,6 +2021,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, render_whats_new(self.addr), "text/html; charset=utf-8")
         if p == ["activity"]:
             return self.send(200, render_activity(self.addr), "text/html; charset=utf-8")
+        if p == ["themes"]:
+            return self.send(200, render_themes(self.addr), "text/html; charset=utf-8")
+        if p == ["themes", "make"]:
+            try:
+                start = parse_theme_code(qv("code")) if qv("code") else None
+            except ValueError:
+                start = None
+            return self.send(200, render_theme_maker(self.addr, start), "text/html; charset=utf-8")
         if p[0] == "game" and len(p) == 3 and self.ids_ok(p[1], p[2]):
             return self.send(200, render_game(p[1], p[2], self.addr), "text/html; charset=utf-8")
         if p[0] == "x360" and len(p) == 3 and self.ids_ok("x360", p[1]) and p[2].isdigit():
@@ -1994,6 +2070,10 @@ class Handler(BaseHTTPRequestHandler):
             log_event(qv("kind") if qv("kind") in ("download", "error", "info") else "info", qv("text")[:200],
                       qv("device")[:40], plat, game, gname)
             return self.send(200, "OK\n")
+
+        # every theme a console can pick (see themes_text)
+        if p == ["themes"]:
+            return self.send(200, themes_text())
 
         # What's new, for the consoles:  /api/whats-new?limit=6  (see whats_new_text)
         if p == ["whats-new"]:
@@ -2357,6 +2437,26 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 log_event("error", f"Hub update failed: {e}")
                 return self.err(500, f"update failed: {e}")
+        if p in (["themes", "use"], ["themes", "save"], ["themes", "delete"]):
+            form = parse_qs((self.read_body(8192) or b"").decode("utf-8", "ignore"))
+            code = form.get("code", [""])[0]
+            notice = ""
+            try:
+                if p[1] == "delete":
+                    delete_my_theme(form.get("name", [""])[0])
+                    notice = "Theme deleted."
+                else:
+                    t = parse_theme_code(code) if code != "default" else DEFAULT_THEME
+                    if p[1] == "use":
+                        CONFIG["pc_theme"] = t
+                        save_config()
+                        notice = f"The PC app now uses {t['name']}."
+                    else:
+                        save_my_theme(t)
+                        notice = f"Saved {t['name']} to your themes. Your Wii U and Thor can pick it too."
+            except ValueError as e:
+                notice = str(e)
+            return self.send(200, render_themes(self.addr, notice), "text/html; charset=utf-8")
         if p == ["settings"]:
             length = min(int(self.headers.get("Content-Length", "0") or 0), 8192)
             form = parse_qs(self.rfile.read(length).decode("utf-8", "ignore"))
