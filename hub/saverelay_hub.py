@@ -867,7 +867,7 @@ def page(title, body, addr):
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect width='26' height='26' rx='7' fill='%235b8cff'/%3E%3Cpath d='M5 9h15l-4-4M21 17H6l4 4' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>{CSS}</style></head><body><div class="wrap">
 <header><div class="logo">{LOGO_SVG}</div><h1>SaveRelay <span class="sub">Hub</span></h1>
-<nav style="display:flex;gap:6px;margin-left:18px"><a class="tab" href="/">Saves</a><a class="tab" href="/stats">Play time</a><a class="tab" href="/whats-new">What's new</a></nav>
+<nav style="display:flex;gap:6px;margin-left:18px"><a class="tab" href="/">Saves</a><a class="tab" href="/stats">Play time</a><a class="tab" href="/activity">Activity</a><a class="tab" href="/whats-new">What's new</a></nav>
 <div class="pill"><span class="dot"></span>Running at {html.escape(addr)}</div></header>
 {body}<p class="meta" style="margin-top:40px;text-align:center">SaveRelay Hub {HUB_VERSION} &middot; <a href="https://github.com/{UPDATE_REPO}/issues/new?template=bug_report.yml&amp;device=PC%20app&amp;version={HUB_VERSION}" target="_blank" rel="noopener" style="text-decoration:underline">Report a problem</a></p></div></body></html>"""
 
@@ -1527,6 +1527,154 @@ def render_stats(addr):
     return page("Play time - SaveRelay Hub", body, addr)
 
 
+# ============================================================ activity log
+# Everything that happens, from every device: uploads, downloads, restores, updates and
+# problems. Kept in saverelay_data/activity.jsonl (the newest 1000 events).
+
+ACTIVITY_KEEP = 1000
+activity_lock = threading.Lock()
+# kind -> (colour, icon, label for the filter chips)
+ACTIVITY_KINDS = {
+    "upload": ("#5b8cff", "&#8593;", "Uploads"),
+    "download": ("#34d399", "&#8595;", "Downloads"),
+    "send": ("#a78bfa", "&#10148;", "Sent"),
+    "update": ("#22d3ee", "&#10227;", "Updates"),
+    "conflict": ("#fbbf24", "!", "Problems"),
+    "error": ("#f87171", "&#10005;", "Problems"),
+    "info": ("#8a919e", "&#8226;", "Other"),
+}
+
+
+def activity_path():
+    return os.path.join(DATA_DIR, "activity.jsonl")
+
+
+def game_title(platform, game):
+    try:
+        return load_meta(platform, game).get("name") or game
+    except Exception:
+        return game
+
+
+def log_event(kind, text, device="", platform="", game="", gname=""):
+    """Add one line to the activity log. Never lets a logging problem break the request.
+    gname: the game's name inside text, shown in bold."""
+    try:
+        e = {"t": int(time.time()), "kind": kind if kind in ACTIVITY_KINDS else "info", "text": str(text)[:300],
+             "device": device or "", "platform": platform or "", "game": game or "", "gname": gname or ""}
+        with activity_lock:
+            os.makedirs(DATA_DIR, exist_ok=True)
+            with open(activity_path(), "a", encoding="utf-8") as f:
+                f.write(json.dumps(e) + "\n")
+            # trim now and then, not on every write
+            if os.path.getsize(activity_path()) > 400 * 1024:
+                with open(activity_path(), encoding="utf-8") as f:
+                    lines = f.readlines()[-ACTIVITY_KEEP:]
+                with open(activity_path(), "w", encoding="utf-8") as f:
+                    f.writelines(lines)
+    except Exception:
+        pass
+
+
+def load_activity(limit=ACTIVITY_KEEP):
+    out = []
+    try:
+        with open(activity_path(), encoding="utf-8") as f:
+            for line in f.readlines()[-limit:]:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    return out[::-1]   # newest first
+
+
+ACTIVITY_CSS = """
+.ac-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:4px 0 18px}
+.ac-chip{background:var(--s1);border:1px solid var(--b);color:var(--m);border-radius:999px;padding:7px 14px;font:inherit;font-size:13px;cursor:pointer}
+.ac-chip.on{background:#5b8cff;border-color:#5b8cff;color:#fff}
+.ac-search{margin-left:auto;background:var(--s2);border:1px solid var(--b);border-radius:12px;padding:9px 13px;color:var(--t);font:inherit;width:240px}
+.ac-day{font-size:12px;letter-spacing:.1em;color:var(--m);margin:22px 0 8px;font-weight:600}
+.ac-row{display:flex;gap:14px;align-items:center;padding:12px 16px;background:var(--s1);border:1px solid var(--b);border-radius:14px;margin-bottom:8px}
+.ac-ic{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;flex:none;
+  color:var(--c);background:color-mix(in srgb,var(--c) 16%,transparent)}
+.ac-row .tx{flex:1;min-width:0}
+.ac-row .mt{color:var(--m);font-size:13px;margin-top:2px}
+.ac-tm{color:var(--m);font-size:13px;white-space:nowrap}
+.ac-row.err{border-color:color-mix(in srgb,#f87171 45%,var(--b))}
+.ac-empty{color:var(--m);text-align:center;padding:40px}
+@media (max-width:700px){.ac-search{width:100%;margin-left:0}}
+"""
+
+ACTIVITY_JS = """(()=>{let dev='all',kind='all';const s=document.getElementById('acs');
+function apply(){const q=s.value.trim().toLowerCase();let any=false;
+for(const d of document.querySelectorAll('.ac-dayblock')){let n=0;for(const r of d.querySelectorAll('.ac-row')){
+const ok=(dev==='all'||r.dataset.dev===dev)&&(kind==='all'||r.dataset.k===kind)&&(!q||r.textContent.toLowerCase().includes(q));
+r.style.display=ok?'':'none';if(ok)n++}d.style.display=n?'':'none';if(n)any=true}
+document.getElementById('ace').style.display=any?'none':'block'}
+for(const c of document.querySelectorAll('.ac-chip'))c.onclick=()=>{const g=c.dataset.g;
+for(const x of document.querySelectorAll('.ac-chip[data-g="'+g+'"]'))x.classList.toggle('on',x===c);
+if(g==='dev')dev=c.dataset.v;else kind=c.dataset.v;apply()};s.oninput=apply;
+let last=null;setInterval(async()=>{if(document.activeElement===s)return;try{const t=await (await fetch('/api/activity-count',{cache:'no-store'})).text();
+if(last!==null&&t!==last)location.reload();last=t}catch(e){}},15000)})()"""
+
+
+def render_activity(addr):
+    events = load_activity()
+    devs = load_devices()
+    by_day, order = {}, []
+    today = time.strftime("%Y-%m-%d")
+    yesterday = time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))
+    for e in events:
+        day = time.strftime("%Y-%m-%d", time.localtime(e["t"]))
+        if day not in by_day:
+            by_day[day] = []
+            order.append(day)
+        by_day[day].append(e)
+    blocks = []
+    for day in order:
+        label = "TODAY" if day == today else "YESTERDAY" if day == yesterday else \
+            time.strftime("%A %d %B", time.strptime(day, "%Y-%m-%d")).upper()
+        rows = []
+        for e in by_day[day]:
+            col, icon, _ = ACTIVITY_KINDS.get(e["kind"], ACTIVITY_KINDS["info"])
+            group = "problem" if e["kind"] in ("error", "conflict") else e["kind"]
+            who = device_label(e["device"], devs) if e["device"] else "Hub"
+            plat = PLATFORMS.get(e["platform"], (e["platform"],))[0] if e.get("platform") else ""
+            when = time.strftime("%I:%M %p", time.localtime(e["t"])).lstrip("0")
+            text = html.escape(e["text"])
+            for name in {e.get("gname", "")} - {""}:
+                text = text.replace(html.escape(name), f"<b>{html.escape(name)}</b>")
+            rows.append(f'<div class="ac-row{" err" if group == "problem" else ""}" data-dev="{html.escape(e["device"] or "hub")}" '
+                        f'data-k="{group}" style="--c:{col}"><div class="ac-ic">{icon}</div><div class="tx"><div>{text}</div>'
+                        f'<div class="mt">{html.escape(who)}{(" &middot; " + html.escape(plat)) if plat and plat != who else ""}</div></div>'
+                        f'<div class="ac-tm">{when}</div></div>')
+        blocks.append(f'<div class="ac-dayblock"><div class="ac-day">{label}</div>{"".join(rows)}</div>')
+    seen = []
+    for e in events:
+        d = e["device"] or "hub"
+        if d not in seen:
+            seen.append(d)
+    dev_chips = '<button class="ac-chip on" data-g="dev" data-v="all">All devices</button>' + "".join(
+        f'<button class="ac-chip" data-g="dev" data-v="{html.escape(d)}">{html.escape(device_label(d, devs) if d != "hub" else "Hub")}</button>'
+        for d in seen)
+    kinds = [("all", "Everything"), ("upload", "Uploads"), ("download", "Downloads"), ("send", "Sent"),
+             ("update", "Updates"), ("problem", "Problems")]
+    kind_chips = "".join(f'<button class="ac-chip{" on" if k == "all" else ""}" data-g="kind" data-v="{k}">{l}</button>' for k, l in kinds)
+    problems = sum(1 for e in events if e["kind"] in ("error", "conflict") and time.time() - e["t"] < 7 * 86400)
+    head = ('<div class="wn-head" style="display:flex;justify-content:space-between;align-items:flex-end;gap:20px;flex-wrap:wrap;margin:6px 0 14px">'
+            '<div><h2 style="font-size:30px;margin:0">Activity</h2><p class="meta" style="margin:6px 0 0">Everything your devices did with '
+            f'SaveRelay, newest first.{f" <b style=color:#f87171>{problems} problem" + ("s" if problems != 1 else "") + " this week.</b>" if problems else ""}</p></div>'
+            '<input class="ac-search" id="acs" placeholder="Search the activity..." autocomplete="off"></div>')
+    body = (f"<style>{ACTIVITY_CSS}</style>{head}<div class='ac-bar'>{kind_chips}</div><div class='ac-bar'>{dev_chips}</div>"
+            + ("".join(blocks) if blocks else "")
+            + f'<div class="ac-empty" id="ace" style="display:{"none" if blocks else "block"}">'
+            + ("Nothing matches." if blocks else "Nothing yet. Uploads, downloads and problems from all your devices show up here.")
+            + f"</div><script>{ACTIVITY_JS}</script>")
+    return page("Activity - SaveRelay Hub", body, addr)
+
+
 # ============================================================ HTTP
 
 class Handler(BaseHTTPRequestHandler):
@@ -1576,6 +1724,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, render_stats(self.addr), "text/html; charset=utf-8")
         if p == ["whats-new"]:
             return self.send(200, render_whats_new(self.addr), "text/html; charset=utf-8")
+        if p == ["activity"]:
+            return self.send(200, render_activity(self.addr), "text/html; charset=utf-8")
         if p[0] == "game" and len(p) == 3 and self.ids_ok(p[1], p[2]):
             return self.send(200, render_game(p[1], p[2], self.addr), "text/html; charset=utf-8")
         if p[0] == "x360" and len(p) == 3 and self.ids_ok("x360", p[1]) and p[2].isdigit():
@@ -1599,6 +1749,24 @@ class Handler(BaseHTTPRequestHandler):
 
         if p == ["ping"]:
             return self.send(200, f"SAVERELAY {API_VERSION}\n")
+
+        # the Activity page asks this to know when to refresh
+        if p == ["activity-count"]:
+            try:
+                return self.send(200, str(os.path.getsize(activity_path())))
+            except OSError:
+                return self.send(200, "0")
+
+        # a device reports something that happened on its side (e.g. "Restored Halo 3"):
+        #   /api/log?device=..&kind=download|error|info&text=..&platform=..&game=..
+        if p == ["log"]:
+            plat, game = qv("platform"), qv("game")
+            if (plat and not ID_RE.match(plat)) or (game and not ID_RE.match(game)):
+                return self.err(400, "bad id")
+            gname = game_title(plat, game) if plat and game else ""
+            log_event(qv("kind") if qv("kind") in ("download", "error", "info") else "info", qv("text")[:200],
+                      qv("device")[:40], plat, game, gname)
+            return self.send(200, "OK\n")
 
         # What's new, for the consoles:  /api/whats-new?limit=6  (see whats_new_text)
         if p == ["whats-new"]:
@@ -1627,12 +1795,16 @@ class Handler(BaseHTTPRequestHandler):
 
         # the update file itself, fetched from GitHub by the hub
         if len(p) == 2 and p[0] == "update" and p[1] in UPDATE_TARGETS:
+            names = {"wiiu": "Wii U app", "wiiu-plugin": "Wii U auto-backup plugin", "android": "Android app",
+                     "x360": "Xbox 360 script", "hub": "hub", "pc": "PC app"}
             try:
                 data = update_file(p[1])
             except Exception as e:
+                log_event("error", f"Couldn't download the {names.get(p[1], p[1])} update: {e}", qv("device"))
                 return self.err(502, f"couldn't download the update: {e}")
             if not data:
                 return self.err(404, "no update file in the latest release")
+            log_event("update", f"Sent SaveRelay {UPDATE['version']} to the {names.get(p[1], p[1])}", qv("device"))
             return self.send(200, data, "application/octet-stream")
         if p == ["games"]:
             return self.send(200, json.dumps(all_games()), "application/json")
@@ -1754,6 +1926,9 @@ class Handler(BaseHTTPRequestHandler):
         # "I installed it" - clears the Sent to you flag
         if len(p) == 4 and p[0] == "ack" and self.ids_ok(p[1], p[2], p[3]):
             clear_inbox(p[1], p[2], p[3])
+            if p[1] == "x360":      # the Aurora script calls this once a save is written
+                gn = game_title(p[1], p[2])
+                log_event("download", f"Restored {gn} on the console", p[3], p[1], p[2], gn)
             return self.send(200, "OK\n")
 
         if len(p) == 3 and p[0] == "versions" and self.ids_ok(p[1], p[2]):
@@ -1778,6 +1953,8 @@ class Handler(BaseHTTPRequestHandler):
             if qv("device") and ID_RE.match(qv("device")):
                 clear_inbox(p[1], p[2], qv("device"))
                 set_synced(p[1], p[2], qv("device"), v)
+                gn = game_title(p[1], p[2])
+                log_event("download", f"Downloaded {gn} (v{v['id']})", qv("device"), p[1], p[2], gn)
             return self.send(200, data, "application/x-tar", {
                 "X-Save-Version": str(v["id"]), "X-Save-Time": str(v["time"]),
                 "X-Save-Hash": v.get("hash", ""),
@@ -1821,10 +1998,17 @@ class Handler(BaseHTTPRequestHandler):
                                      qv("device", "xbox360"), force=bool(qv("force")))
             except Conflict as c:
                 l = c.latest
+                gn = game_title("x360", qv("title").upper())
+                log_event("conflict", f"Both changed: {gn} was also changed on {device_label(l['device'])}",
+                          qv("device", "xbox360"), "x360", qv("title").upper(), gn)
                 return self.send(409, f"ERR CONFLICT|{l['id']}|{device_label(l['device'])}|{l['time']}\n")
             except (OSError, ftplib.Error, ValueError, EOFError) as e:
+                log_event("error", f"Couldn't fetch a save from the Xbox 360: {e}", qv("device", "xbox360"), "x360")
                 return self.err(502, f"couldn't fetch from the Xbox: {e}")
             print(f"  stored x360/{qv('title').upper()} v{vid}" + ("" if new else " (unchanged)"))
+            gn = game_title("x360", qv("title").upper())
+            log_event("upload", f"Uploaded {gn} (v{vid})" + ("" if new else ", same as before"),
+                      qv("device", "xbox360"), "x360", qv("title").upper(), gn)
             return self.send(200, f"OK {vid}\n")
 
         return self.err(404, "not found")
@@ -1848,6 +2032,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         p, q = self.parts()
         if len(p) == 2 and p[0] == "forget-device" and ID_RE.match(p[1]):
+            log_event("info", f"Forgot the device {device_label(p[1])}")
             forget_device(p[1])
             self.send_response(303)
             self.send_header("Location", "/")
@@ -1861,6 +2046,8 @@ class Handler(BaseHTTPRequestHandler):
                                         form.get("profile", [""])[0], form.get("console", [""])[0])
             except (ValueError, tarfile.TarError) as e:
                 return self.err(400, str(e))
+            gn = game_title("x360", p[1])
+            log_event("info", f"Moved {gn} to your profile (v{vid})", "", "x360", p[1], gn)
             self.send_response(303)
             self.send_header("Location", f"/x360/{quote(p[1])}/{vid}?done=" +
                              quote(f"Done! Version {vid} is yours. Open SaveRelay on your 360 to download it."))
@@ -1875,6 +2062,8 @@ class Handler(BaseHTTPRequestHandler):
                 title, vid = x360_import(q.get("name", [""])[0], body, q.get("profile", [""])[0])
             except ValueError as e:
                 return self.err(400, f"that isn't an Xbox 360 save ({e})")
+            gn = game_title("x360", title)
+            log_event("upload", f"Imported {gn} (v{vid}) from a file", "", "x360", title, gn)
             return self.send(200, f"OK x360/{title}/{vid}\n")
         # import a .saverelay share file (sent as the raw request body by the hub page)
         if p == ["api", "import"]:
@@ -1892,6 +2081,8 @@ class Handler(BaseHTTPRequestHandler):
                 vid, _ = store_save(plat, game, save, str(info.get("name", ""))[:100], "shared", label=label)
             except (KeyError, ValueError, tarfile.TarError, TypeError, AttributeError) as e:
                 return self.err(400, f"that isn't a SaveRelay share file ({e})")
+            gn = game_title(plat, game)
+            log_event("upload", f"Imported {gn} (v{vid}), shared by {str(info.get('from', 'a friend'))[:40]}", "", plat, game, gn)
             return self.send(200, f"OK {plat}/{game}/{vid}\n")
         if len(p) == 4 and p[0] == "label" and self.ids_ok(p[1], p[2]) and p[3].isdigit():
             form = parse_qs((self.read_body(4096) or b"").decode("utf-8", "ignore"))
@@ -1923,16 +2114,21 @@ class Handler(BaseHTTPRequestHandler):
                     apply_to_pc_cemu(p[2], data)
                 label = dict((n, l) for n, l, _, _ in destinations(p[1])).get(target, "")
                 notice = f"Version {p[3]} is now the latest (v{vid})" + (f" and was sent to {label}." if target else ".")
+                gn = game_title(p[1], p[2])
+                log_event("send", f"Sent {gn} (v{p[3]}) to {label}" if target else f"Made v{p[3]} of {gn} the latest",
+                          "", p[1], p[2], gn)
             except (OSError, ValueError, tarfile.TarError) as e:
                 notice = f"Couldn't send it: {e}"
             return self.send(200, render_game(p[1], p[2], self.addr, notice), "text/html; charset=utf-8")
         if p == ["update-hub"]:
             try:
+                log_event("update", f"Updating the hub to {UPDATE['version']}")
                 self_update()
                 body = page("Updating", '<div class="card"><b>Updating the hub...</b><p class="meta">It restarts by itself. '
                             'This page reloads in a few seconds.</p></div><script>setTimeout(()=>location.href="/",6000)</script>', self.addr)
                 return self.send(200, body, "text/html; charset=utf-8")
             except Exception as e:
+                log_event("error", f"Hub update failed: {e}")
                 return self.err(500, f"update failed: {e}")
         if p == ["settings"]:
             length = min(int(self.headers.get("Content-Length", "0") or 0), 8192)
@@ -1974,6 +2170,8 @@ class Handler(BaseHTTPRequestHandler):
                     files = [(m.name, t.extractfile(m).read()) for m in t.getmembers() if m.isfile()]
                 data = x360_repack(p[3].upper(), files)
             except (tarfile.TarError, ValueError) as e:
+                log_event("error", f"Couldn't turn an emulator save into a 360 save: {e}",
+                          device_id(q.get("device", [""])[0])[:40], "x360", p[3].upper())
                 return self.err(400, f"couldn't turn this into a 360 save: {e}")
         try:
             vid, new = store_save(p[2], p[3], data, q.get("name", [""])[0][:100],
@@ -1981,10 +2179,19 @@ class Handler(BaseHTTPRequestHandler):
                                   label=q.get("label", [""])[0], check_conflict=not q.get("force", [""])[0])
         except Conflict as c:
             l = c.latest
+            gn = game_title(p[2], p[3])
+            log_event("conflict", f"Both changed: {gn} was also changed on {device_label(l['device'])}",
+                      device_id(q.get("device", [""])[0])[:40], p[2], p[3], gn)
             return self.send(409, f"ERR CONFLICT|{l['id']}|{device_label(l['device'])}|{l['time']}\n")
         except ValueError as e:
+            log_event("error", f"Upload failed: {e}", device_id(q.get("device", [""])[0])[:40], p[2], p[3])
             return self.err(400, str(e))
         print(f"  stored {p[2]}/{p[3]} v{vid}" + ("" if new else " (unchanged)") + (f" -> {target}" if target else ""))
+        gn = game_title(p[2], p[3])
+        log_event("send" if target else "upload",
+                  f"Uploaded {gn} (v{vid})" + ("" if new else ", same as before") +
+                  (f" and sent it to {device_label(target)}" if target else ""),
+                  device_id(q.get("device", [""])[0])[:40], p[2], p[3], gn)
         if target == PC_CEMU and p[2] == "wiiu":
             try:
                 n = apply_to_pc_cemu(p[3], data)
