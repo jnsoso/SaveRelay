@@ -411,6 +411,27 @@ class HubTest(unittest.TestCase):
         self.assertIn("Couldn&#x27;t write the save", page)
         self.assertNotEqual(self.get("/api/activity-count"), b"0")
 
+    def test_themes(self):
+        t = hub.BUILTIN_THEMES[3]
+        code = hub.theme_code(t)
+        self.assertTrue(code.startswith("SR1-") and len(code) < 90)
+        self.assertEqual(hub.parse_theme_code("look at my theme: " + code + " :)"), t)
+        with self.assertRaises(ValueError):
+            hub.parse_theme_code("SR1-nope")
+        # save one, it's offered to the consoles too
+        mine = dict(t, name="Test Theme", accent="#123456")
+        self.post("/themes/save", urllib.parse.urlencode({"code": hub.theme_code(mine)}).encode())
+        lines = [l.split("\t") for l in self.get("/api/themes").decode().splitlines()]
+        self.assertIn(["T", "mine", "Test Theme", "SaveRelay"] + [mine[k].lstrip("#") for k in hub.THEME_KEYS] + ["dots", "round"], lines)
+        # use it on the PC: the page takes its colours
+        self.post("/themes/use", urllib.parse.urlencode({"code": hub.theme_code(mine)}).encode())
+        try:
+            self.assertIn("#123456", self.get("/").decode())
+            self.assertIn("Make a theme", self.get("/themes/make?code=" + code).decode())
+        finally:
+            hub.CONFIG.pop("pc_theme", None)
+        self.assertNotIn("#123456", self.get("/").decode())
+
     def test_whats_new(self):
         text = "# Changelog\n\n## 1.2.0 - Big one\n\n### New\n- **Thing.** It does\n  stuff.\n### Fixed\n- **Bug.** Gone.\n\n## 1.1.0\n- Plain line\n"
         v = hub.parse_changelog(text)
