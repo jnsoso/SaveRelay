@@ -358,6 +358,46 @@ class HubTest(unittest.TestCase):
         self.assertEqual(p.profile_id, "E000077778888999")
         self.assertTrue(p.header_hash_ok())
 
+    def test_x360_for_emulators(self):
+        """XenDroid+ / Xenia keep 360 saves unpacked; the hub turns them into packages and back."""
+        sys.path.insert(0, os.path.dirname(__file__))
+        from test_stfs import build_package
+        import stfs
+        game = "534507F1"
+        orig = build_package([("savedata.bin", b"hulk smash" * 900)], profile="E000012345678901", title=0x534507F1)
+        hub.store_save("x360", game, hub.build_tar([("00000001/HULKSAVE", orig)]), "The Incredible Hulk", "x360",
+                       {"xuid": "E000012345678901"})
+        # the emulator gets the files inside, and the fingerprint matches what it will compute
+        r = urllib.request.urlopen(self.base + f"/api/save/x360/{game}?layout=unpacked&device=thor")
+        tar, h = r.read(), r.headers["X-Save-Hash"]
+        with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+            got = {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
+        self.assertEqual(got, {"HULKSAVE/savedata.bin": b"hulk smash" * 900})
+        self.assertEqual(hub.content_hash(make_tar(sorted(got.items())), "x360")[0], h)
+        row = next(r for r in self.lines("/api/list/x360") if r[0] == game)
+        self.assertEqual(row[6], h)
+        # sending back the same files changes nothing
+        out = self.post(f"/api/save/x360/{game}?layout=unpacked&device=thor", make_tar(sorted(got.items())))
+        self.assertEqual(len(hub.load_meta("x360", game)["versions"]), 1, out)
+        # a changed save becomes a new 360 package built on the 360's own header
+        out = self.post(f"/api/save/x360/{game}?layout=unpacked&device=thor",
+                        make_tar([("HULKSAVE/savedata.bin", b"level 2" * 100)]))
+        self.assertTrue(out.startswith("OK 2"), out)
+        _, data = hub.read_version("x360", game)
+        (path, pkg), = hub.x360_packages(data)
+        self.assertEqual(path, "00000001/HULKSAVE")
+        self.assertEqual(pkg.profile_id, "E000012345678901")
+        self.assertTrue(pkg.header_hash_ok())
+        self.assertEqual(pkg.extract("savedata.bin"), b"level 2" * 100)
+        # a game the 360 never had: a new package for your profile
+        out = self.post("/api/save/x360/4E4D07F0?layout=unpacked&device=thor",
+                        make_tar([("SPLATTERHOUSE/GameSave.sav", b"s" * 16384)]))
+        self.assertTrue(out.startswith("OK"), out)
+        _, data = hub.read_version("x360", "4E4D07F0")
+        (_, pkg), = hub.x360_packages(data)
+        self.assertEqual((pkg.title_id, pkg.profile_id), ("4E4D07F0", "E000012345678901"))
+        self.assertEqual(pkg.extract("GameSave.sav"), b"s" * 16384)
+
     def test_forget_device(self):
         self.get("/api/hello?device=old-phone&platforms=wiiu&label=Old")
         self.assertIn("old-phone", hub.load_devices())
