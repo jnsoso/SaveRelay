@@ -412,6 +412,8 @@ class HubTest(unittest.TestCase):
             self.assertIn("Version 1.2.0", page)
             self.assertIn("LATEST", page)
             self.assertIn("It does stuff.", page)
+            txt = self.get("/api/whats-new").decode()
+            self.assertEqual(txt.splitlines()[:3], ["V\t1.2.0\tBig one", "G\tNew", "I\tThing\tIt does stuff."])
         finally:
             hub._CHANGELOG.clear(); hub._CHANGELOG.update(saved)
 
