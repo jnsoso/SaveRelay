@@ -3,27 +3,32 @@
 #include <math.h>
 #include <string.h>
 
-// Mix src over dst. No divisions (they're slow on the Wii U's CPU): red and blue are
-// mixed together in one multiply, green in another, with the weight scaled to 0..256.
+// Pixels are stored as 0xRRGGBBAA (alpha always 0xFF), the format of the Wii U's screen
+// buffers, so the TV picture can be drawn straight into the screen. Colours passed in are
+// still 0xRRGGBB.
+
+// Mix src (0xRRGGBB) over dst (a pixel). No divisions (they're slow on the Wii U's CPU): red
+// and blue are mixed together in one multiply, green in another, with the weight 0..256.
 static inline uint32_t blend(uint32_t dst, uint32_t src, int a) {
     if (a <= 0) return dst;
-    if (a >= 255) return src;
+    if (a >= 255) return GFX_PX(src);
     uint32_t w = (uint32_t)a + ((uint32_t)a >> 7), iw = 256 - w;
-    uint32_t rb = (((src & 0xFF00FF) * w + (dst & 0xFF00FF) * iw) >> 8) & 0xFF00FF;
-    uint32_t g = (((src & 0x00FF00) * w + (dst & 0x00FF00) * iw) >> 8) & 0x00FF00;
-    return rb | g;
+    uint32_t d = dst >> 8;
+    uint32_t rb = (((src & 0xFF00FF) * w + (d & 0xFF00FF) * iw) >> 8) & 0xFF00FF;
+    uint32_t g = (((src & 0x00FF00) * w + (d & 0x00FF00) * iw) >> 8) & 0x00FF00;
+    return ((rb | g) << 8) | 0xFF;
 }
 
 // Fill row[x0..x1) with color at alpha: straight stores when opaque, otherwise the
 // colour's share is worked out once for the whole run.
 static inline void span(uint32_t *row, int x0, int x1, uint32_t color, int a) {
     if (a <= 0 || x1 <= x0) return;
-    if (a >= 255) { for (int i = x0; i < x1; i++) row[i] = color; return; }
+    if (a >= 255) { uint32_t p = GFX_PX(color); for (int i = x0; i < x1; i++) row[i] = p; return; }
     uint32_t w = (uint32_t)a + ((uint32_t)a >> 7), iw = 256 - w;
     uint32_t crb = (color & 0xFF00FF) * w, cg = (color & 0x00FF00) * w;
     for (int i = x0; i < x1; i++) {
-        uint32_t d = row[i];
-        row[i] = (((crb + (d & 0xFF00FF) * iw) >> 8) & 0xFF00FF) | (((cg + (d & 0x00FF00) * iw) >> 8) & 0x00FF00);
+        uint32_t d = row[i] >> 8;
+        row[i] = (((((crb + (d & 0xFF00FF) * iw) >> 8) & 0xFF00FF) | (((cg + (d & 0x00FF00) * iw) >> 8) & 0x00FF00)) << 8) | 0xFF;
     }
 }
 
@@ -33,8 +38,19 @@ static inline void plot(Canvas *c, int x, int y, uint32_t color, int a) {
     *p = blend(*p, color, a);
 }
 
+void gfx_fresh_row(uint32_t *row, int n) {
+#if defined(__PPC__) || defined(__powerpc__)
+    // dcbz: claim each whole 32-byte cache line without reading it from memory first
+    uintptr_t a = ((uintptr_t)row + 31) & ~(uintptr_t)31, end = ((uintptr_t)(row + n)) & ~(uintptr_t)31;
+    for (; a < end; a += 32) __asm__ volatile("dcbz 0,%0" : : "r"(a) : "memory");
+#else
+    (void)row; (void)n;
+#endif
+}
+
 void gfx_clear(Canvas *c, uint32_t color) {
-    for (int i = c->top * c->w; i < c->w * c->h; i++) c->px[i] = color;
+    uint32_t p = GFX_PX(color);
+    for (int i = c->top * c->w; i < c->w * c->h; i++) c->px[i] = p;
 }
 
 void gfx_rect(Canvas *c, int x, int y, int w, int h, uint32_t color, int alpha) {
@@ -105,7 +121,7 @@ static inline void span_h(uint32_t *row, int j, int x0, int x1, uint32_t color, 
 static inline int mask_alpha(int alpha, int m) { return (alpha * m * 257 + 32768) >> 16; }
 
 static void round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t color, int alpha,
-                       int hx0, int hy0, int hx1, int hy1) {
+                       int hx0, int hy0, int hx1, int hy1, const uint32_t *row_rgb) {
     if (gfx_radius_pct != 100) r = r * gfx_radius_pct / 100;
     if (r * 2 > w) r = w / 2;
     if (r * 2 > h) r = h / 2;
@@ -115,6 +131,7 @@ static void round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t co
     int j0 = y < c->top ? c->top : y, j1 = y + h > c->h ? c->h : y + h;
     for (int j = j0; j < j1; j++) {
         uint32_t *row = &c->px[j * c->w];
+        if (row_rgb) color = row_rgb[j];
         if (j >= y + r && j < y + h - r) { span_h(row, j, cx0, cx1, color, alpha, hx0, hy0, hx1, hy1); continue; }
         // a corner row: the middle is solid, only the ends need antialiasing
         int m0 = x + r, m1 = x + w - r;
@@ -145,12 +162,16 @@ static void round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t co
 }
 
 void gfx_round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t color, int alpha) {
-    round_rect(c, x, y, w, h, r, color, alpha, 0, 0, 0, 0);
+    round_rect(c, x, y, w, h, r, color, alpha, 0, 0, 0, 0, NULL);
+}
+
+void gfx_round_rect_rows(Canvas *c, int x, int y, int w, int h, int r, const uint32_t *row_rgb) {
+    round_rect(c, x, y, w, h, r, 0, 255, 0, 0, 0, 0, row_rgb);
 }
 
 void gfx_round_rect_around(Canvas *c, int x, int y, int w, int h, int r, uint32_t color, int alpha,
                            int hx, int hy, int hw, int hh) {
-    round_rect(c, x, y, w, h, r, color, alpha, hx, hy, hx + hw, hy + hh);
+    round_rect(c, x, y, w, h, r, color, alpha, hx, hy, hx + hw, hy + hh, NULL);
 }
 
 void gfx_round_rect_outline(Canvas *c, int x, int y, int w, int h, int r, int t, uint32_t color, int alpha) {
@@ -357,6 +378,7 @@ int gfx_text_wrap(Canvas *c, const Font *f, int x, int y, int max_w, const char 
 // Each small pixel is the exact area average: weights 2,1 (or 1,2) across and down, /9.
 // Done without divisions or per-pixel index maths; anything else falls back to sampling.
 static inline uint32_t mix4(uint32_t a, uint32_t b, uint32_t c2, uint32_t d, int wa, int wb, int wc, int wd) {
+    a >>= 8; b >>= 8; c2 >>= 8; d >>= 8;           // pixels -> 0xRRGGBB
     uint32_t rb = (a & 0xFF00FF) * wa + (b & 0xFF00FF) * wb + (c2 & 0xFF00FF) * wc + (d & 0xFF00FF) * wd;
     uint32_t g = (a & 0x00FF00) * wa + (b & 0x00FF00) * wb + (c2 & 0x00FF00) * wc + (d & 0x00FF00) * wd;
     // divide each lane by 9: x * 7282 >> 16 (exact for these ranges, rounded)
@@ -404,7 +426,7 @@ void gfx_downscale(const Canvas *src, Canvas *dst) {
             int sx = (x >> 1) * 3 + (x & 1);
             int sx1 = sx + 1 < sw ? sx + 1 : sw - 1;
             int wx0 = (x & 1) ? 1 : 2, wx1 = 3 - wx0;
-            d[x] = mix4(r0[sx], r0[sx1], r1[sx], r1[sx1], wx0 * wy0, wx1 * wy0, wx0 * wy1, wx1 * wy1);
+            d[x] = (mix4(r0[sx], r0[sx1], r1[sx], r1[sx1], wx0 * wy0, wx1 * wy0, wx0 * wy1, wx1 * wy1) << 8) | 0xFF;
         }
     }
 }

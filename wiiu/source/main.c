@@ -121,13 +121,13 @@ static void blit(OSScreenID screen, void *base, uint32_t size, const uint32_t *s
         for (int y = 0; y < h; y++) {
             uint32_t *d = dst + y * pitch;
             const uint32_t *sp = src + y * w;
-            for (int x = 0; x < w; x++) d[x] = (sp[x] << 8) | 0xFF;
+            memcpy(d, sp, (size_t)w * 4);           // already the screen's pixel format
         }
         DCFlushRange(dst, (uint32_t)(pitch * h * 4));
     } else {
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
-                OSScreenPutPixelEx(screen, x, y, (src[y * w + x] << 8) | 0xFF);
+                OSScreenPutPixelEx(screen, x, y, src[y * w + x]);
         DCFlushRange(base, size);
     }
 }
@@ -145,6 +145,10 @@ static unsigned now_ms(void) { return (unsigned)OSTicksToMilliseconds(OSGetTime(
 
 static uint32_t *g_tv_dst, *g_pad_dst;    // this frame's back buffers (NULL: use the slow path)
 static int g_tv_pitch, g_pad_pitch;
+// Where this frame is drawn: straight into the TV's back buffer when its rows are exactly
+// 1280 pixels apart (the usual 720p case: no copying at all, and that memory is the Wii U's
+// fast MEM1), otherwise into g_canvas_px and copied over.
+static Canvas g_draw;
 static OSMutex g_band_lock, g_cache_lock;
 static int g_band_next;
 static OSThread g_worker[WORKERS];
@@ -162,26 +166,21 @@ static inline void fresh_lines(void *p, uint32_t bytes) {
 
 static void band_out(int b) {
     int y0 = b * BAND_ROWS, y1 = y0 + BAND_ROWS;
-    if (g_tv_dst) {
+    if (g_tv_dst && g_draw.px != g_tv_dst) {
         for (int y = y0; y < y1; y++) {
             uint32_t *d = g_tv_dst + y * g_tv_pitch;
-            const uint32_t *sp = g_canvas_px + y * UI_W;
             fresh_lines(d, UI_W * 4);
-            for (int x = 0; x < UI_W; x += 4) {
-                d[x] = (sp[x] << 8) | 0xFF;
-                d[x + 1] = (sp[x + 1] << 8) | 0xFF;
-                d[x + 2] = (sp[x + 2] << 8) | 0xFF;
-                d[x + 3] = (sp[x + 3] << 8) | 0xFF;
-            }
+            memcpy(d, g_canvas_px + y * UI_W, UI_W * 4);
         }
-        DCFlushRange(g_tv_dst + y0 * g_tv_pitch, (uint32_t)(BAND_ROWS * g_tv_pitch * 4));
     }
     if (g_pad_dst) {
         int p0 = y0 * 2 / 3, p1 = y1 * 2 / 3;
         for (int y = p0; y < p1; y++) fresh_lines(g_pad_dst + y * g_pad_pitch, 854 * 4);
-        gfx_downscale_rgbx(&g_canvas, g_pad_dst, 854, g_pad_pitch, p0, p1);
+        gfx_downscale_rgbx(&g_draw, g_pad_dst, 854, g_pad_pitch, p0, p1);
         DCFlushRange(g_pad_dst + p0 * g_pad_pitch, (uint32_t)((p1 - p0) * g_pad_pitch * 4));
     }
+    if (g_tv_dst)
+        DCFlushRange(g_tv_dst + y0 * g_tv_pitch, (uint32_t)(BAND_ROWS * g_tv_pitch * 4));
 }
 
 // Take bands until none are left. `who` is 0 for the main thread, 1.. for the workers.
@@ -193,7 +192,7 @@ static void do_bands(int who) {
         OSUnlockMutex(&g_band_lock);
         if (b < 0) break;
         OSTime t0 = OSGetTime();
-        Canvas band = { UI_W, (b + 1) * BAND_ROWS, g_canvas_px, b * BAND_ROWS };
+        Canvas band = { UI_W, (b + 1) * BAND_ROWS, g_draw.px, b * BAND_ROWS };
         ui_render(&band, &g_app);
         OSTime t1 = OSGetTime();
         band_out(b);
@@ -265,6 +264,8 @@ static void present(void) {
     OSTime t1 = OSGetTime();
     g_tv_dst = back_buffer(SCREEN_TV, g_tv_buf, g_tv_size, UI_H, UI_W, &g_tv_pitch);
     g_pad_dst = back_buffer(SCREEN_DRC, g_drc_buf, g_drc_size, 480, 854, &g_pad_pitch);
+    g_draw = g_canvas;
+    if (g_tv_dst && g_tv_pitch == UI_W && !((uintptr_t)g_tv_dst & 31)) g_draw.px = g_tv_dst;
     g_band_next = 0;
     int n = g_workers;
     for (int i = 0; i < WORKERS + 1; i++) g_t_render[i] = g_t_out[i] = 0;
@@ -274,7 +275,7 @@ static void present(void) {
     // a screen we couldn't write straight into (unusual TV modes): the slow way
     if (!g_tv_dst) blit(SCREEN_TV, g_tv_buf, g_tv_size, g_canvas_px, UI_W, UI_H);
     if (!g_pad_dst) {
-        gfx_downscale(&g_canvas, &g_drc);
+        gfx_downscale(&g_draw, &g_drc);
         blit(SCREEN_DRC, g_drc_buf, g_drc_size, g_drc_px, 854, 480);
     }
     OSScreenFlipBuffersEx(SCREEN_TV);

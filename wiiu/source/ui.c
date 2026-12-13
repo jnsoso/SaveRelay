@@ -141,7 +141,7 @@ static void initials(const char *name, char out[3]) {
 // icon is slow on the Wii U, and the list shows the same few every frame).
 #define TILE_MAX 96
 #define TILE_SLOTS 40
-#define TILE_SKIP 0xFF000000u      // outside the rounded corner
+#define TILE_SKIP 0u               // outside the rounded corner (real pixels never have alpha 0)
 static struct { const void *key; int size, radius; unsigned used; uint32_t px[TILE_MAX * TILE_MAX]; } g_tiles[TILE_SLOTS];
 static unsigned g_tile_clock;
 
@@ -190,7 +190,7 @@ static const uint32_t *tile_make(const Game *g, const unsigned *src, int size, i
                     unsigned p = src[sy * sz + sx];
                     r += (p >> 16) & 255; gg += (p >> 8) & 255; b += p & 255; n++;
                 }
-            out[j * size + i] = ((r / n) << 16) | ((gg / n) << 8) | (b / n);
+            out[j * size + i] = GFX_PX(((r / n) << 16) | ((gg / n) << 8) | (b / n));
         }
     g_tiles[slot].key = src; g_tiles[slot].size = size; g_tiles[slot].radius = radius;
     g_tiles[slot].used = ++g_tile_clock;
@@ -475,7 +475,7 @@ static uint32_t mix_col(uint32_t a, uint32_t b, int k /* 0..256 */) {
 }
 
 static void pattern_row(uint32_t *row, int w, int y, uint32_t base) {
-    uint32_t pc = mix_col(base, g_theme.accent, 30);
+    uint32_t pc = GFX_PX(mix_col(base, g_theme.accent, 30));
     switch (g_theme.pattern) {
         case PAT_DOTS: {
             int ry = y % 24;
@@ -488,7 +488,7 @@ static void pattern_row(uint32_t *row, int w, int y, uint32_t base) {
             else for (int x = 0; x < w; x += 36) row[x] = pc;
             break;
         case PAT_SCANLINES:
-            if ((y & 3) == 0) for (int x = 0; x < w; x++) row[x] = mix_col(base, g_theme.accent, 22);
+            if ((y & 3) == 0) { uint32_t sl = GFX_PX(mix_col(base, g_theme.accent, 22)); for (int x = 0; x < w; x++) row[x] = sl; }
             break;
         case PAT_DIAGONAL: {
             int start = 15 - (y % 16);
@@ -501,7 +501,7 @@ static void pattern_row(uint32_t *row, int w, int y, uint32_t base) {
             if ((h >> 28) < 3) {
                 int x = (int)((h >> 8) & 2047);
                 if (x < w) {
-                    uint32_t sc = mix_col(base, (h & 64) ? g_theme.accent2 : g_theme.accent, 120);
+                    uint32_t sc = GFX_PX(mix_col(base, (h & 64) ? g_theme.accent2 : g_theme.accent, 120));
                     row[x] = sc;
                     if (x + 1 < w) row[x + 1] = sc;
                 }
@@ -512,21 +512,36 @@ static void pattern_row(uint32_t *row, int w, int y, uint32_t base) {
 }
 
 // Background: a dark wash of the game's colour at the top, fading to near-black.
-static void backdrop_rows(Canvas *c, int y0, int y1) {
+static uint32_t backdrop_col(int y) {
+    const int base[3] = { (C_BG >> 16) & 255, (C_BG >> 8) & 255, C_BG & 255 };
+    float t = (float)y / UI_H;
+    float k = 0.30f * (1 - t) * (1 - t);         // strength: strongest at the top
+    if (C_BG == 0) k = 0;                        // true black (OLED) themes: no coloured glow
+    uint32_t col = 0;
+    for (int ch = 0; ch < 3; ch++) {
+        int v = (int)(base[ch] + (M.bg[ch] * 0.55f - base[ch]) * k);
+        col |= (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v) << (16 - ch * 8);
+    }
+    return col;
+}
+
+// Rows y0..y1 of the background. Where the side panel is about to cover it (skip, if
+// given), nothing is drawn: every pixel left out is time saved.
+static void backdrop_rows(Canvas *c, int y0, int y1, int skip) {
     if (y0 < c->top) y0 = c->top;
     if (y1 > c->h) y1 = c->h;
-    const int base[3] = { (C_BG >> 16) & 255, (C_BG >> 8) & 255, C_BG & 255 };
+    const int sy0 = LIST_Y + 32, sy1 = LIST_BOTTOM - 32, sx0 = PANEL_X, sx1 = PANEL_X + PANEL_W;
     for (int y = y0; y < y1; y++) {
-        float t = (float)y / UI_H;
-        float k = 0.30f * (1 - t) * (1 - t);         // strength: strongest at the top
-        if (C_BG == 0) k = 0;                        // true black (OLED) themes: no coloured glow
-        uint32_t col = 0;
-        for (int ch = 0; ch < 3; ch++) {
-            int v = (int)(base[ch] + (M.bg[ch] * 0.55f - base[ch]) * k);
-            col |= (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v) << (16 - ch * 8);
-        }
+        uint32_t col = backdrop_col(y);
         uint32_t *row = &c->px[y * c->w];
-        for (int x = 0; x < c->w; x++) row[x] = col;
+        uint32_t p = GFX_PX(col);
+        if (skip && y >= sy0 && y < sy1) {
+            for (int x = 0; x < sx0; x++) row[x] = p;
+            for (int x = sx1; x < c->w; x++) row[x] = p;
+        } else {
+            gfx_fresh_row(row, c->w);
+            for (int x = 0; x < c->w; x++) row[x] = p;
+        }
         if (g_theme.pattern) pattern_row(row, c->w, y, col);
     }
 }
@@ -552,11 +567,14 @@ static void draw_list(Canvas *c, App *a) {
     if (first < 0) first = 0;
     if (last > a->count - 1) last = a->count - 1;
 
-    // 1) row backgrounds
+    // 1) row backgrounds: the surface colour at 215/255 over the background, worked out once
+    //    per pixel row (the background is one colour across each row), then drawn opaque
+    uint32_t rowcol[UI_H];
+    for (int y = c->top; y < c->h; y++) rowcol[y] = mix_col(backdrop_col(y), C_SURFACE, 216);
     for (int i = first; i <= last; i++) {
         int y = LIST_Y + (int)lroundf((i - M.scroll) * step);
         if (y + ROW_H < LIST_Y - step || y > LIST_BOTTOM + step) continue;
-        gfx_round_rect(c, LIST_X, y, LIST_W, ROW_H, 18, C_SURFACE, 215);
+        gfx_round_rect_rows(c, LIST_X, y, LIST_W, ROW_H, 18, rowcol);
     }
     // 2) the highlight, gliding between rows
     int hy = LIST_Y + (int)lroundf((M.sel - M.scroll) * step);
@@ -629,7 +647,7 @@ static void action_button(Canvas *c, int x, int y, int w, const char *btn, const
 // Worked out once per game and then just copied, so moving through the list stays quick.
 #define GLOW_MAX_W 480
 #define GLOW_MAX_H 220
-#define GLOW_SKIP 0xFF000000u      // outside the rounded corner: leave the panel as it is
+#define GLOW_SKIP 0u               // outside the rounded corner: leave the panel as it is
 static uint32_t g_glow[GLOW_MAX_W * GLOW_MAX_H];
 static const void *g_glow_key;
 static int g_glow_w, g_glow_h;
@@ -669,7 +687,7 @@ static void glow_render(const Game *g, int w, int h, int radius) {
                 int dst = (base >> shift) & 255;
                 out |= (uint32_t)((v * alpha + dst * (255 - alpha)) / 255) << shift;
             }
-            g_glow[py * w + px] = out;
+            g_glow[py * w + px] = GFX_PX(out);
         }
     }
 }
@@ -1380,7 +1398,9 @@ void ui_draw(Canvas *c, App *a) {
 }
 
 void ui_render(Canvas *c, App *a) {
-    backdrop_rows(c, 0, UI_H);
+    int list = a->view != VIEW_SETTINGS && a->view != VIEW_REPORT && a->view != VIEW_HUB &&
+               a->view != VIEW_WHATSNEW && a->view != VIEW_THEMES;
+    backdrop_rows(c, 0, UI_H, list);
     if (a->view == VIEW_SETTINGS || a->view == VIEW_REPORT) {
         draw_header(c, a);
         draw_settings_menu(c, a);
@@ -1394,11 +1414,11 @@ void ui_render(Canvas *c, App *a) {
         draw_header(c, a);
         draw_themes(c, a);
     } else {
-        draw_list(c, a);
-        // Rows sliding in or out while scrolling are cut off at the list's edges by
-        // repainting the background above and below it.
-        backdrop_rows(c, 0, LIST_Y - 10);
-        backdrop_rows(c, LIST_BOTTOM + 10, UI_H);
+        // Rows sliding in or out while scrolling are cut off at the list's edges.
+        Canvas lc = *c;
+        if (lc.top < LIST_Y - 10) lc.top = LIST_Y - 10;
+        if (lc.h > LIST_BOTTOM + 10) lc.h = LIST_BOTTOM + 10;
+        if (lc.top < lc.h) draw_list(&lc, a);
         draw_header(c, a);
         draw_panel(c, a);
     }
