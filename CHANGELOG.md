@@ -7,6 +7,12 @@ Newest first. Each version is split into **New**, **Improved** and **Fixed**; th
     ### New
     - **Short title.** One or two sentences about it.
 
+## Unreleased
+
+### Fixed
+- **PC app shows new updates by itself.** The hub now looks for a new version every 15 minutes,
+  so the "Update available" banner appears without closing and reopening the app.
+
 ## 1.0.0-beta.9 - What's new everywhere
 
 ### New
