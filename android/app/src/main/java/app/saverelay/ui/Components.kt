@@ -48,7 +48,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 
 /** Highlights whatever has focus, so the app is easy to use with the Thor's D-pad. */
 @Composable
-fun Modifier.focusRing(shape: RoundedCornerShape = RoundedCornerShape(16.dp), selected: Boolean = false): Modifier {
+fun Modifier.focusRing(shape: RoundedCornerShape = rc(16), selected: Boolean = false): Modifier {
     var focused by remember { mutableStateOf(false) }
     return this
         .onFocusChanged { focused = it.isFocused }
@@ -146,7 +146,7 @@ fun Btn(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = rc(14)
     val bg = when {
         !enabled -> C.Surface2
         primary -> C.Accent

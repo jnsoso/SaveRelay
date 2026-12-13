@@ -65,6 +65,7 @@ fun TopScreen(vm: AppViewModel) {
     Box(Modifier.fillMaxSize().background(C.Bg)) {
     Backdrop(vm.selected?.icon)
     GameGlow(vm.selected, 0.22f)
+    ThemePattern()
     Column(Modifier.fillMaxSize().padding(horizontal = 32.dp)) {
         Header(vm)
         val row = vm.selected
@@ -103,7 +104,7 @@ fun TopScreen(vm: AppViewModel) {
             }
             Spacer(Modifier.width(28.dp))
             // facts
-            Column(Modifier.weight(0.45f).fillMaxHeight().clip(RoundedCornerShape(20.dp)).background(C.Surface).padding(22.dp)) {
+            Column(Modifier.weight(0.45f).fillMaxHeight().clip(rc(20)).background(C.Surface).padding(22.dp)) {
                 SectionLabel("On this device")
                 if (row.local != null) {
                     KV("Last saved", formatAgo(row.local.lastModified))
@@ -175,6 +176,7 @@ private fun Hint(btn: String, label: String) {
 fun BottomScreen(vm: AppViewModel) {
     Box(Modifier.fillMaxSize().background(C.Bg)) {
         GameGlow(vm.selected, 0.18f)
+        ThemePattern()
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             if (vm.showSettings) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
@@ -197,7 +199,7 @@ fun BottomScreen(vm: AppViewModel) {
                 LazyColumn(Modifier.weight(1f), state = state, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(rows, key = { it.key }) { row ->
                         val on = row.key == vm.selected?.key
-                        val shape = RoundedCornerShape(14.dp)
+                        val shape = rc(14)
                         val bg by animateColorAsState(if (on) C.Surface2 else C.Surface.copy(alpha = 0.92f), tween(180), label = "row")
                         val tint by animateFloatAsState(if (on) 0.16f else 0f, tween(220), label = "tint")
                         val grow by animateFloatAsState(if (on) 1.1f else 1f, spring(dampingRatio = 0.55f, stiffness = 500f), label = "grow")

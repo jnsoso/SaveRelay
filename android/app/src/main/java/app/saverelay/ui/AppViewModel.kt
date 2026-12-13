@@ -24,6 +24,7 @@ import app.saverelay.data.HubVersion
 import app.saverelay.data.LocalSave
 import app.saverelay.data.Settings
 import app.saverelay.data.WhatsNew
+import app.saverelay.data.Themes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -371,6 +372,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "0"
     }.getOrDefault("0")
+
+    /** Themes: the list to pick from (null = window closed) and the one in use on this device. */
+    var themes by mutableStateOf<List<Themes.Theme>?>(null)
+    var themeName by mutableStateOf(Themes.DEFAULT.name); private set
+
+    // (after the line above, so the saved theme's name isn't overwritten by the default)
+    init { loadSavedTheme() }
+
+    private fun loadSavedTheme() {
+        val t = Themes.parseLine(settings.theme) ?: return
+        C.apply(t)
+        themeName = t.name
+    }
+
+    fun openThemes() {
+        if (busy != null) return
+        viewModelScope.launch {
+            busy = "Loading themes..."
+            themes = withContext(Dispatchers.IO) { Themes.load(settings.hub) }
+            busy = null
+        }
+    }
+
+    fun useTheme(t: Themes.Theme) {
+        C.apply(t)
+        themeName = t.name
+        settings.theme = if (t == Themes.DEFAULT) "" else t.line()
+    }
+
+    /** A pasted theme code: use it right away. False if it isn't a theme code. */
+    fun useThemeCode(code: String): Boolean {
+        val t = Themes.parseCode(code) ?: return false
+        useTheme(t)
+        themes = themes?.let { list -> list.filterNot { it.name == t.name && it.source == "code" } + t }
+        toast = "Now using ${t.name}"
+        return true
+    }
 
     /** What's new: the changelog, shown in its own window. Null = closed. */
     var whatsNew by mutableStateOf<List<WhatsNew.Version>?>(null)

@@ -75,6 +75,7 @@ fun App(vm: AppViewModel) {
     }
     Box(Modifier.fillMaxSize().background(C.Bg)) {
         GameGlow(vm.selected)
+        ThemePattern()
     }
     Box(Modifier.fillMaxSize().systemBarsPadding()) {
         Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
@@ -95,6 +96,7 @@ fun Overlays(vm: AppViewModel) {
     }
     vm.message?.let { m -> MessageDialog(m) { vm.message = null } }
     vm.whatsNew?.let { WhatsNewDialog(it) { vm.whatsNew = null } }
+    vm.themes?.let { ThemesDialog(vm, it) }
     Toast(vm)
 }
 
@@ -145,7 +147,7 @@ private fun Home(vm: AppViewModel) {
         UpdateBanner(vm)
         vm.nowPlaying.firstOrNull()?.let { (device, game, start) ->
             Row(
-                Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(14.dp))
+                Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(rc(14))
                     .background(C.Green.copy(alpha = 0.10f)).padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -201,7 +203,7 @@ private fun FilterChip(text: String, on: Boolean, onClick: () -> Unit) {
 internal fun GameList(vm: AppViewModel, modifier: Modifier, onPick: (GameRow) -> Unit) {
     val rows = vm.visibleRows()
     if (rows.isEmpty()) {
-        Box(modifier.clip(RoundedCornerShape(20.dp)).background(C.Surface), contentAlignment = Alignment.Center) {
+        Box(modifier.clip(rc(20)).background(C.Surface), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 if (vm.loading) CircularProgressIndicator(color = C.Accent)
                 else {
@@ -218,7 +220,7 @@ internal fun GameList(vm: AppViewModel, modifier: Modifier, onPick: (GameRow) ->
     LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(rows, key = { it.key }) { row ->
             val selected = row.key == vm.selected?.key
-            val shape = RoundedCornerShape(16.dp)
+            val shape = rc(16)
             // The selected row lights up smoothly and its game art grows a little.
             val bg by animateColorAsState(if (selected) C.Surface2 else C.Surface.copy(alpha = 0.92f), tween(180), label = "row")
             val tint by animateFloatAsState(if (selected) 0.16f else 0f, tween(220), label = "tint")
@@ -251,7 +253,7 @@ internal fun GameList(vm: AppViewModel, modifier: Modifier, onPick: (GameRow) ->
 internal fun DetailPanel(vm: AppViewModel, modifier: Modifier) {
     val row = vm.selected ?: return
     val hubOk = vm.hubState == HubState.ONLINE
-    Column(modifier.clip(RoundedCornerShape(20.dp)).background(C.Surface).padding(22.dp)) {
+    Column(modifier.clip(rc(20)).background(C.Surface).padding(22.dp)) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 GameTile(row.name, row.gameId, row.icon, 72.dp)
@@ -282,7 +284,7 @@ internal fun DetailPanel(vm: AppViewModel, modifier: Modifier) {
             if (vm.versions.size > 1) {
                 SectionLabel("Older versions")
                 vm.versions.drop(1).take(6).forEach { v ->
-                    val shape = RoundedCornerShape(12.dp)
+                    val shape = rc(12)
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(shape).focusRing(shape)
                             .clickable(enabled = hubOk) { vm.askDownload(row, v) }.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -318,7 +320,7 @@ internal fun DetailPanel(vm: AppViewModel, modifier: Modifier) {
 internal fun UpdateBanner(vm: AppViewModel) {
     val v = vm.updateVersion ?: return
     Row(
-        Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(14.dp))
+        Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(rc(14))
             .background(C.Accent.copy(alpha = 0.14f)).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -336,7 +338,7 @@ private fun Welcome(vm: AppViewModel) {
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.widthIn(max = 620.dp).clip(RoundedCornerShape(24.dp)).background(C.Surface).padding(32.dp)
+            Modifier.widthIn(max = 620.dp).clip(rc(24)).background(C.Surface).padding(32.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
             Text("Let's find your saves", style = T.title)
@@ -462,6 +464,13 @@ internal fun SettingsScreen(vm: AppViewModel) {
             }
         }
         Card {
+            Text("Theme", style = T.h2)
+            Text("You're using ${vm.themeName}. Pick another look for this device, or paste a theme code someone shared.",
+                style = T.muted)
+            Spacer(Modifier.height(12.dp))
+            Btn("Change theme", primary = true) { vm.openThemes() }
+        }
+        Card {
             Text("Updates", style = T.h2)
             Text("You're on SaveRelay ${vm.appVersion()}. SaveRelay checks by itself now and then; tap to check right now.",
                 style = T.muted)
@@ -490,7 +499,7 @@ internal fun SettingsScreen(vm: AppViewModel) {
 
 @Composable
 private fun ToggleRow(title: String, sub: String, on: Boolean, onChange: (Boolean) -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = rc(14)
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(shape).focusRing(shape)
             .clickable { onChange(!on) }.padding(14.dp),
@@ -510,7 +519,7 @@ private fun ToggleRow(title: String, sub: String, on: Boolean, onChange: (Boolea
 
 @Composable
 private fun Card(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp).clip(RoundedCornerShape(20.dp)).background(C.Surface).padding(22.dp)) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp).clip(rc(20)).background(C.Surface).padding(22.dp)) {
         content()
     }
 }
@@ -521,7 +530,7 @@ private fun Field(value: String, onChange: (String) -> Unit, hint: String, modif
         value, onChange, modifier, singleLine = true,
         placeholder = { Text(hint, color = C.Faint) },
         keyboardOptions = KeyboardOptions(keyboardType = type),
-        shape = RoundedCornerShape(14.dp),
+        shape = rc(14),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = C.Accent, unfocusedBorderColor = C.Border,
             focusedContainerColor = C.Surface2, unfocusedContainerColor = C.Surface2,
@@ -533,7 +542,7 @@ private fun Field(value: String, onChange: (String) -> Unit, hint: String, modif
 @Composable
 private fun ConnectorRow(name: String, system: String, folder: String?, onPick: () -> Unit, onRemove: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(14.dp)).background(C.Surface2).padding(14.dp),
+        Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(rc(14)).background(C.Surface2).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -556,7 +565,7 @@ private fun XenDroidRow(vm: AppViewModel) {
     val on = vm.settings.xendroid
     val state = vm.shizukuState
     Column(
-        Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(14.dp)).background(C.Surface2).padding(14.dp),
+        Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(rc(14)).background(C.Surface2).padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -620,8 +629,8 @@ private fun Scrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
 @Composable
 private fun DialogCard(content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.widthIn(max = 520.dp).clip(RoundedCornerShape(24.dp)).background(C.Surface)
-            .border(1.dp, C.Border, RoundedCornerShape(24.dp)).padding(28.dp),
+        Modifier.widthIn(max = 520.dp).clip(rc(24)).background(C.Surface)
+            .border(1.dp, C.Border, rc(24)).padding(28.dp),
     ) { content() }
 }
 
@@ -681,6 +690,104 @@ private fun MessageDialog(m: Message, onDismiss: () -> Unit) {
     }
 }
 
+// ---------------------------------------------------------------- themes
+// Every theme as a little picture of SaveRelay in its colours. Tap one to use it on this device.
+
+@Composable
+private fun ThemesDialog(vm: AppViewModel, list: List<app.saverelay.data.Themes.Theme>) {
+    val close = { vm.themes = null }
+    BackHandler(onBack = close)
+    var code by remember { mutableStateOf("") }
+    var bad by remember { mutableStateOf(false) }
+    Scrim(close) {
+        Column(
+            Modifier.widthIn(max = 820.dp).fillMaxHeight(0.92f).clip(rc(24)).background(C.Surface)
+                .border(1.dp, C.Border, rc(24)),
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(Brush.horizontalGradient(listOf(C.Accent.copy(alpha = 0.28f), C.Accent2.copy(alpha = 0.12f), Color.Transparent)))
+                    .padding(start = 24.dp, end = 16.dp, top = 18.dp, bottom = 16.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Themes", style = T.title)
+                        Text("Only this device changes. Make your own on the hub's Themes page.", style = T.small)
+                    }
+                    Btn("Done", onClick = close)
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Field(code, { code = it; bad = false }, "Paste a theme code (SR1-...)", Modifier.weight(1f), KeyboardType.Ascii)
+                    Btn("Use code", primary = true) { bad = !vm.useThemeCode(code); if (!bad) code = "" }
+                }
+                if (bad) Text("That isn't a SaveRelay theme code. They start with SR1-", style = T.small.copy(color = C.Amber))
+            }
+            val groups = listOf("mine" to "My themes", "code" to "Pasted in", "gallery" to "Community gallery", "builtin" to "Built in")
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp)) {
+                groups.forEach { (src, title) ->
+                    val group = list.filter { it.source == src }
+                    if (group.isEmpty()) return@forEach
+                    item(key = "h-$src") { Text(title.uppercase(), style = T.label, modifier = Modifier.padding(top = 10.dp, bottom = 8.dp)) }
+                    items(group.chunked(3)) { row ->
+                        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            row.forEach { t -> ThemeCard(t, t.name == vm.themeName, Modifier.weight(1f)) { vm.useTheme(t) } }
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeCard(t: app.saverelay.data.Themes.Theme, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val c = t.colours.map { Color(0xFF000000 or it.toLong()) }
+    val r = when (t.corners) { "sharp" -> 0.35f; "round" -> 1.5f; else -> 1f }
+    val shape = RoundedCornerShape((14 * C.R).dp)
+    Column(
+        modifier.clip(shape).background(C.Surface2)
+            .border(if (on) 2.dp else 1.dp, if (on) C.Accent else C.Border, shape)
+            .clickable(onClick = onClick).padding(10.dp),
+    ) {
+        // a tiny SaveRelay in this theme's colours
+        Box(Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape((10 * r).dp)).background(c[0])) {
+            ThemePattern(t.pattern, c[7], c[8], 0.6f)
+            Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).clip(RoundedCornerShape((3 * r).dp)).background(c[7]))
+                    Spacer(Modifier.width(5.dp))
+                    Box(Modifier.width(40.dp).height(5.dp).clip(CircleShape).background(c[4]))
+                    Spacer(Modifier.weight(1f))
+                    Box(Modifier.width(22.dp).height(8.dp).clip(CircleShape).background(c[7]))
+                }
+                listOf(c[7], c[8], c[2]).forEachIndexed { i, tile ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape((6 * r).dp)).background(c[1])
+                            .border(if (i == 0) 1.5.dp else 1.dp, if (i == 0) c[7] else c[3], RoundedCornerShape((6 * r).dp))
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(10.dp).clip(RoundedCornerShape((3 * r).dp)).background(tile))
+                        Spacer(Modifier.width(6.dp))
+                        Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(c[4].copy(alpha = 0.85f)))
+                        Spacer(Modifier.width(6.dp))
+                        Box(Modifier.width(14.dp).height(3.dp).clip(CircleShape).background(c[5]))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(t.name, style = T.body.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f))
+            if (on) Text("IN USE", style = T.label.copy(color = C.Accent2, fontSize = 10.sp))
+        }
+        Text("by ${t.author}", style = T.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 // ---------------------------------------------------------------- what's new
 // Versions across the top, the chosen version's changes below, grouped into New / Improved /
 // Fixed with coloured tags - the same look as the hub's What's new page.
@@ -700,8 +807,8 @@ private fun WhatsNewDialog(versions: List<app.saverelay.data.WhatsNew.Version>, 
     val v = versions.getOrNull(sel) ?: return
     Scrim(onClose) {
         Column(
-            Modifier.widthIn(max = 760.dp).fillMaxHeight(0.92f).clip(RoundedCornerShape(24.dp)).background(C.Surface)
-                .border(1.dp, C.Border, RoundedCornerShape(24.dp)),
+            Modifier.widthIn(max = 760.dp).fillMaxHeight(0.92f).clip(rc(24)).background(C.Surface)
+                .border(1.dp, C.Border, rc(24)),
         ) {
             // header band
             Column(
@@ -746,7 +853,7 @@ private fun WhatsNewDialog(versions: List<app.saverelay.data.WhatsNew.Version>, 
                     items(g.changes) { ch ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 9.dp)) {
                             Text(tag, style = T.label.copy(color = col, fontSize = 10.sp),
-                                modifier = Modifier.padding(top = 3.dp).width(84.dp).clip(RoundedCornerShape(6.dp))
+                                modifier = Modifier.padding(top = 3.dp).width(84.dp).clip(rc(6))
                                     .background(col.copy(alpha = 0.14f)).padding(vertical = 3.dp),
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                             Spacer(Modifier.width(12.dp))
@@ -777,7 +884,7 @@ private fun SendToDialog(vm: AppViewModel, s: SendTo) {
             Text(s.row.name, style = T.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(16.dp))
             s.options.forEachIndexed { i, d ->
-                val shape = RoundedCornerShape(16.dp)
+                val shape = rc(16)
                 val on = i == s.selected
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(shape)
