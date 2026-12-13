@@ -1,6 +1,7 @@
 package app.saverelay
 
 import android.Manifest
+import android.app.ActivityOptions
 import android.app.Presentation
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,6 +19,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.activity.viewModels
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
@@ -41,6 +44,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         vm.onDualSettingChanged = { updateSecondScreen() }
+        // Apps, web pages and settings open on the top screen, wherever the button was.
+        vm.launcher = { i ->
+            runCatching {
+                @Suppress("DEPRECATION")
+                val top = windowManager.defaultDisplay.displayId
+                startActivity(i, ActivityOptions.makeBasic().setLaunchDisplayId(top).toBundle())
+            }.isSuccess
+        }
         setContent { SaveRelayTheme { App(vm) } }
         getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, null)
         openFromNotification(intent)
@@ -86,6 +97,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
+        vm.launcher = null
         closeSecondScreen()
         super.onDestroy()
     }
@@ -159,6 +171,10 @@ private class BottomPresentation(
                 CompositionLocalProvider(
                     LocalActivityResultRegistryOwner provides activity,
                     LocalOnBackPressedDispatcherOwner provides activity,
+                    // Links tapped down here open on the top screen.
+                    LocalUriHandler provides object : UriHandler {
+                        override fun openUri(uri: String) = vm.openUrl(uri)
+                    },
                 ) { SaveRelayTheme { BottomScreen(vm) } }
             }
         }
