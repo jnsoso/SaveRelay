@@ -412,7 +412,7 @@ class HubTest(unittest.TestCase):
         self.assertNotEqual(self.get("/api/activity-count"), b"0")
 
     def test_themes(self):
-        t = hub.BUILTIN_THEMES[3]
+        t = next(x for x in hub.BUILTIN_THEMES if x["name"] == "Deep Ocean")
         code = hub.theme_code(t)
         self.assertTrue(code.startswith("SR1-") and len(code) < 90)
         self.assertEqual(hub.parse_theme_code("look at my theme: " + code + " :)"), t)
