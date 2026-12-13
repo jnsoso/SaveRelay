@@ -662,7 +662,7 @@ static char g_update_version[40];
 static void open_whatsnew(void) {
     HttpResult r;
     g_app.wn_count = 0;
-    if (g_app.hub_state == HUB_ONLINE && http_get(g_app.hub_addr, "/api/whats-new?limit=6", &r) == 0 && r.body.data)
+    if (g_app.hub_state == HUB_ONLINE && http_get(g_app.hub_addr, "/api/whats-new?limit=8", &r) == 0 && r.body.data)
         ui_whatsnew_parse(&g_app, (const char *)r.body.data);
     http_result_free(&r);
     g_app.wn_sel = 0;

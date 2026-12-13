@@ -905,17 +905,17 @@ static void draw_whatsnew(Canvas *c, App *a) {
     // sidebar: the versions
     gfx_round_rect(c, WN_X, top, WN_SIDE_W, WN_H, 20, C_SURFACE, 255);
     gfx_round_rect_outline(c, WN_X, top, WN_SIDE_W, WN_H, 20, 1, C_BORDER, 255);
-    gfx_text(c, &font_small, WN_X + 24, top + 22, "VERSIONS", C_FAINT);
+    gfx_text(c, &font_small, WN_X + 24, top + 18, "VERSIONS", C_FAINT);
     for (int v = 0; v < a->wn_count; v++) {
-        int ry = top + 60 + v * 70, sel = v == a->wn_sel;
-        if (ry + 62 > top + WN_H) break;
+        int ry = top + 54 + v * 57, sel = v == a->wn_sel;
+        if (ry + 54 > top + WN_H) break;
         if (sel) {
-            gfx_round_rect(c, WN_X + 12, ry, WN_SIDE_W - 24, 62, 14, C_ACCENT, 46);
-            gfx_round_rect_outline(c, WN_X + 12, ry, WN_SIDE_W - 24, 62, 14, 2, C_ACCENT, 255);
+            gfx_round_rect(c, WN_X + 12, ry, WN_SIDE_W - 24, 54, 14, C_ACCENT, 46);
+            gfx_round_rect_outline(c, WN_X + 12, ry, WN_SIDE_W - 24, 54, 14, 2, C_ACCENT, 255);
         }
-        gfx_text_fit(c, &font_bold, WN_X + 28, ry + 6, WN_SIDE_W - 66, a->wn_ver[v], sel ? C_TEXT : C_MUTED);
-        if (v == 0) gfx_circle(c, WN_X + WN_SIDE_W - 30, ry + 6 + font_bold.line_h / 2, 5, C_GREEN, 255);   // latest
-        gfx_text_fit(c, &font_small, WN_X + 28, ry + 36, WN_SIDE_W - 56, a->wn_title[v], sel ? C_MUTED : C_FAINT);
+        gfx_text_fit(c, &font_bold, WN_X + 28, ry + 2, WN_SIDE_W - 66, a->wn_ver[v], sel ? C_TEXT : C_MUTED);
+        if (v == 0) gfx_circle(c, WN_X + WN_SIDE_W - 30, ry + 2 + font_bold.line_h / 2, 5, C_GREEN, 255);   // latest
+        gfx_text_fit(c, &font_small, WN_X + 28, ry + 29, WN_SIDE_W - 56, a->wn_title[v], sel ? C_MUTED : C_FAINT);
     }
 
     // the selected version's changes
