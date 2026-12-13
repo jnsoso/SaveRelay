@@ -177,7 +177,7 @@ end
 -- The hub turns SaveRelay's changelog into simple tab-separated lines:
 --   V<TAB>version<TAB>title    G<TAB>New    I<TAB>title<TAB>detail
 local function whats_new()
-  local body, err = http_text("/api/whats-new?limit=6")
+  local body, err = http_text("/api/whats-new?limit=8")
   if not body then msgbox("What's new", err or "Couldn't load the list of changes.", "OK"); return end
   local versions, cur = {}, nil
   for _, l in ipairs(lines(body)) do
