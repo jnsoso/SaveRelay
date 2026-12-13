@@ -203,6 +203,7 @@ fun gameColor(row: GameRow?): Color {
 /** A soft wash of the selected game's colour across the top, fading as you switch games. */
 @Composable
 fun GameGlow(row: GameRow?, strength: Float = 0.30f) {
+    if (C.Bg == Color.Black) return     // true black (OLED) themes: no coloured glow
     val target = remember(row?.key, row?.icon) { gameColor(row) }
     val c by animateColorAsState(target, tween(450), label = "glow")
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(

@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.scale
 @Composable
 private fun Backdrop(icon: android.graphics.Bitmap?) {
     if (icon == null || android.os.Build.VERSION.SDK_INT < 31) return   // blur needs Android 12+
+    if (C.Bg == androidx.compose.ui.graphics.Color.Black) return       // true black (OLED) themes: no glow
     Image(icon.asImageBitmap(), null, Modifier.fillMaxSize().blur(90.dp).alpha(0.45f), contentScale = ContentScale.Crop)
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(C.Bg.copy(alpha = 0.35f), C.Bg.copy(alpha = 0.85f), C.Bg))))
 }
