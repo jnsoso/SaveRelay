@@ -3,6 +3,7 @@
 #include <coreinit/cache.h>
 #include <coreinit/event.h>
 #include <coreinit/memdefaultheap.h>
+#include <coreinit/mutex.h>
 #include <coreinit/memfrmheap.h>
 #include <coreinit/memheap.h>
 #include <coreinit/screen.h>
@@ -38,10 +39,10 @@
 
 static Game     g_games[MAX_GAMES];
 static App      g_app;
-static uint32_t g_canvas_px[UI_W * UI_H];
+static uint32_t g_canvas_px[UI_W * UI_H] __attribute__((aligned(64)));
 static uint32_t g_drc_px[854 * 480];
-static Canvas   g_canvas = { UI_W, UI_H, g_canvas_px };
-static Canvas   g_drc    = { 854, 480, g_drc_px };
+static Canvas   g_canvas = { UI_W, UI_H, g_canvas_px, 0 };
+static Canvas   g_drc    = { 854, 480, g_drc_px, 0 };
 static void    *g_tv_buf, *g_drc_buf;
 static uint32_t g_tv_size, g_drc_size;
 static char     g_device_name[41] = "wiiu";
@@ -86,10 +87,10 @@ static void screen_init(void) {
     ProcUIRegisterCallback(PROCUI_CALLBACK_RELEASE, screen_released, NULL, 100);
 }
 
-static void pad_thread_stop(void);
+static void workers_stop(void);
 
 static void screen_shutdown(void) {
-    pad_thread_stop();
+    workers_stop();
     if (g_has_screen) {
         OSScreenShutdown();
         screen_released(NULL);
@@ -133,98 +134,161 @@ static void blit(OSScreenID screen, void *base, uint32_t size, const uint32_t *s
 
 static unsigned now_ms(void) { return (unsigned)OSTicksToMilliseconds(OSGetTime()); }
 
-// The GamePad picture: shrink the frame straight into the GamePad's screen buffer.
-// (Which buffer is found on the main thread first; see present.)
-static uint32_t *g_pad_dst;
-static int g_pad_pitch;
-static void gamepad_frame(void) {
-    uint32_t *dst = g_pad_dst;
-    int pitch = g_pad_pitch;
-    if (dst) {
-        gfx_downscale_rgbx(&g_canvas, dst, 854, pitch, 0, 480);
-        DCFlushRange(dst, (uint32_t)(pitch * 480 * 4));
-    } else {
-        gfx_downscale(&g_canvas, &g_drc);
-        blit(SCREEN_DRC, g_drc_buf, g_drc_size, g_drc_px, 854, 480);
+// ---------------------------------------------------------------- drawing on three cores
+// The Wii U has three CPU cores. Each frame is cut into bands of rows; every core takes the
+// next free band, draws it, copies it to the TV picture and shrinks it into the GamePad
+// picture. So all three cores work on every part of a frame at once.
+#define BANDS     6
+#define BAND_ROWS (UI_H / BANDS)          // 120: a multiple of 3, so a band shrinks to whole GamePad rows
+#define WORKERS   2                       // plus the main thread
+#define WORKER_STACK (64 * 1024)
+
+static uint32_t *g_tv_dst, *g_pad_dst;    // this frame's back buffers (NULL: use the slow path)
+static int g_tv_pitch, g_pad_pitch;
+static OSMutex g_band_lock, g_cache_lock;
+static int g_band_next;
+static OSThread g_worker[WORKERS];
+static uint8_t *g_worker_stack[WORKERS];
+static OSEvent g_worker_go[WORKERS], g_worker_done[WORKERS];
+static volatile int g_workers, g_workers_quit;
+static float g_t_render[WORKERS + 1], g_t_out[WORKERS + 1];
+
+// Zero whole cache lines in [p, p + bytes) without reading them from memory first (dcbz).
+// The pixels are about to be overwritten anyway, and not reading them halves the traffic.
+static inline void fresh_lines(void *p, uint32_t bytes) {
+    uintptr_t a = ((uintptr_t)p + 31) & ~(uintptr_t)31, end = ((uintptr_t)p + bytes) & ~(uintptr_t)31;
+    for (; a < end; a += 32) __asm__ volatile("dcbz 0,%0" : : "r"(a) : "memory");
+}
+
+static void band_out(int b) {
+    int y0 = b * BAND_ROWS, y1 = y0 + BAND_ROWS;
+    if (g_tv_dst) {
+        for (int y = y0; y < y1; y++) {
+            uint32_t *d = g_tv_dst + y * g_tv_pitch;
+            const uint32_t *sp = g_canvas_px + y * UI_W;
+            fresh_lines(d, UI_W * 4);
+            for (int x = 0; x < UI_W; x += 4) {
+                d[x] = (sp[x] << 8) | 0xFF;
+                d[x + 1] = (sp[x + 1] << 8) | 0xFF;
+                d[x + 2] = (sp[x + 2] << 8) | 0xFF;
+                d[x + 3] = (sp[x + 3] << 8) | 0xFF;
+            }
+        }
+        DCFlushRange(g_tv_dst + y0 * g_tv_pitch, (uint32_t)(BAND_ROWS * g_tv_pitch * 4));
+    }
+    if (g_pad_dst) {
+        int p0 = y0 * 2 / 3, p1 = y1 * 2 / 3;
+        for (int y = p0; y < p1; y++) fresh_lines(g_pad_dst + y * g_pad_pitch, 854 * 4);
+        gfx_downscale_rgbx(&g_canvas, g_pad_dst, 854, g_pad_pitch, p0, p1);
+        DCFlushRange(g_pad_dst + p0 * g_pad_pitch, (uint32_t)((p1 - p0) * g_pad_pitch * 4));
     }
 }
 
-// The Wii U has three CPU cores and we drew on one. The GamePad picture is made on another
-// core while this one copies the TV picture, so a frame takes about half as long.
-static OSThread g_pad_thread;
-static uint8_t *g_pad_stack;
-#define PAD_STACK_SIZE (32 * 1024)
-static OSEvent g_pad_go, g_pad_done;
-static volatile int g_pad_running, g_pad_quit;
-
-static int pad_thread_main(int argc, const char **argv) {
-    (void)argc; (void)argv;
+// Take bands until none are left. `who` is 0 for the main thread, 1.. for the workers.
+static void do_bands(int who) {
+    float tr = 0, to = 0;
     for (;;) {
-        OSWaitEvent(&g_pad_go);
-        if (g_pad_quit) break;
-        gamepad_frame();
-        OSSignalEvent(&g_pad_done);
+        OSLockMutex(&g_band_lock);
+        int b = g_band_next < BANDS ? g_band_next++ : -1;
+        OSUnlockMutex(&g_band_lock);
+        if (b < 0) break;
+        OSTime t0 = OSGetTime();
+        Canvas band = { UI_W, (b + 1) * BAND_ROWS, g_canvas_px, b * BAND_ROWS };
+        ui_render(&band, &g_app);
+        OSTime t1 = OSGetTime();
+        band_out(b);
+        tr += OSTicksToMicroseconds(t1 - t0) / 1000.0f;
+        to += OSTicksToMicroseconds(OSGetTime() - t1) / 1000.0f;
+    }
+    g_t_render[who] = tr;
+    g_t_out[who] = to;
+}
+
+static int worker_main(int argc, const char **argv) {
+    int i = argc;
+    (void)argv;
+    for (;;) {
+        OSWaitEvent(&g_worker_go[i]);
+        if (g_workers_quit) break;
+        do_bands(i + 1);
+        OSSignalEvent(&g_worker_done[i]);
     }
     return 0;
 }
 
-static void pad_thread_start(void) {
-    if (g_pad_running) return;
-    g_pad_stack = (uint8_t *)MEMAllocFromDefaultHeapEx(PAD_STACK_SIZE, 16);
-    if (!g_pad_stack) return;
-    OSInitEvent(&g_pad_go, FALSE, OS_EVENT_MODE_AUTO);
-    OSInitEvent(&g_pad_done, FALSE, OS_EVENT_MODE_AUTO);
-    g_pad_quit = 0;
-    if (!OSCreateThread(&g_pad_thread, pad_thread_main, 0, NULL, g_pad_stack + PAD_STACK_SIZE,
-                        PAD_STACK_SIZE, 15, OS_THREAD_ATTRIB_AFFINITY_CPU2)) {
-        MEMFreeToDefaultHeap(g_pad_stack);
-        g_pad_stack = NULL;
-        return;
+static void lock_cache(void) { OSLockMutex(&g_cache_lock); }
+static void unlock_cache(void) { OSUnlockMutex(&g_cache_lock); }
+
+static void workers_start(void) {
+    if (g_workers) return;
+    OSInitMutex(&g_band_lock);
+    OSInitMutex(&g_cache_lock);
+    ui_lock = lock_cache;
+    ui_unlock = unlock_cache;
+    const OSThreadAttributes core[WORKERS] = { OS_THREAD_ATTRIB_AFFINITY_CPU0, OS_THREAD_ATTRIB_AFFINITY_CPU2 };
+    g_workers_quit = 0;
+    for (int i = 0; i < WORKERS; i++) {
+        g_worker_stack[i] = (uint8_t *)MEMAllocFromDefaultHeapEx(WORKER_STACK, 16);
+        if (!g_worker_stack[i]) break;
+        OSInitEvent(&g_worker_go[i], FALSE, OS_EVENT_MODE_AUTO);
+        OSInitEvent(&g_worker_done[i], FALSE, OS_EVENT_MODE_AUTO);
+        if (!OSCreateThread(&g_worker[i], worker_main, i, NULL, g_worker_stack[i] + WORKER_STACK,
+                            WORKER_STACK, 15, core[i])) {
+            MEMFreeToDefaultHeap(g_worker_stack[i]);
+            g_worker_stack[i] = NULL;
+            break;
+        }
+        OSSetThreadName(&g_worker[i], i ? "SaveRelay draw 2" : "SaveRelay draw 0");
+        OSResumeThread(&g_worker[i]);
+        g_workers = i + 1;
     }
-    OSSetThreadName(&g_pad_thread, "SaveRelay GamePad");
-    OSResumeThread(&g_pad_thread);
-    g_pad_running = 1;
 }
 
-static void pad_thread_stop(void) {
-    if (!g_pad_running) return;
-    g_pad_quit = 1;
-    OSSignalEvent(&g_pad_go);
-    int ret;
-    OSJoinThread(&g_pad_thread, &ret);
-    MEMFreeToDefaultHeap(g_pad_stack);
-    g_pad_stack = NULL;
-    g_pad_running = 0;
+static void workers_stop(void) {
+    if (!g_workers) return;
+    g_workers_quit = 1;
+    for (int i = 0; i < g_workers; i++) {
+        OSSignalEvent(&g_worker_go[i]);
+        int ret;
+        OSJoinThread(&g_worker[i], &ret);
+        MEMFreeToDefaultHeap(g_worker_stack[i]);
+        g_worker_stack[i] = NULL;
+    }
+    g_workers = 0;
 }
 
 static void present(void) {
     if (!g_has_screen) return;   // in the background: the screen isn't ours right now
     OSTime t0 = OSGetTime();
     g_app.ms = now_ms();
-    ui_draw(&g_canvas, &g_app);
-    OSTime t1 = OSGetTime(), t2, t3;
+    ui_prepare(&g_app);
+    OSTime t1 = OSGetTime();
+    g_tv_dst = back_buffer(SCREEN_TV, g_tv_buf, g_tv_size, UI_H, UI_W, &g_tv_pitch);
     g_pad_dst = back_buffer(SCREEN_DRC, g_drc_buf, g_drc_size, 480, 854, &g_pad_pitch);
-    if (g_pad_running && g_pad_dst) {
-        OSSignalEvent(&g_pad_go);                       // GamePad on the other core...
-        blit(SCREEN_TV, g_tv_buf, g_tv_size, g_canvas_px, UI_W, UI_H);   // ...TV on this one
-        t2 = OSGetTime();
-        OSWaitEvent(&g_pad_done);
-        t3 = OSGetTime();
-    } else {
-        gamepad_frame();
-        t3 = OSGetTime();
-        blit(SCREEN_TV, g_tv_buf, g_tv_size, g_canvas_px, UI_W, UI_H);
-        t2 = OSGetTime();
+    g_band_next = 0;
+    int n = g_workers;
+    for (int i = 0; i < WORKERS + 1; i++) g_t_render[i] = g_t_out[i] = 0;
+    for (int i = 0; i < n; i++) OSSignalEvent(&g_worker_go[i]);
+    do_bands(0);
+    for (int i = 0; i < n; i++) OSWaitEvent(&g_worker_done[i]);
+    // a screen we couldn't write straight into (unusual TV modes): the slow way
+    if (!g_tv_dst) blit(SCREEN_TV, g_tv_buf, g_tv_size, g_canvas_px, UI_W, UI_H);
+    if (!g_pad_dst) {
+        gfx_downscale(&g_canvas, &g_drc);
+        blit(SCREEN_DRC, g_drc_buf, g_drc_size, g_drc_px, 854, 480);
     }
     OSScreenFlipBuffersEx(SCREEN_TV);
     OSScreenFlipBuffersEx(SCREEN_DRC);
     g_app.frame++;
-    g_app.perf_draw = OSTicksToMicroseconds(t1 - t0) / 1000.0f;
-    int both = g_pad_running && g_pad_dst;
-    g_app.perf_tv = OSTicksToMicroseconds(both ? t2 - t1 : t2 - t3) / 1000.0f;
-    g_app.perf_gamepad = OSTicksToMicroseconds(t3 - t1) / 1000.0f;
+    float tr = 0, to = 0;
+    for (int i = 0; i < WORKERS + 1; i++) { tr += g_t_render[i]; to += g_t_out[i]; }
+    g_app.perf_prep = OSTicksToMicroseconds(t1 - t0) / 1000.0f;
+    g_app.perf_draw = tr;
+    g_app.perf_out = to;
+    g_app.perf_cores = n + 1;
     g_app.perf_total = OSTicksToMicroseconds(OSGetTime() - t0) / 1000.0f;
 }
+
 
 static void read_input(uint32_t *trig, uint32_t *hold);
 
@@ -530,7 +594,15 @@ static void remount(const char *path) {
 
 // ---------------------------------------------------------------- actions
 
+static void no_save_yet(const Game *g) {
+    char m[300];
+    snprintf(m, sizeof(m), "%.60s made a save folder on this Wii U, but there's nothing in it yet.\n"
+             "Play it and save once, then try again.", g->name);
+    message(0, "No save yet", m);
+}
+
 static void do_upload(Game *g, const char *target, int force) {
+    if (g->local_empty) { no_save_yet(g); return; }
     busy("Packing your save...", 10);
     Buffer b = {0};
     if (saves_pack(g, &b) < 0) {
@@ -591,7 +663,7 @@ static int count_unsynced(void) {
     int n = 0;
     for (int i = 0; i < g_app.count; i++) {
         SyncState s = ui_sync_state(&g_games[i]);
-        if (s == ST_LOCAL_ONLY || s == ST_LOCAL_NEWER) n++;
+        if ((s == ST_LOCAL_ONLY || s == ST_LOCAL_NEWER) && !g_games[i].local_empty) n++;
     }
     return n;
 }
@@ -604,6 +676,7 @@ static void do_backup_all(void) {
         Game *g = &g_games[i];
         SyncState s = ui_sync_state(g);
         if (s != ST_LOCAL_ONLY && s != ST_LOCAL_NEWER) continue;
+        if (g->local_empty) continue;        // nothing saved in it yet
         char t[120];
         snprintf(t, sizeof(t), "Backing up %.50s...", g->name);
         busy(t, total ? done * 100 / total : -1);
@@ -966,7 +1039,7 @@ int main(void) {
     memset(&g_app, 0, sizeof(g_app));
     ui_theme_default(&g_theme);
     theme_load();
-    pad_thread_start();
+    workers_start();
     http_tick = net_tick;
     g_app.games = g_games;
     g_app.version = APP_VERSION;
@@ -1061,11 +1134,15 @@ int main(void) {
                     else switch (ui_smart_action(&g_games[g_app.sel])) {
                         case SMART_DOWNLOAD: case SMART_CHOOSE: ask(ACT_DOWNLOAD); break;
                         case SMART_UPLOAD: busy("Checking where it can go...", -1); open_sendto(); break;
-                        default: toast(1, "Already in sync - nothing to do"); break;
+                        default:
+                            if (g_games[g_app.sel].local_empty) toast(0, "No save yet - play the game and save once");
+                            else toast(1, "Already in sync - nothing to do");
+                            break;
                     }
                 }
                 if ((trig & VPAD_BUTTON_Y) && g_app.count) {
                     if (g_app.hub_state != HUB_ONLINE) toast(0, "Hub not connected - press - to set it up");
+                    else if (g_games[g_app.sel].local_empty) no_save_yet(&g_games[g_app.sel]);
                     else { busy("Checking where it can go...", -1); open_sendto(); }
                 }
                 if ((trig & VPAD_BUTTON_X) && g_app.count) {

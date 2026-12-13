@@ -6,6 +6,7 @@
 #include <math.h>
 
 SmartAction ui_smart_action(const Game *g) {
+    if (g->local_empty && !g->hub_version) return SMART_NONE;   // nothing to send anywhere yet
     switch (ui_sync_state(g)) {
         case ST_HUB_NEWER: case ST_SENT_TO_YOU: return SMART_DOWNLOAD;
         case ST_LOCAL_NEWER: case ST_LOCAL_ONLY: return SMART_UPLOAD;
@@ -136,35 +137,78 @@ static void initials(const char *name, char out[3]) {
     out[n] = 0;
 }
 
+// Shrunk game icons, kept so each size of each icon is only worked out once (shrinking an
+// icon is slow on the Wii U, and the list shows the same few every frame).
+#define TILE_MAX 96
+#define TILE_SLOTS 40
+#define TILE_SKIP 0xFF000000u      // outside the rounded corner
+static struct { const void *key; int size, radius; unsigned used; uint32_t px[TILE_MAX * TILE_MAX]; } g_tiles[TILE_SLOTS];
+static unsigned g_tile_clock;
+
+void (*ui_lock)(void), (*ui_unlock)(void);
+static const uint32_t *tile_make(const Game *g, const unsigned *src, int size, int radius);
+
+static const uint32_t *tile_pixels(const Game *g, int size, int radius) {
+    const unsigned *src = g->icon_hi ? g->icon_hi : g->icon;
+    for (int k = 0; k < TILE_SLOTS; k++)          // usually already there (see ui_prepare)
+        if (g_tiles[k].key == src && g_tiles[k].size == size && g_tiles[k].radius == radius) {
+            g_tiles[k].used = ++g_tile_clock;
+            return g_tiles[k].px;
+        }
+    if (ui_lock) ui_lock();
+    const uint32_t *t = tile_make(g, src, size, radius);
+    if (ui_unlock) ui_unlock();
+    return t;
+}
+
+static const uint32_t *tile_make(const Game *g, const unsigned *src, int size, int radius) {
+    int slot = 0;
+    for (int k = 0; k < TILE_SLOTS; k++) {
+        if (g_tiles[k].key == src && g_tiles[k].size == size && g_tiles[k].radius == radius) {
+            g_tiles[k].used = ++g_tile_clock;
+            return g_tiles[k].px;
+        }
+        if (g_tiles[k].used < g_tiles[slot].used) slot = k;       // the least recently used
+    }
+    // Shrink the full-size icon by averaging each block of source pixels (sharp, no jaggies),
+    // and mark the cut-off corners so it sits on any background.
+    uint32_t *out = g_tiles[slot].px;
+    int sz = g->icon_hi ? 128 : 64;
+    int s0[TILE_MAX], s1[TILE_MAX];
+    for (int i = 0; i < size; i++) {
+        s0[i] = i * sz / size; s1[i] = (i + 1) * sz / size;
+        if (s1[i] <= s0[i]) s1[i] = s0[i] + 1;
+    }
+    for (int j = 0; j < size; j++)
+        for (int i = 0; i < size; i++) {
+            int dx = i < radius ? radius - i : (i >= size - radius ? i - (size - radius - 1) : 0);
+            int dy = j < radius ? radius - j : (j >= size - radius ? j - (size - radius - 1) : 0);
+            if (dx && dy && dx * dx + dy * dy > radius * radius) { out[j * size + i] = TILE_SKIP; continue; }
+            unsigned r = 0, gg = 0, b = 0, n = 0;
+            for (int sy = s0[j]; sy < s1[j]; sy++)
+                for (int sx = s0[i]; sx < s1[i]; sx++) {
+                    unsigned p = src[sy * sz + sx];
+                    r += (p >> 16) & 255; gg += (p >> 8) & 255; b += p & 255; n++;
+                }
+            out[j * size + i] = ((r / n) << 16) | ((gg / n) << 8) | (b / n);
+        }
+    g_tiles[slot].key = src; g_tiles[slot].size = size; g_tiles[slot].radius = radius;
+    g_tiles[slot].used = ++g_tile_clock;
+    return out;
+}
+
 // Game tile: real icon if the app loaded one, otherwise a coloured tile with initials.
 static void draw_tile(Canvas *c, const Game *g, int x, int y, int size, int radius) {
-    if (g->icon) {
-        // Shrink the full-size icon to the tile by averaging each block of source pixels
-        // (sharp, no jaggies), then cut the corners round so it sits on any background.
-        const unsigned *src = g->icon_hi ? g->icon_hi : g->icon;
-        int sz = g->icon_hi ? 128 : 64;
-        int s0[256], s1[256];
-        if (size > 256) size = 256;
-        for (int i = 0; i < size; i++) {
-            s0[i] = i * sz / size; s1[i] = (i + 1) * sz / size;
-            if (s1[i] <= s0[i]) s1[i] = s0[i] + 1;
-        }
+    if (g->icon && size <= TILE_MAX) {
+        const uint32_t *t = tile_pixels(g, size, radius);
         for (int j = 0; j < size; j++) {
             int py = y + j;
-            if ((unsigned)py >= (unsigned)c->h) continue;
+            if (py < c->top || py >= c->h) continue;
+            uint32_t *row = &c->px[py * c->w];
+            const uint32_t *src = &t[j * size];
             for (int i = 0; i < size; i++) {
                 int px = x + i;
-                if ((unsigned)px >= (unsigned)c->w) continue;
-                int dx = i < radius ? radius - i : (i >= size - radius ? i - (size - radius - 1) : 0);
-                int dy = j < radius ? radius - j : (j >= size - radius ? j - (size - radius - 1) : 0);
-                if (dx && dy && dx * dx + dy * dy > radius * radius) continue;
-                unsigned r = 0, gg = 0, b = 0, n = 0;
-                for (int sy = s0[j]; sy < s1[j]; sy++)
-                    for (int sx = s0[i]; sx < s1[i]; sx++) {
-                        unsigned p = src[sy * sz + sx];
-                        r += (p >> 16) & 255; gg += (p >> 8) & 255; b += p & 255; n++;
-                    }
-                c->px[py * c->w + px] = ((r / n) << 16) | ((gg / n) << 8) | (b / n);
+                if ((unsigned)px < (unsigned)c->w && src[i] != TILE_SKIP) row[px] = src[i];
             }
         }
         gfx_round_rect_outline(c, x, y, size, size, radius, 1, 0xFFFFFF, 30);
@@ -469,6 +513,8 @@ static void pattern_row(uint32_t *row, int w, int y, uint32_t base) {
 
 // Background: a dark wash of the game's colour at the top, fading to near-black.
 static void backdrop_rows(Canvas *c, int y0, int y1) {
+    if (y0 < c->top) y0 = c->top;
+    if (y1 > c->h) y1 = c->h;
     const int base[3] = { (C_BG >> 16) & 255, (C_BG >> 8) & 255, C_BG & 255 };
     for (int y = y0; y < y1; y++) {
         float t = (float)y / UI_H;
@@ -501,10 +547,6 @@ static void draw_list(Canvas *c, App *a) {
                         "Play a game and save once, then press ZR to refresh.", C_MUTED);
         return;
     }
-    if (a->sel < a->scroll) a->scroll = a->sel;
-    if (a->sel >= a->scroll + VISIBLE_ROWS) a->scroll = a->sel - VISIBLE_ROWS + 1;
-    motion_update(a);
-
     const int step = ROW_H + ROW_GAP;
     int first = (int)floorf(M.scroll) - 1, last = (int)floorf(M.scroll) + VISIBLE_ROWS + 1;
     if (first < 0) first = 0;
@@ -519,8 +561,7 @@ static void draw_list(Canvas *c, App *a) {
     // 2) the highlight, gliding between rows
     int hy = LIST_Y + (int)lroundf((M.sel - M.scroll) * step);
     soft_glow(c, LIST_X, hy, LIST_W, ROW_H, 18, C_ACCENT, 90);
-    gfx_round_rect(c, LIST_X, hy, LIST_W, ROW_H, 18, C_SURFACE2, 255);
-    gfx_round_rect(c, LIST_X, hy, LIST_W, ROW_H, 18, C_ACCENT, 30);
+    gfx_round_rect(c, LIST_X, hy, LIST_W, ROW_H, 18, mix_col(C_SURFACE2, C_ACCENT, 30), 255);
     gfx_round_rect_outline(c, LIST_X, hy, LIST_W, ROW_H, 18, 3, C_ACCENT, 255);
     gfx_round_rect(c, LIST_X + 6, hy + 18, 4, ROW_H - 36, 2, C_ACCENT, 255);   // accent bar
 
@@ -536,13 +577,15 @@ static void draw_list(Canvas *c, App *a) {
         const char *label;
         uint32_t col;
         state_text(ui_sync_state(g), &label, &col);
+        if (g->local_empty && !g->hub_version) { label = "No save yet"; col = C_FAINT; }
         int chip_w = gfx_text_width(&font_small, label) + 34;
 
         int tx = LIST_X + 100;
         gfx_text_fit(c, &font_bold, tx, y + 9, LIST_W - 100 - chip_w - 36, g->name, C_TEXT);
         char sub[96], ago[40];
         ui_format_ago(a->now, g->local_time, ago, sizeof(ago));
-        snprintf(sub, sizeof(sub), "%s  -  saved %s", g->storage, ago);
+        if (g->local_empty) snprintf(sub, sizeof(sub), "%s  -  no save yet", g->storage);
+        else snprintf(sub, sizeof(sub), "%s  -  saved %s", g->storage, ago);
         gfx_text_fit(c, &font_body, tx, y + 44, LIST_W - 100 - chip_w - 36, sub, C_MUTED);
         chip(c, LIST_X + LIST_W - 20, y + (ROW_H - 32) / 2, label, col, 1);
     }
@@ -631,17 +674,24 @@ static void glow_render(const Game *g, int w, int h, int radius) {
     }
 }
 
-void ui_forget_icons(void) { g_glow_key = NULL; }
+void ui_forget_icons(void) {
+    g_glow_key = NULL;
+    for (int k = 0; k < TILE_SLOTS; k++) g_tiles[k].key = NULL;
+}
 
 static void icon_glow(Canvas *c, const Game *g, int x, int y, int w, int h, int radius) {
     if (!g->icon || w > GLOW_MAX_W || h > GLOW_MAX_H) return;
     if (g_glow_key != g->icon || g_glow_w != w || g_glow_h != h) {
-        glow_render(g, w, h, radius);
-        g_glow_key = g->icon; g_glow_w = w; g_glow_h = h;
+        if (ui_lock) ui_lock();
+        if (g_glow_key != g->icon || g_glow_w != w || g_glow_h != h) {
+            glow_render(g, w, h, radius);
+            g_glow_key = g->icon; g_glow_w = w; g_glow_h = h;
+        }
+        if (ui_unlock) ui_unlock();
     }
     for (int py = 0; py < h; py++) {
         int yy = y + py;
-        if ((unsigned)yy >= (unsigned)c->h) continue;
+        if (yy < c->top || yy >= c->h) continue;
         const uint32_t *src = &g_glow[py * w];
         uint32_t *dst = &c->px[yy * c->w];
         for (int px = 0; px < w; px++) {
@@ -653,8 +703,8 @@ static void icon_glow(Canvas *c, const Game *g, int x, int y, int w, int h, int 
 
 static void draw_panel(Canvas *c, App *a) {
     int x = PANEL_X, y = LIST_Y, w = PANEL_W, h = LIST_BOTTOM - LIST_Y;
-    for (int i = 3; i >= 1; i--)   // soft drop shadow
-        gfx_round_rect(c, x - i, y + i * 3, w + i * 2, h, 20 + i, 0x000000, 34);
+    for (int i = 3; i >= 1; i--)   // soft drop shadow (none drawn where the panel will cover it)
+        gfx_round_rect_around(c, x - i, y + i * 3, w + i * 2, h, 20 + i, 0x000000, 34, x, y + 30, w, h - 60);
     gfx_round_rect(c, x, y, w, h, 20, C_SURFACE, 255);
     gfx_round_rect_outline(c, x, y, w, h, 20, 1, 0xFFFFFF, 18);
     if (a->count == 0) return;
@@ -673,6 +723,7 @@ static void draw_panel(Canvas *c, App *a) {
     uint32_t col;
     SyncState st = ui_sync_state(g);
     state_text(st, &label, &col);
+    if (g->local_empty && !g->hub_version) { label = "No save yet"; col = C_FAINT; }
     chip(c, px + 108, y + 66, label, col, 0);
 
     // name: up to two lines under the tile
@@ -687,7 +738,7 @@ static void draw_panel(Canvas *c, App *a) {
     gfx_text(c, &font_small, px, yy, "ON THIS CONSOLE", C_MUTED);
     yy += 30;
     ui_format_ago(a->now, g->local_time, ago, sizeof(ago));
-    yy = kv(c, px, yy, pw, "Last saved", ago) - 4;
+    yy = kv(c, px, yy, pw, "Last saved", g->local_empty ? "No save yet" : ago) - 4;
     yy = kv(c, px, yy, pw, "Storage", g->storage) - 4;
     gfx_rect(c, px, yy + 4, pw, 1, C_BORDER, 255);
     yy += 20;
@@ -715,7 +766,7 @@ static void draw_panel(Canvas *c, App *a) {
         case SMART_DOWNLOAD: what = "Sync  (download)"; break;
         case SMART_UPLOAD:   what = "Sync  (upload)"; break;
         case SMART_CHOOSE:   what = "Choose which save"; break;
-        default:             what = "Already in sync"; break;
+        default:             what = g->local_empty && !g->hub_version ? "Play it and save first" : "Already in sync"; break;
     }
     action_button(c, px, by, pw, "A", hub_ok ? what : "Hub not connected", sa != SMART_NONE, hub_ok && sa != SMART_NONE, 0);
 }
@@ -1288,10 +1339,47 @@ static void draw_toast(Canvas *c, App *a) {
     gfx_text(c, &font_body, x + 48, y + (h - font_body.line_h) / 2, a->toast, C_TEXT);
 }
 
-void ui_draw(Canvas *c, App *a) {
+void ui_prepare(App *a) {
+    gfx_init();
     if (!M.init) motion_update(a);
     if (a->view != M.view) { M.view = a->view; M.view_ms = a->ms; }
     g_open = ease_out(since(a, M.view_ms) / 220.0f);
+    if (!a->count) return;
+    if (a->sel < a->scroll) a->scroll = a->sel;
+    if (a->sel >= a->scroll + VISIBLE_ROWS) a->scroll = a->sel - VISIBLE_ROWS + 1;
+    int list = a->view != VIEW_SETTINGS && a->view != VIEW_REPORT && a->view != VIEW_HUB &&
+               a->view != VIEW_WHATSNEW && a->view != VIEW_THEMES;
+    if (!list) return;
+    motion_update(a);
+    // Shrink this frame's icons now, once, so the cores drawing bands of it just copy them.
+    const int step = ROW_H + ROW_GAP;
+    int first = (int)floorf(M.scroll) - 1, last = (int)floorf(M.scroll) + VISIBLE_ROWS + 1;
+    if (first < 0) first = 0;
+    if (last > a->count - 1) last = a->count - 1;
+    for (int i = first; i <= last; i++) {
+        int y = LIST_Y + (int)lroundf((i - M.scroll) * step);
+        if (y + ROW_H < LIST_Y - step || y > LIST_BOTTOM + step) continue;
+        const Game *g = &a->games[i];
+        float near = 1.0f - fminf(1.0f, fabsf(i - M.sel));
+        int ts = 56 + (int)(6 * near);
+        if (g->icon) tile_pixels(g, ts, 14);
+    }
+    const Game *g = &a->games[a->sel];
+    if (g->icon) {
+        tile_pixels(g, 88, 22);
+        if (g_glow_key != g->icon || g_glow_w != PANEL_W || g_glow_h != 210) {
+            glow_render(g, PANEL_W, 210, 20);
+            g_glow_key = g->icon; g_glow_w = PANEL_W; g_glow_h = 210;
+        }
+    }
+}
+
+void ui_draw(Canvas *c, App *a) {
+    ui_prepare(a);
+    ui_render(c, a);
+}
+
+void ui_render(Canvas *c, App *a) {
     backdrop_rows(c, 0, UI_H);
     if (a->view == VIEW_SETTINGS || a->view == VIEW_REPORT) {
         draw_header(c, a);
@@ -1326,8 +1414,8 @@ void ui_draw(Canvas *c, App *a) {
         // milliseconds per part of the last frame (60 fps needs the total under 16.7)
         char line[96];
         float fps = a->perf_total > 0.5f ? 1000.0f / a->perf_total : 999;
-        snprintf(line, sizeof(line), "draw %.1f  gamepad %.1f  tv %.1f  =  %.1f ms  (%.0f fps)",
-                 a->perf_draw, a->perf_gamepad, a->perf_tv, a->perf_total, fps > 999 ? 999 : fps);
+        snprintf(line, sizeof(line), "%.1f ms  (%.0f fps)   %d cores: prep %.1f  draw %.1f  screens %.1f",
+                 a->perf_total, fps > 999 ? 999 : fps, a->perf_cores, a->perf_prep, a->perf_draw, a->perf_out);
         int w = gfx_text_width(&font_small, line) + 24, py = FOOTER_Y - 48;
         gfx_round_rect(c, UI_W - w - 20, py, w, 34, 10, 0x000000, 210);
         gfx_text(c, &font_small, UI_W - w - 8, py + (34 - font_small.line_h) / 2, line, a->perf_total < 17 ? C_GREEN : 0xFBBF24);

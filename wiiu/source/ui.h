@@ -102,9 +102,10 @@ typedef struct {
     // Settings: the row picked (see SET_* in ui.c)
     int      set_sel;
 
-    // performance numbers (Settings: click the left stick): how long each part of a frame took
-    int      perf;
-    float    perf_draw, perf_gamepad, perf_tv, perf_total;
+    // performance numbers (Settings, Performance numbers): how long the last frame took.
+    // draw and out are added up over all cores (drawing, and copying to the two screens).
+    int      perf, perf_cores;
+    float    perf_prep, perf_draw, perf_out, perf_total;
 
     // toast
     char     toast[120];
@@ -139,7 +140,14 @@ SmartAction ui_smart_action(const Game *g);
 // Call when game icons are freed or reloaded (drops cached artwork).
 void ui_forget_icons(void);
 
-void ui_draw(Canvas *c, App *a);
+void ui_draw(Canvas *c, App *a);           // = ui_prepare, then ui_render
+// Drawing in parts, so several CPU cores can each draw a band of rows at the same time:
+// ui_prepare once per frame (moves animations along, readies cached artwork), then
+// ui_render for each band (a Canvas whose top..h is that band). ui_render changes nothing.
+void ui_prepare(App *a);
+void ui_render(Canvas *c, App *a);
+// Optional: called around the rare cache fills that can happen while bands are being drawn.
+extern void (*ui_lock)(void), (*ui_unlock)(void);
 // True while something on screen is moving, so the app should keep redrawing.
 int  ui_animating(const App *a);
 void ui_format_ago(long now, long t, char *out, size_t sz);

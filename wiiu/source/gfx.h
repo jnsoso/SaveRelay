@@ -6,7 +6,11 @@
 typedef struct {
     int w, h;
     uint32_t *px;      // 0x00RRGGBB
+    int top;           // rows above this are left alone (with h: draw just one band of rows)
 } Canvas;
+
+// Work out the tables the drawing uses. Call once at start-up, before drawing.
+void gfx_init(void);
 
 typedef struct {
     int off;           // offset into bits
@@ -30,6 +34,9 @@ void gfx_rect(Canvas *c, int x, int y, int w, int h, uint32_t color, int alpha);
 // Corner roundness for every rounded rect, in percent (themes: 35 sharp, 100 normal, 150 round).
 extern int gfx_radius_pct;
 void gfx_round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t color, int alpha);
+// The same, but leaving the box hx,hy,hw,hh untouched (e.g. a shadow under something opaque).
+void gfx_round_rect_around(Canvas *c, int x, int y, int w, int h, int r, uint32_t color, int alpha,
+                           int hx, int hy, int hw, int hh);
 void gfx_round_rect_outline(Canvas *c, int x, int y, int w, int h, int r, int thick, uint32_t color, int alpha);
 void gfx_circle(Canvas *c, float cx, float cy, float r, uint32_t color, int alpha);
 void gfx_line(Canvas *c, float x0, float y0, float x1, float y1, float thick, uint32_t color, int alpha);

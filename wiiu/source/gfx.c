@@ -28,30 +28,44 @@ static inline void span(uint32_t *row, int x0, int x1, uint32_t color, int a) {
 }
 
 static inline void plot(Canvas *c, int x, int y, uint32_t color, int a) {
-    if ((unsigned)x >= (unsigned)c->w || (unsigned)y >= (unsigned)c->h) return;
+    if ((unsigned)x >= (unsigned)c->w || y < c->top || y >= c->h) return;
     uint32_t *p = &c->px[y * c->w + x];
     *p = blend(*p, color, a);
 }
 
 void gfx_clear(Canvas *c, uint32_t color) {
-    for (int i = 0; i < c->w * c->h; i++) c->px[i] = color;
+    for (int i = c->top * c->w; i < c->w * c->h; i++) c->px[i] = color;
 }
 
 void gfx_rect(Canvas *c, int x, int y, int w, int h, uint32_t color, int alpha) {
-    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+    int x0 = x < 0 ? 0 : x, y0 = y < c->top ? c->top : y;
     int x1 = x + w > c->w ? c->w : x + w, y1 = y + h > c->h ? c->h : y + h;
     for (int j = y0; j < y1; j++) span(&c->px[j * c->w], x0, x1, color, alpha);
 }
+
+// Square root for edge smoothing. The Wii U's CPU has no square-root instruction (sqrtf is a
+// slow library call there), but it does have a quick reciprocal estimate; two refinement steps
+// make it exact to far better than a 256th of a pixel.
+static inline float fsqrt(float x) {
+    if (x <= 0) return 0;
+    union { float f; uint32_t i; } u = { x };
+    u.i = 0x5F3759DF - (u.i >> 1);
+    float y = u.f;
+    y = y * (1.5f - 0.5f * x * y * y);
+    y = y * (1.5f - 0.5f * x * y * y);
+    return x * y;
+}
+static inline float fmin2(float a, float b) { return a < b ? a : b; }
 
 // coverage of a pixel by a rounded rect, using distance to the corner circle
 static float rr_cover(float px, float py, float x, float y, float w, float h, float r) {
     float cx = px < x + r ? x + r : (px > x + w - r ? x + w - r : px);
     float cy = py < y + r ? y + r : (py > y + h - r ? y + h - r : py);
     float dx = px - cx, dy = py - cy;
-    float d = sqrtf(dx * dx + dy * dy) - r;
+    float d = fsqrt(dx * dx + dy * dy) - r;
     // also handle edges
-    float ex = fminf(px - x, x + w - px), ey = fminf(py - y, y + h - py);
-    float edge = fminf(ex, ey);
+    float ex = fmin2(px - x, x + w - px), ey = fmin2(py - y, y + h - py);
+    float edge = fmin2(ex, ey);
     float cov = 0.5f - d;
     if (cov > 1) cov = 1;
     if (edge + 0.5f < cov) cov = edge + 0.5f;
@@ -60,18 +74,63 @@ static float rr_cover(float px, float py, float x, float y, float w, float h, fl
 
 int gfx_radius_pct = 100;
 
-void gfx_round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t color, int alpha) {
+// How much of each pixel in a rounded corner is covered (0..255), worked out once per radius
+// at start-up (gfx_init) instead of a square root per pixel per frame. Laid out for the
+// top-left corner; the other three are mirror images.
+#define MASK_MAX_R 64
+static uint8_t *g_corner[MASK_MAX_R + 1];
+static uint8_t g_corner_bits[(MASK_MAX_R + 1) * (MASK_MAX_R + 1) * (2 * MASK_MAX_R + 1) / 6 + MASK_MAX_R + 1];
+
+void gfx_init(void) {
+    if (g_corner[1]) return;
+    uint8_t *p = g_corner_bits;
+    for (int r = 1; r <= MASK_MAX_R; r++) {
+        g_corner[r] = p;
+        for (int v = 0; v < r; v++)
+            for (int u = 0; u < r; u++) {
+                float cov = rr_cover(u + 0.5f, v + 0.5f, 0, 0, 4.0f * r, 4.0f * r, (float)r);
+                *p++ = (uint8_t)(cov * 255 + 0.5f);
+            }
+    }
+}
+
+// span, minus the box [hx0,hx1) x [hy0,hy1) if this row passes through it
+static inline void span_h(uint32_t *row, int j, int x0, int x1, uint32_t color, int a,
+                          int hx0, int hy0, int hx1, int hy1) {
+    if (j < hy0 || j >= hy1 || hx1 <= x0 || hx0 >= x1) { span(row, x0, x1, color, a); return; }
+    span(row, x0, hx0, color, a);
+    span(row, hx1, x1, color, a);
+}
+
+static inline int mask_alpha(int alpha, int m) { return (alpha * m * 257 + 32768) >> 16; }
+
+static void round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t color, int alpha,
+                       int hx0, int hy0, int hx1, int hy1) {
     if (gfx_radius_pct != 100) r = r * gfx_radius_pct / 100;
     if (r * 2 > w) r = w / 2;
     if (r * 2 > h) r = h / 2;
+    if (w <= 0 || h <= 0 || alpha <= 0) return;
+    const uint8_t *mask = r > 0 && r <= MASK_MAX_R ? g_corner[r] : NULL;
     int cx0 = x < 0 ? 0 : x, cx1 = x + w > c->w ? c->w : x + w;
-    for (int j = y; j < y + h; j++) {
-        if (j < 0 || j >= c->h) continue;
+    int j0 = y < c->top ? c->top : y, j1 = y + h > c->h ? c->h : y + h;
+    for (int j = j0; j < j1; j++) {
         uint32_t *row = &c->px[j * c->w];
-        if (j >= y + r && j < y + h - r) { span(row, cx0, cx1, color, alpha); continue; }
+        if (j >= y + r && j < y + h - r) { span_h(row, j, cx0, cx1, color, alpha, hx0, hy0, hx1, hy1); continue; }
         // a corner row: the middle is solid, only the ends need antialiasing
         int m0 = x + r, m1 = x + w - r;
-        span(row, m0 < cx0 ? cx0 : m0, m1 > cx1 ? cx1 : m1, color, alpha);
+        span_h(row, j, m0 < cx0 ? cx0 : m0, m1 > cx1 ? cx1 : m1, color, alpha, hx0, hy0, hx1, hy1);
+        if (mask) {
+            int v = j < y + r ? j - y : (y + h - 1) - j;          // rows from the top (or bottom) edge
+            const uint8_t *mr = mask + v * r;
+            for (int u = 0; u < r; u++) {
+                int a = mask_alpha(alpha, mr[u]);
+                if (!a) continue;
+                int il = x + u, ir = x + w - 1 - u;
+                if (il >= cx0 && il < cx1) row[il] = blend(row[il], color, a);
+                if (ir >= cx0 && ir < cx1 && ir != il) row[ir] = blend(row[ir], color, a);
+            }
+            continue;
+        }
         for (int i = x; i < m0; i++) {
             if (i < cx0 || i >= cx1) continue;
             float cov = rr_cover(i + 0.5f, j + 0.5f, (float)x, (float)y, (float)w, (float)h, (float)r);
@@ -85,23 +144,49 @@ void gfx_round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t color
     }
 }
 
+void gfx_round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t color, int alpha) {
+    round_rect(c, x, y, w, h, r, color, alpha, 0, 0, 0, 0);
+}
+
+void gfx_round_rect_around(Canvas *c, int x, int y, int w, int h, int r, uint32_t color, int alpha,
+                           int hx, int hy, int hw, int hh) {
+    round_rect(c, x, y, w, h, r, color, alpha, hx, hy, hx + hw, hy + hh);
+}
+
 void gfx_round_rect_outline(Canvas *c, int x, int y, int w, int h, int r, int t, uint32_t color, int alpha) {
     if (gfx_radius_pct != 100) r = r * gfx_radius_pct / 100;
     if (r * 2 > w) r = w / 2;
     if (r * 2 > h) r = h / 2;
-    for (int j = y; j < y + h; j++) {
-        if (j < 0 || j >= c->h) continue;
-        // the inside of the outline is empty: jump straight across it
-        int s0 = x + w, s1 = x + w;
-        if (j >= y + t + r && j < y + h - t - r) { s0 = x + t; s1 = x + w - t; }
-        else if (j >= y + t && j < y + h - t) { s0 = x + t + r; s1 = x + w - t - r; }
-        for (int i = x; i < x + w; i++) {
-            if (i == s0 && s1 > s0) { i = s1 - 1; continue; }
-            if (i < 0 || i >= c->w) continue;
-            float o = rr_cover(i + 0.5f, j + 0.5f, x, y, w, h, r);
-            float in = rr_cover(i + 0.5f, j + 0.5f, x + t, y + t, w - 2 * t, h - 2 * t, r > t ? r - t : 0);
-            float cov = o - in;
-            if (cov > 0) plot(c, i, j, color, (int)(alpha * cov));
+    if (w <= 0 || h <= 0 || t <= 0) return;
+    // Only the four corners are curved: there the coverage is worked out per pixel. Elsewhere
+    // the outline is straight bands t pixels thick, drawn as plain spans.
+    int k = r > t ? r : t;                     // corner square size
+    if (k * 2 > w) k = w / 2;
+    if (k * 2 > h) k = h / 2;
+    int ri = r > t ? r - t : 0;
+    int cx0 = x < 0 ? 0 : x, cx1 = x + w > c->w ? c->w : x + w;
+    for (int j = y < c->top ? c->top : y; j < y + h && j < c->h; j++) {
+        uint32_t *row = &c->px[j * c->w];
+        int corner_row = j < y + k || j >= y + h - k;
+        int band = j < y + t || j >= y + h - t;            // in the top or bottom edge
+        int m0 = corner_row ? x + k : x, m1 = corner_row ? x + w - k : x + w;
+        if (band) {
+            span(row, m0 < cx0 ? cx0 : m0, m1 > cx1 ? cx1 : m1, color, alpha);
+        } else if (!corner_row) {
+            int l1 = x + t, r0 = x + w - t;
+            span(row, cx0, l1 > cx1 ? cx1 : l1, color, alpha);
+            span(row, r0 < cx0 ? cx0 : r0, cx1, color, alpha);
+        }
+        if (!corner_row) continue;
+        for (int side = 0; side < 2; side++) {
+            int i0 = side ? x + w - k : x, i1 = side ? x + w : x + k;
+            for (int i = i0; i < i1; i++) {
+                if (i < cx0 || i >= cx1) continue;
+                float o = rr_cover(i + 0.5f, j + 0.5f, x, y, w, h, r);
+                float in = rr_cover(i + 0.5f, j + 0.5f, x + t, y + t, w - 2 * t, h - 2 * t, ri);
+                float cov = o - in;
+                if (cov > 0) row[i] = blend(row[i], color, (int)(alpha * cov));
+            }
         }
     }
 }
@@ -109,10 +194,12 @@ void gfx_round_rect_outline(Canvas *c, int x, int y, int w, int h, int r, int t,
 void gfx_circle(Canvas *c, float cx, float cy, float r, uint32_t color, int alpha) {
     int x0 = (int)floorf(cx - r - 1), x1 = (int)ceilf(cx + r + 1);
     int y0 = (int)floorf(cy - r - 1), y1 = (int)ceilf(cy + r + 1);
+    if (y0 < c->top) y0 = c->top;
+    if (y1 > c->h - 1) y1 = c->h - 1;
     for (int j = y0; j <= y1; j++)
         for (int i = x0; i <= x1; i++) {
             float dx = i + 0.5f - cx, dy = j + 0.5f - cy;
-            float cov = r + 0.5f - sqrtf(dx * dx + dy * dy);
+            float cov = r + 0.5f - fsqrt(dx * dx + dy * dy);
             if (cov <= 0) continue;
             if (cov > 1) cov = 1;
             plot(c, i, j, color, (int)(alpha * cov));
@@ -124,14 +211,15 @@ void gfx_line(Canvas *c, float x0, float y0, float x1, float y1, float th, uint3
     float miny = fminf(y0, y1) - th, maxy = fmaxf(y0, y1) + th;
     float dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy;
     float hw = th / 2;
-    for (int j = (int)miny; j <= (int)maxy; j++)
+    int jy0 = (int)miny < c->top ? c->top : (int)miny, jy1 = (int)maxy > c->h - 1 ? c->h - 1 : (int)maxy;
+    for (int j = jy0; j <= jy1; j++)
         for (int i = (int)minx; i <= (int)maxx; i++) {
             float px = i + 0.5f, py = j + 0.5f;
             float t = len2 > 0 ? ((px - x0) * dx + (py - y0) * dy) / len2 : 0;
             if (t < 0) t = 0;
             if (t > 1) t = 1;
             float qx = x0 + t * dx - px, qy = y0 + t * dy - py;
-            float cov = hw + 0.5f - sqrtf(qx * qx + qy * qy);
+            float cov = hw + 0.5f - fsqrt(qx * qx + qy * qy);
             if (cov <= 0) continue;
             if (cov > 1) cov = 1;
             plot(c, i, j, color, (int)(alpha * cov));
@@ -146,12 +234,14 @@ void gfx_arc(Canvas *c, float cx, float cy, float r, float th, float a0, float s
     float hw = th / 2, ro = r + hw + 1;
     int x0 = (int)floorf(cx - ro), x1 = (int)ceilf(cx + ro);
     int y0 = (int)floorf(cy - ro), y1 = (int)ceilf(cy + ro);
+    if (y0 < c->top) y0 = c->top;
+    if (y1 > c->h - 1) y1 = c->h - 1;
     // round caps at both ends
     float ex = cx + r * cosf(a0 + sweep), ey = cy + r * sinf(a0 + sweep);
     for (int j = y0; j <= y1; j++)
         for (int i = x0; i <= x1; i++) {
             float dx = i + 0.5f - cx, dy = j + 0.5f - cy;
-            float d = sqrtf(dx * dx + dy * dy);
+            float d = fsqrt(dx * dx + dy * dy);
             float cov = hw + 0.5f - fabsf(d - r);
             if (cov <= 0) continue;
             if (cov > 1) cov = 1;
@@ -166,7 +256,7 @@ void gfx_arc(Canvas *c, float cx, float cy, float r, float th, float a0, float s
             } else {
                 // only the head gets a round cap (the tail fades instead when fade > 0)
                 float qx = i + 0.5f - ex, qy = j + 0.5f - ey;
-                float cap = hw + 0.5f - sqrtf(qx * qx + qy * qy);
+                float cap = hw + 0.5f - fsqrt(qx * qx + qy * qy);
                 if (cap <= 0) continue;
                 cov = cap > 1 ? 1 : cap;
                 k = 1.0f;
@@ -187,11 +277,18 @@ int gfx_text(Canvas *c, const Font *f, int x, int y, const char *s, uint32_t col
     for (; *s; s++) {
         const Glyph *g = glyph(f, *s);
         const uint8_t *b = f->bits + g->off;
-        for (int j = 0; j < g->h; j++)
-            for (int i = 0; i < g->w; i++) {
-                int a = b[j * g->w + i];
-                if (a) plot(c, x + g->xoff + i, y + g->yoff + j, color, a);
+        int gx = x + g->xoff, gy = y + g->yoff;
+        // only the part of the letter inside the canvas (and this band of it)
+        int j0 = gy < c->top ? c->top - gy : 0, j1 = gy + g->h > c->h ? c->h - gy : g->h;
+        int i0 = gx < 0 ? -gx : 0, i1 = gx + g->w > c->w ? c->w - gx : g->w;
+        for (int j = j0; j < j1; j++) {
+            const uint8_t *br = b + j * g->w;
+            uint32_t *row = &c->px[(gy + j) * c->w + gx];
+            for (int i = i0; i < i1; i++) {
+                int a = br[i];
+                if (a) row[i] = blend(row[i], color, a);
             }
+        }
         x += g->adv;
     }
     return x;
