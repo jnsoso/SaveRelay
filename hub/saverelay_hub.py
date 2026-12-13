@@ -61,7 +61,9 @@ PLATFORMS = {
 
 # Where official releases come from. Forks: change this to your own "user/repo".
 UPDATE_REPO = "jnsoso/SaveRelay"
-UPDATE_CHECK_EVERY = 6 * 3600
+# How often the hub looks on GitHub for a new release by itself, so the "Update available"
+# banner shows up without restarting the app (4 checks an hour, well under GitHub's limit).
+UPDATE_CHECK_EVERY = 15 * 60
 
 lock = threading.Lock()
 DATA_DIR = "saverelay_data"
