@@ -57,6 +57,11 @@ class Settings(ctx: Context) {
         get() = p.getBoolean("xendroid", false)
         set(v) = p.edit().putBoolean("xendroid", v).apply()
 
+    /** The theme picked on this device (a line like the hub's /api/themes), empty = SaveRelay's own. */
+    var theme: String
+        get() = p.getString("theme", "") ?: ""
+        set(v) = p.edit().putString("theme", v).apply()
+
     var folders: List<FolderSetup>
         get() {
             val arr = JSONArray(p.getString("folders", "[]"))
