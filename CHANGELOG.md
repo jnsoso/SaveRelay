@@ -1,6 +1,6 @@
 # Changelog
 
-Newest first. Each version is split into **New**, **Improved** and **Fixed**; the hub's
+Newest first (there was no beta.3). Each version is split into **New**, **Improved** and **Fixed**; the hub's
 "What's new" page is made from this file, so keep that shape:
 
     ## 1.2.3 - optional short title
@@ -63,20 +63,30 @@ Newest first. Each version is split into **New**, **Improved** and **Fixed**; th
 - **Wii U: much faster drawing.** Moving through the list is a lot smoother.
 - **Wii U: sharp game pictures.** Drawn from the full-size icon instead of a stretched small one.
 
-## 1.0.0-beta.6 - A new look
+## 1.0.0-beta.6 - Updates away from home
+
+### New
+- **Thor updates without the hub.** Away from home, the Android app checks GitHub directly.
+
+## 1.0.0-beta.5 - A new look
+
+### Improved
+- **Wii U: new look.** Bigger text, the background takes on the selected game's colours, the
+  highlight glides between games, smooth scrolling, and pop-ups fade in.
+- **Thor: more polished.** A glow in the game's colours, an animated selection, a "done" check
+  that draws itself and smoother pop-ups.
+- **Hub page: a more polished look.** Softer colours, plus hover and entrance animations.
+
+## 1.0.0-beta.4 - HOME fixed, PC app window
 
 ### New
 - **PC app has its own window.** A real app window instead of an Edge page; closing it keeps
   SaveRelay running by the clock, and updates reopen by themselves.
-- **Thor updates without the hub.** Away from home, the app checks GitHub directly.
 
 ### Improved
-- **Wii U: new look.** Bigger text, the background takes on the selected game's colours, the
-  highlight glides between games, and pop-ups fade in.
 - **Wii U: smoother animations.** Timed by the clock: the spinner turns smoothly, the progress
   bar glides, and the green check draws itself.
-- **Thor: more polished.** The Android app got the same care as the Wii U.
-- **Faster update checks.** The hub looks for updates every 15 minutes instead of every 6 hours.
+- **Faster update checks.** The hub looks for updates every 15 minutes when a device asks.
 
 ### Fixed
 - **Wii U: HOME no longer freezes the console.** SaveRelay hands the screen back so the Wii U
@@ -84,7 +94,7 @@ Newest first. Each version is split into **New**, **Improved** and **Fixed**; th
 - **Thor bottom screen closes with the app.** It no longer gets stuck on the second display.
 - **Thor Settings shows the real version.** Instead of a fixed "1.0.0-beta.1".
 
-## Earlier betas
+## 1.0.0-beta.2 - Updates and polish
 
 ### New
 - **SaveRelay for Windows.** The hub as a PC app with a tray icon, "Start with Windows" and
