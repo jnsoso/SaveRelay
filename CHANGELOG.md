@@ -7,6 +7,15 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.12 - OLED Black
+
+### New
+- **OLED Black theme.** True black for OLED screens: those pixels switch off, so it looks deep and
+  saves a little battery on the Thor.
+
+### Fixed
+- **Themes page keeps your place.** Picking a theme no longer jumps you back to the top of the page.
+
 ## 1.0.0-beta.11 - Update fix
 
 ### Fixed
