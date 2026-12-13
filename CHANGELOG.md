@@ -10,6 +10,9 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
 ## Unreleased
 
 ### New
+- **Themes.** Give SaveRelay your own look on the PC, Wii U and Thor, each picking its own: 9 built-in
+  themes, a theme maker on the hub (colours, background pattern, corners, live previews and a
+  "Surprise me" button), short theme codes to share anywhere, and a community gallery.
 - **Activity page on the hub.** Every upload, download, restore, update and problem from all your
   devices, grouped by day, with filters for each device and kind, and a search box.
 
