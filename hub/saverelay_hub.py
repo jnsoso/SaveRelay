@@ -1527,6 +1527,233 @@ def render_stats(addr):
     return page("Play time - SaveRelay Hub", body, addr)
 
 
+# ============================================================ themes
+# A theme is a handful of colours, a background pattern and a corner style. Each device picks
+# its own. Themes travel as a short code ("SR1-...") that can be pasted anywhere, and the
+# community gallery lives in themes/gallery.json on GitHub.
+
+THEME_KEYS = ["bg", "surface", "surface2", "border", "text", "muted", "faint", "accent", "accent2"]
+THEME_PATTERNS = ["none", "dots", "grid", "scanlines", "stars", "diagonal"]
+THEME_CORNERS = ["sharp", "normal", "round"]
+HEX_RE = re.compile(r"^#?([0-9a-fA-F]{6})$")
+
+
+def _t(name, author, colours, pattern="none", corners="normal"):
+    return dict(zip(THEME_KEYS, ["#" + c for c in colours.split()]), name=name, author=author,
+                pattern=pattern, corners=corners)
+
+
+BUILTIN_THEMES = [
+    _t("SaveRelay", "SaveRelay", "07080a 101216 181b21 22262e f2f4f8 8a919e 525865 5b8cff 34d399"),
+    _t("Midnight Arcade", "SaveRelay", "0b0618 150d2b 1e1440 2e2158 f5f0ff a99bd1 6b5f8f ff4fd8 4fe3ff", "grid"),
+    _t("Retro Terminal", "SaveRelay", "030a05 07140b 0c1f12 143a20 b6ffc8 5fbf7a 357a48 39ff6a a8ff3e", "scanlines", "sharp"),
+    _t("Deep Ocean", "SaveRelay", "03101a 06192a 0a2338 123450 e8f6ff 8cb3cc 4f7287 2ec4ff 5effc4", "dots", "round"),
+    _t("Sunset Drive", "SaveRelay", "140a0f 23121a 2f1822 43222f fff3ec d1a99a 8a6458 ff7a45 ffc145", "diagonal", "round"),
+    _t("Starfield", "SaveRelay", "05060d 0d0f1d 141729 22263f eef0ff 9196b8 565a7a 8f7bff ffd166", "stars"),
+    _t("Forest Night", "SaveRelay", "070d09 0f1912 16241a 223527 eef7ef 92a896 56685a 7ed957 f2c14e", "dots"),
+    _t("Bubblegum", "SaveRelay", "1a0b16 2a1224 381830 4d2343 fff0fa d6a3c6 8f6383 ff8ad8 8ad8ff", "dots", "round"),
+    _t("Paper", "SaveRelay", "f4f1ea ffffff ece7dc d8d1c2 1f1d1a 6b655a 9c9586 3b6cf6 16a36a"),
+]
+DEFAULT_THEME = BUILTIN_THEMES[0]
+
+
+def _rgb(h):
+    h = h.lstrip("#")
+    return [int(h[i:i + 2], 16) for i in (0, 2, 4)]
+
+
+def _mix(a, b, t):
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(_rgb(a), _rgb(b)))
+
+
+def _ascii(s, n):
+    return "".join(ch for ch in str(s or "") if 32 <= ord(ch) < 127).strip()[:n]
+
+
+def clean_theme(t):
+    """Check a theme from outside (a code, the gallery, a form) and fill in what's missing."""
+    if not isinstance(t, dict):
+        raise ValueError("not a theme")
+    out = {}
+    for k in ("bg", "surface", "text", "accent"):
+        m = HEX_RE.match(str(t.get(k, "")))
+        if not m:
+            raise ValueError(f"missing colour: {k}")
+        out[k] = "#" + m.group(1).lower()
+    derived = {"surface2": _mix(out["surface"], out["text"], .06), "border": _mix(out["surface"], out["text"], .12),
+               "muted": _mix(out["text"], out["bg"], .42), "faint": _mix(out["text"], out["bg"], .65),
+               "accent2": out["accent"]}
+    for k, d in derived.items():
+        m = HEX_RE.match(str(t.get(k, "")))
+        out[k] = "#" + m.group(1).lower() if m else d
+    out["name"] = _ascii(t.get("name"), 24) or "My theme"
+    out["author"] = _ascii(t.get("author"), 20) or "someone"
+    out["pattern"] = t.get("pattern") if t.get("pattern") in THEME_PATTERNS else "none"
+    out["corners"] = t.get("corners") if t.get("corners") in THEME_CORNERS else "normal"
+    return out
+
+
+def theme_code(t):
+    """A short code for sharing: 9 colours, pattern + corners, then the name and author."""
+    import base64
+    raw = bytes.fromhex("".join(t[k].lstrip("#") for k in THEME_KEYS))
+    raw += bytes([THEME_PATTERNS.index(t["pattern"]) * 3 + THEME_CORNERS.index(t["corners"])])
+    raw += t["name"].encode("ascii", "ignore") + b"\0" + t["author"].encode("ascii", "ignore")
+    return "SR1-" + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def parse_theme_code(code):
+    import base64
+    code = re.sub(r"\s+", "", str(code or ""))
+    m = re.search(r"SR1-([A-Za-z0-9_-]+)", code)
+    if not m:
+        raise ValueError("that isn't a SaveRelay theme code (they start with SR1-)")
+    raw = m.group(1)
+    try:
+        b = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+        if len(b) < 28 or b[27] >= len(THEME_PATTERNS) * 3:
+            raise ValueError("too short")
+        name, _, author = b[28:].decode("ascii", "ignore").partition("\0")
+        cols = b[:27].hex()
+        return clean_theme(dict(zip(THEME_KEYS, ["#" + cols[i * 6:i * 6 + 6] for i in range(9)]), name=name,
+                                author=author, pattern=THEME_PATTERNS[b[27] // 3], corners=THEME_CORNERS[b[27] % 3]))
+    except (ValueError, TypeError) as e:
+        raise ValueError(f"that theme code is damaged ({e})")
+
+
+_GALLERY = {"t": 0, "themes": []}
+
+
+def gallery_themes():
+    """The community gallery (themes/gallery.json on GitHub), checked at most every 30 minutes."""
+    import urllib.request
+    if time.time() - _GALLERY["t"] > 1800:
+        _GALLERY["t"] = time.time()
+        try:
+            req = urllib.request.Request(f"https://raw.githubusercontent.com/{UPDATE_REPO}/main/themes/gallery.json",
+                                         headers={"User-Agent": "SaveRelay-Hub"})
+            with urllib.request.urlopen(req, timeout=6) as r:
+                items = json.loads(r.read().decode("utf-8"))
+            good = []
+            for x in items if isinstance(items, list) else []:
+                try:
+                    good.append(clean_theme(x))
+                except ValueError:
+                    pass
+            _GALLERY["themes"] = good
+        except Exception:
+            pass
+    return _GALLERY["themes"]
+
+
+def my_themes_path():
+    return os.path.join(DATA_DIR, "my_themes.json")
+
+
+def my_themes():
+    try:
+        with open(my_themes_path(), encoding="utf-8") as f:
+            return [clean_theme(x) for x in json.load(f)]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def save_my_theme(t):
+    with lock:
+        mine = [x for x in my_themes() if x["name"].lower() != t["name"].lower()] + [t]
+        os.makedirs(DATA_DIR, exist_ok=True)
+        with open(my_themes_path(), "w", encoding="utf-8") as f:
+            json.dump(mine[-50:], f, indent=1)
+
+
+def delete_my_theme(name):
+    with lock:
+        mine = [x for x in my_themes() if x["name"].lower() != name.lower()]
+        with open(my_themes_path(), "w", encoding="utf-8") as f:
+            json.dump(mine, f, indent=1)
+
+
+def all_themes():
+    """(source, theme) for every theme a device can pick: built in, the gallery, then mine."""
+    seen, out = set(), []
+    for src, items in (("builtin", BUILTIN_THEMES), ("gallery", gallery_themes()), ("mine", my_themes())):
+        for t in items:
+            key = (t["name"].lower(), src == "mine")
+            if key not in seen:
+                seen.add(key)
+                out.append((src, t))
+    return out
+
+
+def pc_theme():
+    try:
+        return clean_theme(CONFIG.get("pc_theme")) if CONFIG.get("pc_theme") else DEFAULT_THEME
+    except ValueError:
+        return DEFAULT_THEME
+
+
+# The hub page is drawn in SaveRelay's own colours; a theme swaps them for its own.
+THEME_SWAP = {"07080a": "bg", "07080f": "bg", "101216": "surface", "0f1115": "surface", "151820": "surface2",
+              "161a36": "surface2", "181b21": "surface2", "22262e": "border", "2e3440": "border", "3a4150": "border",
+              "f2f4f8": "text", "8a919e": "muted", "525865": "faint", "5b8cff": "accent", "6a97ff": "accent",
+              "5282f5": "accent", "34d399": "accent2"}
+
+
+def pattern_css(t, selector):
+    c = t["accent"] + ("33" if t["pattern"] == "stars" else "1c")
+    p = t["pattern"]
+    bg = {
+        "dots": f"background-image:radial-gradient({c} 1.2px,transparent 1.8px);background-size:22px 22px",
+        "grid": f"background-image:linear-gradient({c} 1px,transparent 1px),linear-gradient(90deg,{c} 1px,transparent 1px);background-size:34px 34px",
+        "scanlines": f"background-image:repeating-linear-gradient(0deg,{c} 0 1px,transparent 1px 4px)",
+        "diagonal": f"background-image:repeating-linear-gradient(45deg,{c} 0 2px,transparent 2px 16px)",
+        "stars": (f"background-image:radial-gradient({c} 1px,transparent 1.6px),radial-gradient({c} 1.5px,transparent 2px),"
+                  f"radial-gradient({t['accent2']}40 1px,transparent 1.6px);background-size:90px 110px,170px 150px,230px 210px;"
+                  "background-position:0 0,40px 60px,120px 30px"),
+    }.get(p)
+    if not bg:
+        return ""
+    return f"{selector}{{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;{bg}}}"
+
+
+def theme_page(html_text, t):
+    """Put a theme on a finished hub page. Bits marked <!--noswap-->...<!--/noswap--> are left alone."""
+    if t == DEFAULT_THEME:
+        return html_text
+    parts = re.split(r"(<!--noswap-->.*?<!--/noswap-->)", html_text, flags=re.S)
+    pat = re.compile("#(" + "|".join(THEME_SWAP) + ")", re.I)
+    for i, part in enumerate(parts):
+        if not part.startswith("<!--noswap-->"):
+            parts[i] = pat.sub(lambda m: t[THEME_SWAP[m.group(1).lower()]], part)
+    extra = pattern_css(t, "body::before") + ".wrap{position:relative;z-index:1}"
+    if t["corners"] == "sharp":
+        extra += ".row,.card,.stat,.tab,.btn,.empty,.tile,.pill,.wn-card,.wn-side,.ac-row,.ac-chip,input{border-radius:5px!important}"
+    elif t["corners"] == "round":
+        extra += ".row,.card,.stat,.empty,.wn-card,.wn-side,.ac-row{border-radius:28px!important}.btn{border-radius:99px!important}"
+    return "".join(parts).replace("</head>", f"<style>{extra}</style></head>", 1)
+
+
+def theme_preview_html(t, h=150):
+    """A little picture of SaveRelay in this theme: header, a few saves and a button."""
+    rad = {"sharp": 3, "normal": 9, "round": 16}[t["corners"]]
+    pat = pattern_css(t, ".pv-pat::before").replace("position:fixed", "position:absolute")
+    rows = "".join(
+        f'<div style="display:flex;align-items:center;gap:8px;background:{t["surface"]};border:1px solid {t["border"]};'
+        f'border-radius:{rad}px;padding:6px 8px;{"outline:2px solid " + t["accent"] + ";" if i == 0 else ""}">'
+        f'<span style="width:18px;height:18px;border-radius:{max(2, rad // 2)}px;background:{c}"></span>'
+        f'<span style="flex:1;height:6px;border-radius:3px;background:{t["text"]};opacity:.85"></span>'
+        f'<span style="width:26px;height:5px;border-radius:3px;background:{t["muted"]}"></span></div>'
+        for i, c in enumerate([t["accent"], t["accent2"], t["surface2"]]))
+    return (f'<!--noswap--><div class="pv-pat" style="position:relative;overflow:hidden;height:{h}px;background:{t["bg"]};'
+            f'border-radius:{rad + 4}px;padding:10px;display:flex;flex-direction:column;gap:6px">'
+            f'<style>{pat}</style>'
+            f'<div style="position:relative;display:flex;align-items:center;gap:6px;margin-bottom:2px">'
+            f'<span style="width:14px;height:14px;border-radius:4px;background:{t["accent"]}"></span>'
+            f'<span style="width:60px;height:7px;border-radius:3px;background:{t["text"]}"></span>'
+            f'<span style="margin-left:auto;width:34px;height:12px;border-radius:99px;background:{t["accent"]}"></span></div>'
+            f'<div style="position:relative;display:flex;flex-direction:column;gap:5px">{rows}</div></div><!--/noswap-->')
+
+
 # ============================================================ activity log
 # Everything that happens, from every device: uploads, downloads, restores, updates and
 # problems. Kept in saverelay_data/activity.jsonl (the newest 1000 events).
