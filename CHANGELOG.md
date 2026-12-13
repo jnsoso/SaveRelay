@@ -7,6 +7,24 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## Unreleased
+
+### New
+- **Wii U Settings menu.** A normal settings list instead of just the hub address: Hub address, Find
+  hub automatically, Theme, What's new, Report a problem, Performance numbers and About.
+- **Performance numbers (Wii U).** Settings, Performance numbers shows how long each frame takes, to
+  help make the Wii U app smoother.
+
+### Improved
+- **Smoother Wii U.** The GamePad picture is now made on a second CPU core while the TV picture is
+  copied, so each frame takes much less time.
+- **Themes change instantly on the Wii U.** Your pick is saved to the SD card when you leave Themes,
+  not on every press.
+- **Faster hub for consoles.** The hub fetches the changelog and theme gallery in the background, so
+  What's new and Themes open right away even when GitHub is slow.
+- **OLED theme.** Renamed to just "OLED", with a deeper blue, and no coloured glows on any device so
+  the black stays black.
+
 ## 1.0.0-beta.12 - OLED Black
 
 ### New
