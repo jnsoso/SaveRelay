@@ -445,6 +445,7 @@ internal fun SettingsScreen(vm: AppViewModel) {
             Spacer(Modifier.height(12.dp))
             ConnectorRow("Cemu", "Wii U", vm.settings.cemuRoot?.lastPathSegment,
                 onPick = { cemuPicker.launch(null) }, onRemove = { vm.removeCemu() })
+            XenDroidRow(vm)
             vm.settings.folders.forEach { f ->
                 ConnectorRow(f.label, PLATFORM_NAMES[f.platform] ?: f.platform, Uri.parse(f.uri).lastPathSegment,
                     onPick = { pendingSystem = f.platform to f.label; folderPicker.launch(null) },
@@ -540,6 +541,55 @@ private fun ConnectorRow(name: String, system: String, folder: String?, onPick: 
         if (folder != null) {
             Spacer(Modifier.width(8.dp))
             Btn("Remove", onClick = onRemove)
+        }
+    }
+}
+
+/** XenDroid+ has no folder to pick: Android 13 hides its saves, so SaveRelay goes through Shizuku. */
+@Composable
+private fun XenDroidRow(vm: AppViewModel) {
+    val uri = LocalUriHandler.current
+    val on = vm.settings.xendroid
+    val state = vm.shizukuState
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(14.dp)).background(C.Surface2).padding(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("XenDroid+  -  Xbox 360", style = T.body.copy(fontWeight = FontWeight.SemiBold))
+                Text(
+                    when {
+                        !on -> "Not set up"
+                        state == app.saverelay.data.ShizukuFiles.State.READY -> "Ready"
+                        state == app.saverelay.data.ShizukuFiles.State.NEEDS_PERMISSION -> "Needs your OK in Shizuku"
+                        state == app.saverelay.data.ShizukuFiles.State.NOT_RUNNING -> "Shizuku isn't running"
+                        else -> "Needs the Shizuku app"
+                    },
+                    style = T.small,
+                )
+            }
+            Btn(if (on) "Remove" else "Set up", primary = !on) { vm.setXenDroid(!on) }
+        }
+        if (on && state != app.saverelay.data.ShizukuFiles.State.READY) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Android 13 hides XenDroid+'s saves from other apps. Shizuku is a free app that lets SaveRelay " +
+                    "reach them. After each restart of this device, open Shizuku and tap Start once.",
+                style = T.small,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (state) {
+                    app.saverelay.data.ShizukuFiles.State.NOT_INSTALLED ->
+                        Btn("Get Shizuku", primary = true) { uri.openUri("https://shizuku.rikka.app/download/") }
+                    app.saverelay.data.ShizukuFiles.State.NOT_RUNNING ->
+                        Btn("Open Shizuku", primary = true) { vm.openApp(app.saverelay.data.ShizukuFiles.PACKAGE) }
+                    app.saverelay.data.ShizukuFiles.State.NEEDS_PERMISSION ->
+                        Btn("Allow SaveRelay", primary = true) { vm.allowShizuku() }
+                    else -> {}
+                }
+                Btn("Check again") { vm.checkShizuku(); vm.refresh() }
+            }
         }
     }
 }

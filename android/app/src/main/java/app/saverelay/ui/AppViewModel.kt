@@ -13,6 +13,8 @@ import app.saverelay.data.CemuConnector
 import app.saverelay.data.Destination
 import app.saverelay.data.Connector
 import app.saverelay.data.FolderConnector
+import app.saverelay.data.ShizukuFiles
+import app.saverelay.data.XenDroidConnector
 import app.saverelay.data.FolderSetup
 import app.saverelay.data.GitHubUpdates
 import app.saverelay.data.HubClient
@@ -98,12 +100,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val list = ArrayList<Connector>()
         settings.cemuRoot?.let { list.add(CemuConnector(ctx, it)) }
         settings.folders.forEach { list.add(FolderConnector(ctx, Uri.parse(it.uri), it.platform, it.label)) }
+        if (settings.xendroid) list.add(XenDroidConnector(ctx))
         return list
     }
 
-    val hasConnectors get() = settings.cemuRoot != null || settings.folders.isNotEmpty()
+    val hasConnectors get() = settings.cemuRoot != null || settings.folders.isNotEmpty() || settings.xendroid
+
+    // ------------------------------------------------------------ XenDroid+ (through Shizuku)
+
+    var shizukuState by mutableStateOf(ShizukuFiles.State.NOT_INSTALLED); private set
+
+    fun checkShizuku() {
+        shizukuState = ShizukuFiles.state(getApplication<Application>())
+    }
+
+    fun setXenDroid(on: Boolean) {
+        settings.xendroid = on
+        checkShizuku()
+        if (on && shizukuState == ShizukuFiles.State.NEEDS_PERMISSION) ShizukuFiles.requestPermission()
+        refresh()
+    }
+
+    fun allowShizuku() = ShizukuFiles.requestPermission()
+
+    fun openApp(pkg: String) {
+        val app = getApplication<Application>()
+        app.packageManager.getLaunchIntentForPackage(pkg)?.let {
+            it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { app.startActivity(it) }
+        }
+    }
 
     init {
+        ShizukuFiles.onPermissionResult { ok -> checkShizuku(); if (ok) refresh() }
+        checkShizuku()
         refresh(discoverIfMissing = true)
     }
 
@@ -116,6 +146,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 hubState = HubState.CHECKING
                 withContext(Dispatchers.IO) { HubClient.discover() }?.let { setHub(it, refreshAfter = false) }
             }
+            if (settings.xendroid) checkShizuku()
             val conns = connectors()
             val platforms = (conns.map { it.platform } + listOf("wiiu")).distinct()
             // Talk to the hub first, so a slow save scan can't make it look offline.
@@ -164,7 +195,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         it.platform == l.platform && l.platform == "wiiu" && simple(it.name).length >= 4 &&
                             simple(it.name) == simple(l.name) && "${it.platform}/${it.gameId.lowercase()}" !in localIds
                     }
-                byKey["${l.platform}/${l.gameId.lowercase()}"] = GameRow(l.platform, l.gameId, l.name, l, h, c)
+                // XenDroid+ saves don't carry the game's name; the hub's copy (from the 360) does.
+                val name = if (l.platform == "x360" && h != null) h.name else l.name
+                byKey["${l.platform}/${l.gameId.lowercase()}"] = GameRow(l.platform, l.gameId, name, l, h, c)
             }
             // Saves on the hub that this device can take (it has a connector for that system).
             val matched = byKey.values.mapNotNull { it.hub }.map { "${it.platform}/${it.gameId.lowercase()}" }.toSet()
