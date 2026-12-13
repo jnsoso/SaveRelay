@@ -122,7 +122,7 @@ main()
 check(FS["X:\\Scripts\\SaveRelay\\config.txt"]:find("server=10.0.0.9:8642", 1, true) ~= nil, "saves a new hub address (adds the port)")
 
 print("what's new")
-HTTP["/api/whats-new?limit=6"] = "V\t1.2.0\tBig one\nG\tNew\nI\tThing\tIt does stuff.\nG\tFixed\nI\tBug\tGone.\n"
+HTTP["/api/whats-new?limit=8"] = "V\t1.2.0\tBig one\nG\tNew\nI\tThing\tIt does stuff.\nG\tFixed\nI\tBug\tGone.\n"
 reset({ 4, 1 })
 main()
 check(logged("popup What's new in SaveRelay :: 1.2.0   -   Big one   (latest)"), "lists the versions")
