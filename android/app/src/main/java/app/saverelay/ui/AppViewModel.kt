@@ -124,11 +124,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun allowShizuku() = ShizukuFiles.requestPermission()
 
     fun openApp(pkg: String) {
-        val app = getApplication<Application>()
-        app.packageManager.getLaunchIntentForPackage(pkg)?.let {
-            it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { app.startActivity(it) }
-        }
+        getApplication<Application>().packageManager.getLaunchIntentForPackage(pkg)?.let { launch(it) }
+    }
+
+    /** Set by the activity: opens things on the top screen, even when tapped on the bottom one. */
+    var launcher: ((Intent) -> Boolean)? = null
+
+    /** Open another app, a web page or a settings screen. Always lands on the top (main) screen:
+     *  started from the Thor's bottom screen it would otherwise open down there, squashed. */
+    fun launch(intent: Intent): Boolean {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        launcher?.let { if (it(intent)) return true }
+        return runCatching { getApplication<Application>().startActivity(intent) }.isSuccess
+    }
+
+    fun openUrl(url: String) {
+        launch(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
 
     init {
@@ -387,10 +398,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             message = Message(true, "One-time permission",
                 "Android needs your OK for SaveRelay to install its own updates. Turn on \"Allow from this source\", " +
                     "then come back and tap Update again.", "Open settings") {
-                runCatching {
-                    app.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${app.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
+                launch(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${app.packageName}")))
             }
             return
         }
@@ -410,8 +419,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.updates", f)
                 val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { app.startActivity(intent) }
-                    .onFailure { message = Message(false, "Update failed", "Couldn't open the installer.") }
+                if (!launch(intent)) message = Message(false, "Update failed", "Couldn't open the installer.")
             }.onFailure { message = Message(false, "Update failed", it.message ?: "Couldn't download the update.") }
         }
     }
@@ -456,9 +464,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             playSession = row.key to System.currentTimeMillis() / 1000
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { getApplication<Application>().startActivity(intent) }
-                .onFailure { playSession = null; toast = "Couldn't open ${c.label}" }
+            if (!launch(intent)) { playSession = null; toast = "Couldn't open ${c.label}" }
         }
     }
 
@@ -656,8 +662,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     actionLabel = if (launch != null) "Play in ${c.label}" else null,
                     action = launch?.let { intent ->
                         {
-                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            runCatching { getApplication<Application>().startActivity(intent) }
+                            launch(intent)
                             Unit
                         }
                     })
