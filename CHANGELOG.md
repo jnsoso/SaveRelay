@@ -7,6 +7,18 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## Unreleased
+
+### Improved
+- **Much faster Wii U.** All three of the Wii U's CPU cores now draw every frame together, and
+  game icons and rounded corners are worked out once instead of every frame. Settings,
+  Performance numbers shows the new frame times.
+
+### Fixed
+- **Games with no save yet.** A game that made an empty save folder now says "No save yet" in
+  the list, and Sync explains to play it and save once first, instead of the hub's
+  "save archive contains no save files" error.
+
 ## 1.0.0-beta.13 - Smoother Wii U
 
 ### New
