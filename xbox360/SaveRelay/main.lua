@@ -395,14 +395,19 @@ function main()
     if not ask_server() then return end
   end
 
-  local xuid = Profile.GetXUID(0)
-  if not xuid or xuid == "" or xuid:match("^0+$") then
+  -- Aurora numbers the controller slots 1 to 4: use the first one that's signed in.
+  local xuid, user = nil, nil
+  for i = 1, 4 do
+    local ok, x = pcall(Profile.GetXUID, i)
+    if ok and x and x ~= "" and not tostring(x):match("^0+$") then xuid, user = tostring(x), i; break end
+  end
+  if not xuid then
     msgbox(scriptTitle, "Sign in to the profile whose saves you want to sync, then run SaveRelay again.", "OK")
     return
   end
   xuid = xuid:upper()
   local gamertag = ""
-  pcall(function() gamertag = Profile.GetGamerTag(0) or "" end)
+  pcall(function() gamertag = Profile.GetGamerTag(user) or "" end)
 
   local db_names = game_names_from_db()
   local new_version = check_update()
