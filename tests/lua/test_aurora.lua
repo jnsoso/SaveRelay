@@ -26,6 +26,7 @@ FileSystem = {
   ReadFile = function(p) return FS[p] end,
   WriteFile = function(p, d) FS[p] = d; return true end,
   GetDirectories = function(p)
+    p = p:gsub("%*%.%*$", ""):gsub("%*$", "")   -- a wildcard at the end lists the folder, like Aurora
     if p == "Hdd1:\\Content\\E0000ABCDEF12345\\" then return { { Name = "4D5307E6" }, { Name = "FFFE07D1" }, { Name = "415608C3" } } end
     return {}
   end,
