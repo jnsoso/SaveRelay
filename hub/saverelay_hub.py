@@ -75,6 +75,8 @@ PC_CEMU = "pc-cemu"   # the hub itself can deliver Wii U saves straight into Cem
 def content_hash(tar_bytes, platform):
     """Same algorithm as the Wii U app (saves.c) and the Android app.
     Wii U saves: only files under user/, with user/<account>/ rewritten to user/*/.
+    Xbox 360 saves: the files inside each save package, as <package name>/<file>, so a 360
+    save and the same save unpacked by an emulator (XenDroid+, Xenia) match.
     Other systems: every file."""
     entries = []
     with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as t:
@@ -82,13 +84,19 @@ def content_hash(tar_bytes, platform):
             if not m.isfile():
                 continue
             name = m.name.lstrip("./")
+            data = t.extractfile(m).read()
             if platform == "wiiu":
                 if not name.startswith("user/"):
                     continue
                 mm = ACCOUNT_RE.match(name)
                 if mm:
                     name = "user/*" + mm.group(2)
-            entries.append((name.encode("utf-8"), t.extractfile(m).read()))
+            if platform == "x360":
+                inner = x360_inner_files(name, data)
+                if inner is not None:
+                    entries.extend((n.encode("utf-8"), d) for n, d in inner)
+                    continue
+            entries.append((name.encode("utf-8"), data))
     entries.sort(key=lambda e: e[0])
     h = hashlib.sha1()
     for name, data in entries:
@@ -96,6 +104,18 @@ def content_hash(tar_bytes, platform):
         h.update(data)
         h.update(b"\0")
     return h.hexdigest(), len(entries)
+
+
+def x360_inner_files(path, data):
+    """A 360 save package's files as [(<package name>/<file>, bytes)], or None if it isn't one."""
+    import stfs
+    if not stfs.is_package(data):
+        return None
+    try:
+        pkg_name = path.rstrip("/").split("/")[-1]
+        return [(f"{pkg_name}/{p}", d) for p, d in stfs.unpack(data)]
+    except Exception:
+        return None
 
 
 def stfs_title(data):
@@ -554,7 +574,8 @@ def read_version(platform, game, version=None):
         return v, f.read()
 
 
-def store_save(platform, game, data, name="", device="", extra=None, target="", label="", check_conflict=False):
+def store_save(platform, game, data, name="", device="", extra=None, target="", label="", check_conflict=False,
+               always_new=False):
     try:
         chash, nfiles = content_hash(data, platform)
     except tarfile.TarError as e:
@@ -566,7 +587,7 @@ def store_save(platform, game, data, name="", device="", extra=None, target="", 
         meta = load_meta(platform, game)
         if name:
             meta["name"] = name
-        if meta["versions"] and meta["versions"][-1].get("hash") == chash:
+        if meta["versions"] and meta["versions"][-1].get("hash") == chash and not always_new:
             if target:
                 meta.setdefault("inbox", {})[target] = meta["versions"][-1]["id"]
             mark_synced(meta, device, meta["versions"][-1])
@@ -586,6 +607,8 @@ def store_save(platform, game, data, name="", device="", extra=None, target="", 
             f.write(data)
         entry = {"id": vid, "time": int(time.time()), "device": device or "unknown",
                  "size": len(data), "hash": chash, "files": nfiles}
+        if platform == "x360":
+            entry["hv"] = 2
         if label:
             entry["label"] = label[:60]
         if extra:
@@ -1115,7 +1138,8 @@ def x360_make_mine(game, vid, pkg_path, profile, console=""):
                     b = stfs.Package(b).set_owner(profile_id=profile, console_id=console or None)
                 files.append((m.name, b))
     label = f"Made yours (from v{vid})"
-    return store_save("x360", game, build_tar(files), "", "x360-tools", {"xuid": profile}, label=label)
+    return store_save("x360", game, build_tar(files), "", "x360-tools", {"xuid": profile}, label=label,
+                      always_new=True)
 
 
 def x360_import(filename, data, profile=""):
@@ -1130,8 +1154,90 @@ def x360_import(filename, data, profile=""):
     name = re.sub(r"[^A-Za-z0-9_.-]", "_", os.path.basename(filename or "save"))[:40] or "save"
     vid, _ = store_save("x360", pkg.title_id, build_tar([(f"00000001/{name}", data)]), pkg.title_name or pkg.title_id,
                         "shared", {"xuid": profile} if profile else None,
-                        label=("Imported" + (", made yours" if profile else ""))[:60])
+                        label=("Imported" + (", made yours" if profile else ""))[:60], always_new=True)
     return pkg.title_id, vid
+
+
+# ------------------------------------------------------------ 360 saves for emulators
+# XenDroid+ and Xenia keep a 360 save unpacked: content/<profile>/<title>/00000001/<save name>/<files>.
+# The hub stores the real package; these turn one into the other.
+
+def x360_unpack(tar_data):
+    """A stored 360 save as the files an emulator wants: [(<save name>/<file>, bytes)]."""
+    out = []
+    with tarfile.open(fileobj=io.BytesIO(tar_data), mode="r:") as t:
+        for m in t.getmembers():
+            if m.isfile():
+                inner = x360_inner_files(m.name, t.extractfile(m).read())
+                if inner:
+                    out.extend(inner)
+    return out
+
+
+def x360_repack(game, unpacked):
+    """Files from an emulator ([(<save name>/<file>, bytes)]) back into 360 save packages.
+    Uses the 360's own copy of each save as the template when the hub has one, so the save
+    keeps its header (profile, console, picture); otherwise makes a new one for your profile."""
+    import stfs
+    groups = {}
+    for path, data in unpacked:
+        parts = path.strip("/").split("/", 1)
+        if len(parts) == 2 and parts[0] and parts[1]:
+            groups.setdefault(parts[0], []).append((parts[1], data))
+    if not groups:
+        raise ValueError("no save files in the upload")
+    templates = {}
+    _, latest = read_version("x360", game)
+    if latest:
+        for path, pkg in x360_packages(latest):
+            templates[path.rstrip("/").split("/")[-1]] = pkg
+    xuids, console = x360_known_owner()
+    donor = next(iter(templates.values()), None)
+    out = []
+    for name, files in sorted(groups.items()):
+        tpl = templates.get(name)
+        if tpl is not None and sorted(stfs.unpack(tpl)) == sorted(files):
+            out.append((f"00000001/{name}", bytes(tpl.data)))       # unchanged: keep it exactly
+            continue
+        if tpl is None and donor is not None:
+            pkg = stfs.build(files, template=donor)                  # same game, another save
+        else:
+            pkg = stfs.build(files, template=tpl, title_id=game, profile_id=xuids[0] if xuids else None,
+                             console_id=console or None, display_name=name)
+        out.append((f"00000001/{name}", pkg))
+    return build_tar(out)
+
+
+_x360_hashes_fixed = False
+
+
+def x360_fix_hashes():
+    """Older hubs fingerprinted 360 saves by the package bytes; now it's the files inside.
+    Recompute once so saves match what emulators report."""
+    global _x360_hashes_fixed
+    if _x360_hashes_fixed:
+        return
+    _x360_hashes_fixed = True
+    for game, meta in list_platform("x360"):
+        changed = False
+        for v in meta["versions"]:
+            if v.get("hv") == 2:
+                continue
+            try:
+                with open(os.path.join(game_dir("x360", game), f"{v['id']}.tar"), "rb") as f:
+                    v["hash"], _ = content_hash(f.read(), "x360")
+                v["hv"] = 2
+                changed = True
+            except (OSError, tarfile.TarError):
+                pass
+        if changed:
+            with lock:
+                fresh = load_meta("x360", game)
+                byid = {v["id"]: v for v in meta["versions"]}
+                for v in fresh["versions"]:
+                    if v["id"] in byid and byid[v["id"]].get("hv") == 2:
+                        v["hash"], v["hv"] = byid[v["id"]]["hash"], 2
+                save_meta("x360", game, fresh)
 
 
 def weekly_recap():
@@ -1324,6 +1430,8 @@ class Handler(BaseHTTPRequestHandler):
 
         # text list for consoles:  game|name|version|time|size|device|hash|sent_to_you|your_last_synced_hash
         if len(p) == 2 and p[0] == "list" and self.ids_ok(p[1]):
+            if p[1] == "x360":
+                x360_fix_hashes()
             me = qv("device")
             lines = []
             devs = load_devices()
@@ -1447,6 +1555,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, json.dumps(meta), "application/json")
 
         if p[0] == "save" and len(p) in (3, 4) and self.ids_ok(p[1], p[2]):
+            if p[1] == "x360":
+                x360_fix_hashes()
             if len(p) == 4:
                 if not p[3].isdigit():
                     return self.err(400, "bad version")
@@ -1454,6 +1564,8 @@ class Handler(BaseHTTPRequestHandler):
             v, data = read_version(p[1], p[2], version)
             if not v:
                 return self.err(404, "no save on hub")
+            if p[1] == "x360" and qv("layout") == "unpacked":
+                data = build_tar(x360_unpack(data))      # for XenDroid+ / Xenia
             if qv("device") and ID_RE.match(qv("device")):
                 clear_inbox(p[1], p[2], qv("device"))
                 set_synced(p[1], p[2], qv("device"), v)
@@ -1646,6 +1758,14 @@ class Handler(BaseHTTPRequestHandler):
         if target and not ID_RE.match(target):
             return self.err(400, "bad target")
         data = b"".join(chunks)
+        if p[2] == "x360" and q.get("layout", [""])[0] == "unpacked":
+            try:                                          # from XenDroid+ / Xenia: back into a 360 save
+                x360_fix_hashes()
+                with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as t:
+                    files = [(m.name, t.extractfile(m).read()) for m in t.getmembers() if m.isfile()]
+                data = x360_repack(p[3].upper(), files)
+            except (tarfile.TarError, ValueError) as e:
+                return self.err(400, f"couldn't turn this into a 360 save: {e}")
         try:
             vid, new = store_save(p[2], p[3], data, q.get("name", [""])[0][:100],
                                   device_id(q.get("device", [""])[0])[:40], target=target if target != PC_CEMU else "",
