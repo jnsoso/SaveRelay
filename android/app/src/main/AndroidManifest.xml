@@ -9,6 +9,12 @@
     <!-- "Wind Waker HD is ready from your Wii U" -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- to see whether Shizuku and XenDroid+ are installed -->
+    <queries>
+        <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="xendroid.compose.fork" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -35,5 +41,13 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_paths" />
         </provider>
+        <!-- Shizuku talks to SaveRelay through this (for XenDroid+ saves) -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 </manifest>
