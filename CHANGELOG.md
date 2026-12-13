@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Xbox 360 saves on the Ayn Thor (XenDroid+).** Settings → Emulators → XenDroid+. Android 13
+  hides XenDroid+'s saves from other apps, so SaveRelay reaches them through the free Shizuku app
+  (open Shizuku and tap Start once after each restart). The hub turns XenDroid+'s files into a real
+  360 save and back, keeping your 360's profile and picture.
+- **Xbox 360 script works on real hardware.** Fixed the crash on start (profile slots), game IDs that
+  Aurora hands back as decimals, and finding your saves under your profile's offline ID. Errors now
+  show a readable message, and the script keeps its own log.txt in its folder.
+- **Thor: Check for updates** button in Settings.
+- **Wii U: much faster drawing,** sharp game pictures, a crisp logo, and the spinner keeps turning
+  while syncing, updating and closing.
+- **PC app is now just "SaveRelay.exe"** (it renames itself when it updates), the page no longer
+  flashes every 20 seconds, and no more "Failed to remove temporary directory" after updating.
+- **Icon:** the blue arrowhead now matches the green one.
 - **Report a problem.** Every app can now point you to SaveRelay's bug report form on GitHub.
   PC (link at the bottom of the hub page) and Ayn Thor (Settings) open it with your device and
   version already filled in; the Wii U (press X in Settings) shows a QR code to scan with your
