@@ -7,7 +7,7 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
-## Unreleased
+## 1.0.0-beta.14 - Wii U on three cores
 
 ### Improved
 - **Much faster Wii U.** All three of the Wii U's CPU cores now draw every frame together, and
