@@ -7,11 +7,14 @@ Newest first. Each version is split into **New**, **Improved** and **Fixed**; th
     ### New
     - **Short title.** One or two sentences about it.
 
-## Unreleased
+## 1.0.0-beta.9 - What's new everywhere
 
 ### New
-- **What's new page.** Every SaveRelay version and what changed, grouped and searchable, on the
-  hub page.
+- **What's new, on every device.** Every SaveRelay version and what changed, grouped into New,
+  Improved and Fixed: a page on the hub (and the PC app), a screen on the Wii U (Settings, then
+  +), a window on the Thor (Settings, What's new) and a list in the Xbox 360 script.
+- **Xbox 360 saves go both ways.** Tested on real hardware: a 360 save played on the Thor in
+  XenDroid+ and sent back loads on the Xbox 360.
 
 ### Fixed
 - **Thor bottom screen opens things on the top screen.** Buttons like Get Shizuku, Open
