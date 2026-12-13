@@ -460,6 +460,13 @@ internal fun SettingsScreen(vm: AppViewModel) {
             }
         }
         Card {
+            Text("Updates", style = T.h2)
+            Text("You're on SaveRelay ${vm.appVersion()}. SaveRelay checks by itself now and then; tap to check right now.",
+                style = T.muted)
+            Spacer(Modifier.height(12.dp))
+            Btn("Check for updates") { vm.checkForUpdates() }
+        }
+        Card {
             Text("Report a problem", style = T.h2)
             Text("Opens SaveRelay's bug report form on GitHub with this device and version filled in. " +
                 "You check it over and press Submit yourself - nothing is sent automatically.", style = T.muted)

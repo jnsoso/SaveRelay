@@ -327,6 +327,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "0"
     }.getOrDefault("0")
 
+    /** "Check for updates" in Settings: ask the hub, or GitHub if the hub isn't reachable, right now. */
+    fun checkForUpdates() {
+        if (busy != null) return
+        viewModelScope.launch {
+            busy = "Checking for updates..."
+            val found = withContext(Dispatchers.IO) {
+                runCatching { HubClient(settings.hub).checkUpdate("android", appVersion()) }.getOrNull()?.let { it to null }
+                    ?: runCatching { GitHubUpdates.check(appVersion()) }.getOrNull()?.let { it.version to it.apkUrl }
+            }
+            busy = null
+            if (found != null) {
+                updateVersion = found.first
+                updateApkUrl = found.second
+                message = Message(true, "SaveRelay ${found.first} is available", "Tap Update to install it.", "Update") { installUpdate() }
+            } else {
+                message = Message(true, "You're up to date", "SaveRelay ${appVersion()} is the newest version.")
+            }
+        }
+    }
+
     /** Download the new APK (through the hub, or straight from GitHub) and hand it to Android's installer. */
     fun installUpdate() {
         val app = getApplication<Application>()
