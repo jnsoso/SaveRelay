@@ -23,6 +23,7 @@ import app.saverelay.data.HubSave
 import app.saverelay.data.HubVersion
 import app.saverelay.data.LocalSave
 import app.saverelay.data.Settings
+import app.saverelay.data.WhatsNew
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -370,6 +371,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "0"
     }.getOrDefault("0")
+
+    /** What's new: the changelog, shown in its own window. Null = closed. */
+    var whatsNew by mutableStateOf<List<WhatsNew.Version>?>(null)
+
+    fun openWhatsNew() {
+        if (busy != null) return
+        viewModelScope.launch {
+            busy = "Loading what's new..."
+            val r = withContext(Dispatchers.IO) { runCatching { WhatsNew.load(settings.hub) } }
+            busy = null
+            r.onSuccess { whatsNew = it }
+                .onFailure { message = Message(false, "What's new", it.message ?: "Couldn't load the list of changes.") }
+        }
+    }
 
     /** "Check for updates" in Settings: ask the hub, or GitHub if the hub isn't reachable, right now. */
     fun checkForUpdates() {

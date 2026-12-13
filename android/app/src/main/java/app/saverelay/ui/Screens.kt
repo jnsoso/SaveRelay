@@ -94,6 +94,7 @@ fun Overlays(vm: AppViewModel) {
         ConfirmDialog(c, onCancel = { vm.confirm = null }, onOk = { vm.confirm = null; c.action() })
     }
     vm.message?.let { m -> MessageDialog(m) { vm.message = null } }
+    vm.whatsNew?.let { WhatsNewDialog(it) { vm.whatsNew = null } }
     Toast(vm)
 }
 
@@ -465,7 +466,10 @@ internal fun SettingsScreen(vm: AppViewModel) {
             Text("You're on SaveRelay ${vm.appVersion()}. SaveRelay checks by itself now and then; tap to check right now.",
                 style = T.muted)
             Spacer(Modifier.height(12.dp))
-            Btn("Check for updates") { vm.checkForUpdates() }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Btn("Check for updates") { vm.checkForUpdates() }
+                Btn("What's new") { vm.openWhatsNew() }
+            }
         }
         Card {
             Text("Report a problem", style = T.h2)
@@ -672,6 +676,93 @@ private fun MessageDialog(m: Message, onDismiss: () -> Unit) {
                 }
             } else {
                 Btn("OK", Modifier.fillMaxWidth(), onClick = onDismiss)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- what's new
+// Versions across the top, the chosen version's changes below, grouped into New / Improved /
+// Fixed with coloured tags - the same look as the hub's What's new page.
+
+private fun categoryStyle(name: String): Pair<Color, String> = when (name.lowercase()) {
+    "new" -> C.Green to "NEW"
+    "improved" -> C.Accent to "IMPROVED"
+    "fixed" -> C.Amber to "FIXED"
+    "removed" -> C.Red to "REMOVED"
+    else -> C.Muted to "CHANGED"
+}
+
+@Composable
+private fun WhatsNewDialog(versions: List<app.saverelay.data.WhatsNew.Version>, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    var sel by remember { mutableStateOf(0) }
+    val v = versions.getOrNull(sel) ?: return
+    Scrim(onClose) {
+        Column(
+            Modifier.widthIn(max = 760.dp).fillMaxHeight(0.92f).clip(RoundedCornerShape(24.dp)).background(C.Surface)
+                .border(1.dp, C.Border, RoundedCornerShape(24.dp)),
+        ) {
+            // header band
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(Brush.horizontalGradient(listOf(C.Accent.copy(alpha = 0.28f), C.Green.copy(alpha = 0.12f), Color.Transparent)))
+                    .padding(start = 24.dp, end = 16.dp, top = 18.dp, bottom = 16.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("What's new", style = T.title, modifier = Modifier.weight(1f))
+                    Btn("Close", onClick = onClose)
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    versions.forEachIndexed { i, ver -> FilterChip(if (i == 0) "${ver.version}  -  latest" else ver.version, i == sel) { sel = i } }
+                }
+            }
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(24.dp)) {
+                item(key = "head-${v.version}") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Version ${v.version}", style = T.title.copy(fontSize = 22.sp))
+                            if (v.title.isNotEmpty()) Text(v.title, style = T.muted)
+                        }
+                        Text("${v.count} change${if (v.count == 1) "" else "s"}", style = T.small.copy(color = C.Text),
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(C.Surface2).padding(horizontal = 12.dp, vertical = 6.dp))
+                    }
+                }
+                v.groups.forEach { g ->
+                    val (col, tag) = categoryStyle(g.name)
+                    item(key = "g-${v.version}-${g.name}") {
+                        Row(Modifier.padding(top = 22.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.clip(RoundedCornerShape(50)).background(col.copy(alpha = 0.14f)).padding(horizontal = 12.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(col))
+                                Spacer(Modifier.width(8.dp))
+                                Text("${g.name.uppercase()}  ${g.changes.size}", style = T.label.copy(color = col))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Box(Modifier.weight(1f).height(1.dp).background(Brush.horizontalGradient(listOf(col.copy(alpha = 0.4f), Color.Transparent))))
+                        }
+                    }
+                    items(g.changes) { ch ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 9.dp)) {
+                            Text(tag, style = T.label.copy(color = col, fontSize = 10.sp),
+                                modifier = Modifier.padding(top = 3.dp).width(84.dp).clip(RoundedCornerShape(6.dp))
+                                    .background(col.copy(alpha = 0.14f)).padding(vertical = 3.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(ch.title, style = T.body.copy(fontWeight = FontWeight.SemiBold))
+                                if (ch.detail.isNotEmpty()) {
+                                    Row(Modifier.padding(top = 4.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+                                        Box(Modifier.width(2.dp).fillMaxHeight().background(col.copy(alpha = 0.45f)))
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(ch.detail, style = T.muted.copy(lineHeight = 21.sp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
