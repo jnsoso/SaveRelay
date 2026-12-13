@@ -1735,6 +1735,10 @@ def theme_page(html_text, t):
         if not part.startswith("<!--noswap-->"):
             parts[i] = pat.sub(lambda m: t[THEME_SWAP[m.group(1).lower()]], part)
     extra = pattern_css(t, "body::before") + ".wrap{position:relative;z-index:1}"
+    if t["bg"] == "#000000":    # true black (OLED): no glows or coloured light anywhere
+        extra += ("body{background:var(--bg)!important}.stat::after{display:none}.stat{background:var(--s1)!important}"
+                  ".logo,.tab.on,.btn.p,.btn.p:hover,.row:hover,.th-card.on{box-shadow:none!important}"
+                  ".th-hero{background:var(--s1)!important}")
     if t["corners"] == "sharp":
         extra += ".row,.card,.stat,.tab,.btn,.empty,.tile,.pill,.wn-card,.wn-side,.ac-row,.ac-chip,input{border-radius:5px!important}"
     elif t["corners"] == "round":
