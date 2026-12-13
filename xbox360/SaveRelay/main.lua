@@ -24,7 +24,7 @@ local APP_VERSION = "1.0.0-beta.1"
 local CONTENT_DRIVE = "Hdd1:"
 local SKIP_TITLES = { ["FFFE07D1"] = true, ["00000000"] = true, ["FFFE07DF"] = true }
 
-local cfg = { server = "", device = "xbox360" }
+local cfg = { server = "", device = "xbox360", xuid = "" }
 local base = ""
 
 ---------------------------------------------------------------- helpers
@@ -156,7 +156,8 @@ local function load_config()
 end
 
 local function save_config()
-  local text = "# SaveRelay settings\r\nserver=" .. cfg.server .. "\r\ndevice=" .. cfg.device .. "\r\n"
+  local text = "# SaveRelay settings\r\nserver=" .. cfg.server .. "\r\ndevice=" .. cfg.device ..
+    "\r\nxuid=" .. cfg.xuid .. "\r\n"
   pcall(FileSystem.WriteFile, config_path(), text)
 end
 
@@ -235,6 +236,45 @@ end
 -- The hard drive's name depends on the Aurora version: "Hdd1:" or Aurora's own
 -- "\\Xbox360\\System\\Hdd1". Use whichever one shows this profile's saves.
 local DRIVES = { "Hdd1:", "\\Xbox360\\System\\Hdd1" }
+
+-- Profile folders in Content: 16 hex digits each.
+local function content_profiles()
+  for _, drive in ipairs(DRIVES) do
+    local out = {}
+    for _, n in ipairs(list_dirs(drive .. "\\Content\\")) do
+      local u = n:upper()
+      if #u == 16 and u:match("^%x+$") and u ~= "0000000000000000" then table.insert(out, u) end
+    end
+    if #out > 0 then CONTENT_DRIVE = drive; return out end
+  end
+  return {}
+end
+
+-- Saves live under the profile's offline ID (starts with E), but Aurora may hand us the
+-- online one (0009..., sometimes without its leading zeros). Find the folder that's really yours.
+local function resolve_xuid(raw, gamertag)
+  local x = tostring(raw or ""):upper():gsub("^0X", "")
+  if x:match("^%x+$") and #x < 16 then x = string.rep("0", 16 - #x) .. x end
+  local folders = content_profiles()
+  local have = {}
+  for _, f in ipairs(folders) do have[f] = true end
+  log("Profile " .. x .. "; save folders: " .. (#folders > 0 and table.concat(folders, ", ") or "none"))
+  if have[x] then return x end
+  if cfg.xuid ~= "" and have[cfg.xuid] then return cfg.xuid end
+  local offline = {}
+  for _, f in ipairs(folders) do if f:sub(1, 1) == "E" then table.insert(offline, f) end end
+  if #offline == 1 then return offline[1] end
+  if #offline > 1 then
+    local r = Script.ShowPopupList("Which saves are " .. (gamertag ~= "" and gamertag .. "'s" or "yours") .. "?",
+      "Pick your profile's save folder", offline)
+    if r and not r.Canceled and offline[r.Selected.Key] then
+      cfg.xuid = offline[r.Selected.Key]
+      save_config()
+      return cfg.xuid
+    end
+  end
+  return x
+end
 
 local function scan_saves(xuid)
   local root, titles = nil, {}
@@ -444,9 +484,9 @@ local function run()
     msgbox(scriptTitle, "Sign in to the profile whose saves you want to sync, then run SaveRelay again.", "OK")
     return
   end
-  xuid = xuid:upper()
   local gamertag = ""
   pcall(function() gamertag = Profile.GetGamerTag(user) or "" end)
+  xuid = resolve_xuid(xuid, gamertag)
 
   local db_names = game_names_from_db()
   local new_version = check_update()
