@@ -7,7 +7,7 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
-## Unreleased
+## 1.0.0-beta.13 - Smoother Wii U
 
 ### New
 - **Wii U Settings menu.** A normal settings list instead of just the hub address: Hub address, Find
