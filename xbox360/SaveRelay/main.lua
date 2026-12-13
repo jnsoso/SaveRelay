@@ -172,6 +172,41 @@ local function http_text(path)
   return body
 end
 
+---------------------------------------------------------------- what's new
+
+-- The hub turns SaveRelay's changelog into simple tab-separated lines:
+--   V<TAB>version<TAB>title    G<TAB>New    I<TAB>title<TAB>detail
+local function whats_new()
+  local body, err = http_text("/api/whats-new?limit=6")
+  if not body then msgbox("What's new", err or "Couldn't load the list of changes.", "OK"); return end
+  local versions, cur = {}, nil
+  for _, l in ipairs(lines(body)) do
+    local kind, a, b = l:match("^(%u)\t([^\t]*)\t?(.*)$")
+    if kind == "V" then
+      cur = { version = a, title = b, text = {} }
+      table.insert(versions, cur)
+    elseif cur and kind == "G" then
+      table.insert(cur.text, (#cur.text > 0 and "\n" or "") .. a:upper())
+    elseif cur and kind == "I" then
+      table.insert(cur.text, "- " .. a)
+    end
+  end
+  if #versions == 0 then msgbox("What's new", "Couldn't load the list of changes.", "OK"); return end
+  while true do
+    local items = {}
+    for i, v in ipairs(versions) do
+      table.insert(items, v.version .. (v.title ~= "" and ("   -   " .. v.title) or "") .. (i == 1 and "   (latest)" or ""))
+    end
+    local r = Script.ShowPopupList("What's new in SaveRelay", "Nothing here yet", items)
+    if r == nil or r.Canceled then return end
+    local v = versions[r.Selected.Key]
+    if not v then return end
+    local text = table.concat(v.text, "\n")
+    if #text > 900 then text = text:sub(1, 880) .. "\n...\nMore on the hub's What's new page." end
+    msgbox("SaveRelay " .. v.version, text, "OK")
+  end
+end
+
 local function ask_server()
   local r = Script.ShowKeyboard("SaveRelay - Hub address",
     "Type the address shown in the SaveRelay Hub window on your PC (for example 192.168.1.20:8642).",
@@ -523,6 +558,8 @@ local function run()
       table.insert(items, "Update SaveRelay to " .. new_version)
       table.insert(kinds, "update")
     end
+    table.insert(items, "What's new")
+    table.insert(kinds, "whatsnew")
     table.insert(items, "Report a problem")
     table.insert(kinds, "report")
     table.insert(items, "Exit")
@@ -535,6 +572,7 @@ local function run()
     if pick == "exit" then return
     elseif pick == "update" then install_update(new_version); return
     elseif pick == "settings" then ask_server()
+    elseif pick == "whatsnew" then whats_new()
     elseif pick == "report" then
       msgbox("Report a problem",
         "Found a bug? Tell us on GitHub from your phone or PC:\n\n" ..
