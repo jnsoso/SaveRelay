@@ -1784,6 +1784,12 @@ button.btn{color:var(--t);font:inherit;font-weight:600;font-size:14px}button.btn
 """
 
 
+# Picking a theme reloads the page in its colours; this keeps you at the same spot on it.
+THEMES_JS = """(()=>{try{const y=sessionStorage.getItem('sr_th_y');if(y!==null){sessionStorage.removeItem('sr_th_y');
+scrollTo(0,+y);requestAnimationFrame(()=>scrollTo(0,+y))}}catch(e){}
+for(const f of document.querySelectorAll('form'))f.addEventListener('submit',()=>{try{sessionStorage.setItem('sr_th_y',scrollY)}catch(e){}})})()"""
+
+
 def render_themes(addr, notice=""):
     cur = pc_theme()
     sections = {"builtin": [], "gallery": [], "mine": []}
@@ -1814,7 +1820,8 @@ def render_themes(addr, notice=""):
     body = (f"<style>{THEMES_CSS}</style>{hero}{note}"
             f'<h2 class="th-sec" id="mine">My themes</h2><p class="th-sub">Made by you, or pasted in from a code.</p><div class="th-grid">{mine}</div>'
             f'<h2 class="th-sec">Community gallery</h2><p class="th-sub">Shared by SaveRelay players.</p><div class="th-grid">{gal}</div>'
-            f'<h2 class="th-sec">Built in</h2><p class="th-sub">Comes with SaveRelay.</p><div class="th-grid">{"".join(sections["builtin"])}</div>')
+            f'<h2 class="th-sec">Built in</h2><p class="th-sub">Comes with SaveRelay.</p><div class="th-grid">{"".join(sections["builtin"])}</div>'
+            f"<script>{THEMES_JS}</script>")
     return page("Themes - SaveRelay Hub", body, addr)
 
 
@@ -2189,7 +2196,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == ["activity"]:
             return self.send(200, render_activity(self.addr), "text/html; charset=utf-8")
         if p == ["themes"]:
-            return self.send(200, render_themes(self.addr), "text/html; charset=utf-8")
+            return self.send(200, render_themes(self.addr, qv("notice")[:200]), "text/html; charset=utf-8")
         if p == ["themes", "make"]:
             try:
                 start = parse_theme_code(qv("code")) if qv("code") else None
@@ -2623,7 +2630,12 @@ class Handler(BaseHTTPRequestHandler):
                         notice = f"Saved {t['name']} to your themes. Your Wii U and Thor can pick it too."
             except ValueError as e:
                 notice = str(e)
-            return self.send(200, render_themes(self.addr, notice), "text/html; charset=utf-8")
+            # back to the Themes page (where you were on it: see THEMES_JS)
+            self.send_response(303)
+            self.send_header("Location", "/themes?notice=" + quote(notice))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if p == ["settings"]:
             length = min(int(self.headers.get("Content-Length", "0") or 0), 8192)
             form = parse_qs(self.rfile.read(length).decode("utf-8", "ignore"))
