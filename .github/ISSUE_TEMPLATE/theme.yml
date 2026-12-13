@@ -1,0 +1,23 @@
+name: Share a theme
+description: Put your SaveRelay theme in the community gallery for everyone.
+title: "Theme: "
+labels: ["theme"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing your theme! 🎨 The theme maker on the hub fills the code in for you.
+        Once it's approved, it shows up in the Themes screen on every PC, Wii U and Thor running SaveRelay.
+        Please keep the name friendly, and don't use the names of real companies, games or characters.
+  - type: textarea
+    id: code
+    attributes:
+      label: Theme code
+      description: The code from the theme maker. It starts with SR1-
+      placeholder: SR1-...
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything you'd like to say about it? (optional)
