@@ -554,9 +554,9 @@ local function run()
     end
     table.insert(items, hub and ("Settings  (hub " .. cfg.server .. ")") or ("Hub offline - change address (" .. cfg.server .. ")"))
     table.insert(kinds, "settings")
-    if new_version then
-      table.insert(items, "Update SaveRelay to " .. new_version)
-      table.insert(kinds, "update")
+    if new_version then   -- at the top, so it isn't lost below a long list of games
+      table.insert(items, 1, "Update SaveRelay to " .. new_version)
+      table.insert(kinds, 1, "update")
     end
     table.insert(items, "What's new")
     table.insert(kinds, "whatsnew")
