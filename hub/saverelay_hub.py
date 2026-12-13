@@ -1003,6 +1003,31 @@ links.forEach(a=>a.classList.toggle('on',!!cur&&a.dataset.v===cur.id))}
 addEventListener('scroll',mark,{passive:true});mark()})()"""
 
 
+ASCII_FOLD = {"\u2192": "->", "\u2190": "<-", "\u2014": " - ", "\u2013": "-", "\u2018": "'", "\u2019": "'",
+              "\u201c": '"', "\u201d": '"', "\u2026": "...", "\u00a0": " "}
+
+
+def whats_new_text(limit=6):
+    """The changelog for the consoles, in a form that's easy to read in C or Lua: one line per
+    thing, tab-separated, plain ASCII (the Wii U's font has nothing else).
+        V<TAB>version<TAB>title     G<TAB>New     I<TAB>title<TAB>detail
+    Only released versions; newest first."""
+    def clean(s):
+        s = "".join(ASCII_FOLD.get(ch, ch) for ch in s)
+        s = s.replace("**", "").replace("`", "").replace("\t", " ")
+        return s.encode("ascii", "ignore").decode()
+    out = []
+    versions = [v for v in parse_changelog(changelog_text()) if v["version"][:1].isdigit()][:limit]
+    for v in versions:
+        out.append(f"V\t{clean(v['version'])}\t{clean(v['title'])}")
+        for cat, items in v["groups"]:
+            if not items:
+                continue
+            out.append(f"G\t{clean(cat)}")
+            out += [f"I\t{clean(t)}\t{clean(d)}" for t, d in items]
+    return "\n".join(out) + "\n"
+
+
 def render_whats_new(addr):
     versions = parse_changelog(changelog_text())
     released = [v for v in versions if v["version"][:1].isdigit()]
@@ -1572,6 +1597,11 @@ class Handler(BaseHTTPRequestHandler):
 
         if p == ["ping"]:
             return self.send(200, f"SAVERELAY {API_VERSION}\n")
+
+        # What's new, for the consoles:  /api/whats-new?limit=6  (see whats_new_text)
+        if p == ["whats-new"]:
+            limit = int(qv("limit")) if qv("limit").isdigit() else 6
+            return self.send(200, whats_new_text(max(1, min(limit, 20))))
 
         # The PC app was opened again: show the window that's already running.
         # Only this PC itself may ask, so nothing on the network can pop windows up.
