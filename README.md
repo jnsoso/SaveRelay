@@ -113,7 +113,7 @@ Ideas on the list (no dates, it's a hobby project):
 
 ### 1. Start the Hub on your PC
 
-**Windows (easiest):** download **`SaveRelay-PC.exe`** from [Releases](../../releases), put it in a
+**Windows (easiest):** download **`SaveRelay.exe`** from [Releases](../../releases), put it in a
 folder of its own (your saves are kept next to it), and open it. No Python needed.
 
 - SaveRelay opens in its own window and stays in the **system tray** by the clock. Close the
