@@ -413,11 +413,14 @@ def check_for_update(force=False, max_age=None):
         return UPDATE
     UPDATE["checked"] = time.time()
     try:
-        req = urllib.request.Request(f"https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=5",
+        req = urllib.request.Request(f"https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=20",
                                      headers={"Accept": "application/vnd.github+json", "User-Agent": "SaveRelay-Hub"})
         with urllib.request.urlopen(req, timeout=15) as r:
             releases = json.loads(r.read())
-        rel = next((x for x in releases if not x.get("draft")), None)
+        # GitHub doesn't always list the newest release first (beta.10 came after beta.9 and
+        # beta.8), so pick the highest version rather than the first one.
+        good = [x for x in releases if not x.get("draft") and x.get("tag_name")]
+        rel = max(good, key=lambda x: version_key(x["tag_name"]), default=None)
         if rel:
             UPDATE.update(tag=rel["tag_name"], version=rel["tag_name"].lstrip("vV"), notes=(rel.get("body") or "")[:2000],
                           assets={a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}, error="")
