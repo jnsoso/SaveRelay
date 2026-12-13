@@ -7,7 +7,7 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
-## Unreleased
+## 1.0.0-beta.10 - Themes
 
 ### New
 - **Themes.** Give SaveRelay your own look on the PC, Wii U and Thor, each picking its own: 9 built-in
