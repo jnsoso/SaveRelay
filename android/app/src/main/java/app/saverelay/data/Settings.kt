@@ -52,6 +52,11 @@ class Settings(ctx: Context) {
         get() = p.getString("cemu", null)?.let(Uri::parse)
         set(v) = p.edit().putString("cemu", v?.toString()).apply()
 
+    /** XenDroid+ (Xbox 360) turned on; it's reached through Shizuku, so there's no folder to pick. */
+    var xendroid: Boolean
+        get() = p.getBoolean("xendroid", false)
+        set(v) = p.edit().putBoolean("xendroid", v).apply()
+
     var folders: List<FolderSetup>
         get() {
             val arr = JSONArray(p.getString("folders", "[]"))

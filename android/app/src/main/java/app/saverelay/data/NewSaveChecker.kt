@@ -36,7 +36,8 @@ class NewSaveChecker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val settings = Settings(applicationContext)
         if (!settings.notifyNewSaves || settings.hub.isEmpty()) return@withContext Result.success()
-        val platforms = (listOfNotNull(if (settings.cemuRoot != null) "wiiu" else null) +
+        val platforms = (listOfNotNull(if (settings.cemuRoot != null) "wiiu" else null,
+                if (settings.xendroid) "x360" else null) +
             settings.folders.map { it.platform }).distinct()
         if (platforms.isEmpty()) return@withContext Result.success()
 

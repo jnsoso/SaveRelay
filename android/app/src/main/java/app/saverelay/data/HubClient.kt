@@ -106,7 +106,10 @@ class HubClient(private val address: String) {
     }
 
     fun download(platform: String, gameId: String, version: Int? = null, device: String = ""): ByteArray =
-        request("/api/save/$platform/$gameId" + (version?.let { "/$it" } ?: "") + "?device=${enc(device)}")
+        request("/api/save/$platform/$gameId" + (version?.let { "/$it" } ?: "") + "?device=${enc(device)}" + layout(platform))
+
+    // Xbox 360 saves on Android (XenDroid+) are unpacked files; the hub converts to and from 360 saves.
+    private fun layout(platform: String) = if (platform == "x360") "&layout=unpacked" else ""
 
     /** Returns the newer version's number, or null if this app is up to date. */
     fun checkUpdate(target: String, have: String): String? {
@@ -144,7 +147,7 @@ class HubClient(private val address: String) {
     fun upload(platform: String, gameId: String, name: String, device: String, tar: ByteArray,
                target: String = "", label: String = "", force: Boolean = false): Int {
         val q = "name=" + enc(name) + "&device=" + enc(device) + "&target=" + enc(target) + "&label=" + enc(label) +
-            if (force) "&force=1" else ""
+            (if (force) "&force=1" else "") + layout(platform)
         val reply = String(request("/api/save/$platform/$gameId?$q", "POST", tar)).trim()
         return reply.removePrefix("OK ").toIntOrNull() ?: throw HubException(reply)
     }
