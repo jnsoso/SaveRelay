@@ -3,7 +3,7 @@
 No black command window. SaveRelay sits in the system tray (bottom right, by the
 clock) and opens its own window when you click it: a real app window (pywebview,
 which uses the Edge WebView2 that comes with Windows 10 and 11), not a browser tab.
-Closing the window keeps SaveRelay running in the tray. Built into SaveRelay-PC.exe by
+Closing the window keeps SaveRelay running in the tray. Built into SaveRelay.exe by
 GitHub Actions (see .github/workflows/build.yml); you can also run it with Python:
 
     pip install pystray pillow pywebview
@@ -151,9 +151,16 @@ def main():
     background = "--background" in sys.argv
     after_update = "--after-update" in sys.argv
 
-    # Tidy up after an update.
+    # Tidy up after an update (the app used to be called SaveRelay-PC.exe).
+    for old in (sys.executable + ".old", os.path.join(here(), "SaveRelay-PC.exe.old")):
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+    # "Start with Windows" points at the .exe by name: keep it pointing at this one.
     try:
-        os.remove(sys.executable + ".old")
+        if getattr(sys, "frozen", False) and autostart_enabled():
+            set_autostart(True)
     except OSError:
         pass
 

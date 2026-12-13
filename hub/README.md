@@ -1,6 +1,6 @@
 # SaveRelay Hub
 
-**On Windows, use `SaveRelay-PC.exe` from the Releases page instead**: same hub, but as a normal
+**On Windows, use `SaveRelay.exe` from the Releases page instead**: same hub, but as a normal
 app with its own window and a tray icon (source: `saverelay_app.py`). The steps below are for
 running the plain Python version.
 

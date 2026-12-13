@@ -428,7 +428,7 @@ UPDATE_TARGETS = {
     "android": ("SaveRelay-Android.apk", None),
     "x360": ("SaveRelay-Xbox360-Aurora.zip", "SaveRelay/main.lua"),
     "hub": ("SaveRelay-Hub.zip", "saverelay_hub.py"),
-    "pc": ("SaveRelay-PC.exe", None),
+    "pc": ("SaveRelay.exe", None),
 }
 
 # Set by the PC app: how to restart into a freshly downloaded SaveRelay.exe.
@@ -445,6 +445,8 @@ def is_pc_app():
 def update_file(target):
     asset, inner = UPDATE_TARGETS[target]
     data = update_asset(asset)
+    if data is None and target == "pc":
+        data = update_asset("SaveRelay-PC.exe")   # releases from before the rename
     if data is None or inner is None:
         return data
     import zipfile
@@ -461,18 +463,22 @@ def self_update():
     if is_pc_app():
         new = update_file("pc")
         if not new or new[:2] != b"MZ":
-            raise ValueError("the release has no SaveRelay-PC.exe")
+            raise ValueError("the release has no SaveRelay.exe")
         me = sys.executable
+        # The app used to be called SaveRelay-PC.exe: the update comes back as SaveRelay.exe.
+        target = me
+        if os.path.basename(me).lower() == "saverelay-pc.exe":
+            target = os.path.join(os.path.dirname(me), "SaveRelay.exe")
         try:
             os.remove(me + ".old")
         except OSError:
             pass
-        with open(me + ".new", "wb") as f:
+        with open(target + ".new", "wb") as f:
             f.write(new)
         os.replace(me, me + ".old")          # Windows lets a running .exe be renamed
-        os.replace(me + ".new", me)
+        os.replace(target + ".new", target)
         if APP_RESTART:
-            threading.Thread(target=lambda: (time.sleep(1.5), APP_RESTART(me)), daemon=True).start()
+            threading.Thread(target=lambda: (time.sleep(1.5), APP_RESTART(target)), daemon=True).start()
         return
     new = update_file("hub")
     if not new or b"SaveRelay Hub" not in new:
@@ -875,7 +881,10 @@ def update_banner():
     u = UPDATE
     if not is_newer(u["version"], HUB_VERSION):
         return ""
-    can_self = ("SaveRelay-PC.exe" if is_pc_app() else "SaveRelay-Hub.zip") in u["assets"]
+    if is_pc_app():
+        can_self = "SaveRelay.exe" in u["assets"] or "SaveRelay-PC.exe" in u["assets"]
+    else:
+        can_self = "SaveRelay-Hub.zip" in u["assets"]
     btn = ('<form method="post" action="/update-hub" style="margin:0"><button class="btn p" style="cursor:pointer">Update now</button></form>'
            if can_self else f'<a class="btn p" href="https://github.com/{UPDATE_REPO}/releases/latest">Download</a>')
     return (f'<div class="card" style="display:flex;gap:16px;align-items:center;margin-bottom:18px;border-color:#5b8cff">'
@@ -948,7 +957,13 @@ style="flex:1;background:var(--s2);border:1px solid var(--b);border-radius:12px;
     script = """<script>document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
 document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
 document.querySelectorAll('.row[data-p]').forEach(r=>r.style.display=(t.dataset.p=='all'||r.dataset.p==t.dataset.p)?'':'none')});
-setTimeout(()=>{if(!document.activeElement||document.activeElement.tagName!=='INPUT')location.reload()},20000)</script>"""
+// Keep the page fresh without flashing: check quietly every 20 seconds and only reload
+// when something on it actually changed (and you're not typing), keeping your place.
+(()=>{try{const y=sessionStorage.getItem('sr_y');if(y!==null){sessionStorage.removeItem('sr_y');scrollTo(0,+y)}}catch(e){}
+const strip=h=>h.replace(/\\d+ (min|h|d|day|days|hour|hours|minutes?) ago|just now/g,'');let last=null;
+setInterval(async()=>{const a=document.activeElement;if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'))return;
+try{const t=strip(await (await fetch(location.href,{cache:'no-store'})).text());
+if(last!==null&&t!==last){try{sessionStorage.setItem('sr_y',scrollY)}catch(e){}location.reload()}last=t}catch(e){}},20000)})()</script>"""
     return page("SaveRelay Hub", update_banner() + now_playing_html() + stats + tabs + listing + settings + script, addr)
 
 
