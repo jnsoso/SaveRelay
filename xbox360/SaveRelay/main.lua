@@ -53,31 +53,29 @@ local function entry_name(e)
   return tostring(e)
 end
 
-local function list_dirs(path)
-  local ok, t = pcall(FileSystem.GetDirectories, path)
+-- Aurora lists a folder like Windows does: it may want a wildcard ("folder\\*") rather than
+-- the bare folder path. Try the ways that work on different Aurora versions.
+local function fs_list(fn, path)
+  for _, p in ipairs({ path .. "*", path .. "*.*", path }) do
+    local ok, t = pcall(fn, p)
+    if ok and type(t) == "table" and next(t) ~= nil then return t end
+  end
+  return {}
+end
+
+local function names_of(t, strip_slash)
   local out = {}
-  if ok and type(t) == "table" then
-    for _, e in pairs(t) do
-      local n = entry_name(e):gsub("\\$", "")
-      n = n:match("([^\\]+)$") or n
-      if n ~= "" then table.insert(out, n) end
-    end
+  for _, e in pairs(t) do
+    local n = entry_name(e)
+    if strip_slash then n = n:gsub("\\$", "") end
+    n = n:match("([^\\]+)$") or n
+    if n ~= "" and n ~= "." and n ~= ".." then table.insert(out, n) end
   end
   return out
 end
 
-local function list_files(path)
-  local ok, t = pcall(FileSystem.GetFiles, path)
-  local out = {}
-  if ok and type(t) == "table" then
-    for _, e in pairs(t) do
-      local n = entry_name(e)
-      n = n:match("([^\\]+)$") or n
-      if n ~= "" then table.insert(out, n) end
-    end
-  end
-  return out
-end
+local function list_dirs(path) return names_of(fs_list(FileSystem.GetDirectories, path), true) end
+local function list_files(path) return names_of(fs_list(FileSystem.GetFiles, path), false) end
 
 local function ago(t, now)
   t = tonumber(t) or 0
@@ -234,10 +232,21 @@ local function hub_list()
   return out
 end
 
+-- The hard drive's name depends on the Aurora version: "Hdd1:" or Aurora's own
+-- "\\Xbox360\\System\\Hdd1". Use whichever one shows this profile's saves.
+local DRIVES = { "Hdd1:", "\\Xbox360\\System\\Hdd1" }
+
 local function scan_saves(xuid)
-  local root = CONTENT_DRIVE .. "\\Content\\" .. xuid .. "\\"
+  local root, titles = nil, {}
+  for _, drive in ipairs(DRIVES) do
+    local r = drive .. "\\Content\\" .. xuid .. "\\"
+    local t = list_dirs(r)
+    log("Looked in " .. r .. ": " .. #t .. " folders")
+    if #t > 0 then CONTENT_DRIVE, root, titles = drive, r, t; break end
+  end
+  root = root or (CONTENT_DRIVE .. "\\Content\\" .. xuid .. "\\")
   local games = {}
-  for _, title in ipairs(list_dirs(root)) do
+  for _, title in ipairs(titles) do
     local t = title:upper()
     if t:match("^%x%x%x%x%x%x%x%x$") and not SKIP_TITLES[t] then
       local savedir = root .. title .. "\\00000001\\"
@@ -247,6 +256,7 @@ local function scan_saves(xuid)
       end
     end
   end
+  log("Found " .. #games .. " games with saves in " .. root)
   return games
 end
 
