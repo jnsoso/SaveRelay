@@ -269,6 +269,27 @@ static inline uint32_t mix4(uint32_t a, uint32_t b, uint32_t c2, uint32_t d, int
     return (r << 16) | (gg << 8) | bl;
 }
 
+void gfx_downscale_rgbx(const Canvas *src, uint32_t *dst, int dw, int pitch, int y0, int y1) {
+    const int sw = src->w;
+    for (int y = y0; y < y1; y++) {
+        int sy = (y >> 1) * 3 + (y & 1);
+        int wy0 = (y & 1) ? 1 : 2, wy1 = 3 - wy0;
+        const uint32_t *r0 = src->px + sy * sw, *r1 = r0 + sw;
+        uint32_t *d = dst + y * pitch;
+        // pairs of output pixels come from 3 source pixels: weights (2,1) then (1,2)
+        int x = 0;
+        for (int sx = 0; x + 1 < dw; x += 2, sx += 3) {
+            int s2 = sx + 2 < sw ? sx + 2 : sw - 1;
+            d[x] = (mix4(r0[sx], r0[sx + 1], r1[sx], r1[sx + 1], 2 * wy0, wy0, 2 * wy1, wy1) << 8) | 0xFF;
+            d[x + 1] = (mix4(r0[sx + 1], r0[s2], r1[sx + 1], r1[s2], wy0, 2 * wy0, wy1, 2 * wy1) << 8) | 0xFF;
+        }
+        if (x < dw) {
+            int sx = (x >> 1) * 3, s1 = sx + 1 < sw ? sx + 1 : sw - 1;
+            d[x] = (mix4(r0[sx], r0[s1], r1[sx], r1[s1], 2 * wy0, wy0, 2 * wy1, wy1) << 8) | 0xFF;
+        }
+    }
+}
+
 void gfx_downscale(const Canvas *src, Canvas *dst) {
     if (src->w * 2 < dst->w * 3 - 2 || src->h * 2 != dst->h * 3) {
         for (int y = 0; y < dst->h; y++)

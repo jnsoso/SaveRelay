@@ -6,7 +6,7 @@
 #define UI_W 1280
 #define UI_H 720
 
-typedef enum { VIEW_LIST, VIEW_CONFIRM, VIEW_BUSY, VIEW_MESSAGE, VIEW_SETTINGS, VIEW_SENDTO, VIEW_HISTORY, VIEW_REPORT, VIEW_WHATSNEW, VIEW_THEMES } View;
+typedef enum { VIEW_LIST, VIEW_CONFIRM, VIEW_BUSY, VIEW_MESSAGE, VIEW_SETTINGS, VIEW_SENDTO, VIEW_HISTORY, VIEW_REPORT, VIEW_WHATSNEW, VIEW_THEMES, VIEW_HUB } View;
 
 // A theme: colours, background pattern and corner style (see hub/saverelay_hub.py, themes).
 enum { PAT_NONE, PAT_DOTS, PAT_GRID, PAT_SCANLINES, PAT_STARS, PAT_DIAGONAL };
@@ -99,6 +99,13 @@ typedef struct {
     int      th_scroll;           // first row of cards shown
     UiTheme  th[TH_MAX];
 
+    // Settings: the row picked (see SET_* in ui.c)
+    int      set_sel;
+
+    // performance numbers (Settings: click the left stick): how long each part of a frame took
+    int      perf;
+    float    perf_draw, perf_gamepad, perf_tv, perf_total;
+
     // toast
     char     toast[120];
     int      toast_ok;
@@ -138,5 +145,7 @@ int  ui_animating(const App *a);
 void ui_format_ago(long now, long t, char *out, size_t sz);
 // How many rows of the selected version fit from wn_scroll on (for scrolling limits).
 int  ui_whatsnew_fit(const App *a, int from);
+// The Settings menu, top to bottom.
+enum { SET_HUB, SET_FIND, SET_THEME, SET_WHATSNEW, SET_REPORT, SET_PERF, SET_ABOUT, SET_COUNT };
 // Read the hub's /api/whats-new text into the app. Returns the number of versions.
 int  ui_whatsnew_parse(App *a, const char *text);

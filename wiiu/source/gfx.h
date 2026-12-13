@@ -50,3 +50,6 @@ int  gfx_text_wrap(Canvas *c, const Font *f, int x, int y, int max_w, const char
 
 // Downscale a canvas into another (box filter) - used for the GamePad screen.
 void gfx_downscale(const Canvas *src, Canvas *dst);
+// Same 3:2 downscale, but rows [y0, y1) written straight into a screen buffer of the given pitch,
+// as 0xRRGGBBFF (the format the Wii U's screen buffers use).
+void gfx_downscale_rgbx(const Canvas *src, uint32_t *dst, int dw, int pitch, int y0, int y1);

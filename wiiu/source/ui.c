@@ -323,11 +323,14 @@ static void draw_footer(Canvas *c, App *a) {
             x = hint(c, x, y, "B", "Back");
             break;
         case VIEW_SETTINGS:
+            x = hint(c, x, y, "D-Pad", "Choose");
+            x = hint(c, x, y, "A", "Select");
+            x = hint(c, x, y, "B", "Back");
+            break;
+        case VIEW_HUB:
+            x = hint(c, x, y, "D-Pad", "Change digits");
             x = hint(c, x, y, "A", "Save");
             x = hint(c, x, y, "Y", "Find hub");
-            x = hint(c, x, y, "X", "Report");
-            x = hint(c, x, y, "+", "What's new");
-            x = hint(c, x, y, "R", "Themes");
             x = hint(c, x, y, "B", "Back");
             break;
         case VIEW_CONFIRM:
@@ -846,6 +849,56 @@ static void draw_message(Canvas *c, App *a) {
     gfx_text_center(c, &font_bold, x + w / 2, by + (58 - font_bold.line_h) / 2, "OK", C_TEXT);
 }
 
+// Settings: a plain menu. Each row says what it is and what it's set to; A opens it.
+static void draw_settings_menu(Canvas *c, App *a) {
+    int rise = (int)(24 * (1 - g_open));
+    int x = LIST_X, y = LIST_Y + rise, w = UI_W - 80;
+    char hub[80], perf[8], about[64];
+    snprintf(hub, sizeof(hub), "%s", a->hub_addr[0] ? a->hub_addr : "Not set");
+    snprintf(perf, sizeof(perf), "%s", a->perf ? "On" : "Off");
+    snprintf(about, sizeof(about), "SaveRelay %s", a->version ? a->version : "");
+    struct { const char *title, *sub, *value; } rows[SET_COUNT] = {
+        { "Hub address", "The SaveRelay Hub on your PC that keeps your saves", hub },
+        { "Find hub automatically", "Search your Wi-Fi for the hub", "" },
+        { "Theme", "Colours, background pattern and corners", g_theme.name },
+        { "What's new", "Every version and what changed", "" },
+        { "Report a problem", "A QR code to the bug report form", "" },
+        { "Performance numbers", "Show how long each frame takes to draw", perf },
+        { "About", "Fan-made, vibecoded with AI", about },
+    };
+    const int rh = 70, gap = 4;
+    for (int i = 0; i < SET_COUNT; i++) {
+        int ry = y + i * (rh + gap), sel = i == a->set_sel;
+        gfx_round_rect(c, x, ry, w, rh, 14, sel ? C_SURFACE2 : C_SURFACE, 255);
+        if (sel) {
+            gfx_round_rect_outline(c, x, ry, w, rh, 14, 2, C_ACCENT, 255);
+            gfx_round_rect(c, x + 8, ry + 18, 4, rh - 36, 2, C_ACCENT, 255);
+        }
+        gfx_text(c, &font_bold, x + 30, ry + 8, rows[i].title, C_TEXT);
+        gfx_text_fit(c, &font_small, x + 30, ry + 40, w - 460, rows[i].sub, C_MUTED);
+        int vx = x + w - 30;
+        if (i != SET_ABOUT && i != SET_PERF) {                       // a chevron: opens something
+            gfx_line(c, vx - 8, ry + rh / 2 - 9, vx, ry + rh / 2, 3, sel ? C_ACCENT : C_FAINT, 255);
+            gfx_line(c, vx - 8, ry + rh / 2 + 9, vx, ry + rh / 2, 3, sel ? C_ACCENT : C_FAINT, 255);
+            vx -= 28;
+        }
+        if (i == SET_PERF) {                                        // an on/off switch
+            int sw = 56, sh = 30, sx = vx - sw, sy = ry + (rh - sh) / 2;
+            gfx_round_rect(c, sx, sy, sw, sh, 15, a->perf ? C_ACCENT : C_BORDER, 255);
+            gfx_round_rect(c, a->perf ? sx + sw - 27 : sx + 3, sy + 3, 24, 24, 12, 0xFFFFFF, 255);
+            vx = sx - 16;
+        }
+        if (rows[i].value[0] && i != SET_PERF) {
+            int tw = gfx_text_width(&font_body, rows[i].value);
+            if (i == SET_HUB) {                                     // a dot: connected or not
+                int ok = a->hub_state == HUB_ONLINE;
+                gfx_circle(c, vx - tw - 18, ry + rh / 2, 6, ok ? C_GREEN : 0xF87171, 255);
+            }
+            gfx_text(c, &font_body, vx - tw, ry + (rh - font_body.line_h) / 2, rows[i].value, C_MUTED);
+        }
+    }
+}
+
 static void draw_settings(Canvas *c, App *a) {
     int x = LIST_X, y = LIST_Y, w = UI_W - 80, h = FOOTER_Y - LIST_Y - 20;
     gfx_round_rect(c, x, y, w, h, 20, C_SURFACE, 255);
@@ -890,7 +943,7 @@ static void draw_settings(Canvas *c, App *a) {
     ty += 40;
     gfx_text(c, &font_body, x + 40, ty, "Press Y to search your network for the hub automatically.", C_TEXT);
     ty += 40;
-    gfx_text(c, &font_body, x + 40, ty, "Backups of your saves are kept on the SD card in wiiu/saverelay/backups.", C_TEXT);
+    gfx_text(c, &font_body, x + 40, ty, "Press A to save and connect, or B to go back without changing it.", C_TEXT);
 }
 
 // ---------------------------------------------------------------- report a problem
@@ -1242,6 +1295,9 @@ void ui_draw(Canvas *c, App *a) {
     backdrop_rows(c, 0, UI_H);
     if (a->view == VIEW_SETTINGS || a->view == VIEW_REPORT) {
         draw_header(c, a);
+        draw_settings_menu(c, a);
+    } else if (a->view == VIEW_HUB) {
+        draw_header(c, a);
         draw_settings(c, a);
     } else if (a->view == VIEW_WHATSNEW) {
         draw_header(c, a);
@@ -1265,5 +1321,15 @@ void ui_draw(Canvas *c, App *a) {
     if (a->view == VIEW_HISTORY) draw_history(c, a);
     if (a->view == VIEW_REPORT) draw_report(c, a);
     draw_footer(c, a);
-    if (a->view == VIEW_LIST || a->view == VIEW_SETTINGS || a->view == VIEW_THEMES) draw_toast(c, a);
+    if (a->view == VIEW_LIST || a->view == VIEW_SETTINGS || a->view == VIEW_HUB || a->view == VIEW_THEMES) draw_toast(c, a);
+    if (a->perf) {
+        // milliseconds per part of the last frame (60 fps needs the total under 16.7)
+        char line[96];
+        float fps = a->perf_total > 0.5f ? 1000.0f / a->perf_total : 999;
+        snprintf(line, sizeof(line), "draw %.1f  gamepad %.1f  tv %.1f  =  %.1f ms  (%.0f fps)",
+                 a->perf_draw, a->perf_gamepad, a->perf_tv, a->perf_total, fps > 999 ? 999 : fps);
+        int w = gfx_text_width(&font_small, line) + 24, py = FOOTER_Y - 48;
+        gfx_round_rect(c, UI_W - w - 20, py, w, 34, 10, 0x000000, 210);
+        gfx_text(c, &font_small, UI_W - w - 8, py + (34 - font_small.line_h) / 2, line, a->perf_total < 17 ? C_GREEN : 0xFBBF24);
+    }
 }

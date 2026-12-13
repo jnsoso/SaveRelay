@@ -1,6 +1,7 @@
 // SaveRelay for Wii U (Aroma). Console-specific code: screen, input, filesystem mounting.
 // Everything visual lives in ui.c, save logic in saves.c, networking in http.c.
 #include <coreinit/cache.h>
+#include <coreinit/event.h>
 #include <coreinit/memdefaultheap.h>
 #include <coreinit/memfrmheap.h>
 #include <coreinit/memheap.h>
@@ -85,7 +86,10 @@ static void screen_init(void) {
     ProcUIRegisterCallback(PROCUI_CALLBACK_RELEASE, screen_released, NULL, 100);
 }
 
+static void pad_thread_stop(void);
+
 static void screen_shutdown(void) {
+    pad_thread_stop();
     if (g_has_screen) {
         OSScreenShutdown();
         screen_released(NULL);
@@ -129,16 +133,97 @@ static void blit(OSScreenID screen, void *base, uint32_t size, const uint32_t *s
 
 static unsigned now_ms(void) { return (unsigned)OSTicksToMilliseconds(OSGetTime()); }
 
+// The GamePad picture: shrink the frame straight into the GamePad's screen buffer.
+// (Which buffer is found on the main thread first; see present.)
+static uint32_t *g_pad_dst;
+static int g_pad_pitch;
+static void gamepad_frame(void) {
+    uint32_t *dst = g_pad_dst;
+    int pitch = g_pad_pitch;
+    if (dst) {
+        gfx_downscale_rgbx(&g_canvas, dst, 854, pitch, 0, 480);
+        DCFlushRange(dst, (uint32_t)(pitch * 480 * 4));
+    } else {
+        gfx_downscale(&g_canvas, &g_drc);
+        blit(SCREEN_DRC, g_drc_buf, g_drc_size, g_drc_px, 854, 480);
+    }
+}
+
+// The Wii U has three CPU cores and we drew on one. The GamePad picture is made on another
+// core while this one copies the TV picture, so a frame takes about half as long.
+static OSThread g_pad_thread;
+static uint8_t *g_pad_stack;
+#define PAD_STACK_SIZE (32 * 1024)
+static OSEvent g_pad_go, g_pad_done;
+static volatile int g_pad_running, g_pad_quit;
+
+static int pad_thread_main(int argc, const char **argv) {
+    (void)argc; (void)argv;
+    for (;;) {
+        OSWaitEvent(&g_pad_go);
+        if (g_pad_quit) break;
+        gamepad_frame();
+        OSSignalEvent(&g_pad_done);
+    }
+    return 0;
+}
+
+static void pad_thread_start(void) {
+    if (g_pad_running) return;
+    g_pad_stack = (uint8_t *)MEMAllocFromDefaultHeapEx(PAD_STACK_SIZE, 16);
+    if (!g_pad_stack) return;
+    OSInitEvent(&g_pad_go, FALSE, OS_EVENT_MODE_AUTO);
+    OSInitEvent(&g_pad_done, FALSE, OS_EVENT_MODE_AUTO);
+    g_pad_quit = 0;
+    if (!OSCreateThread(&g_pad_thread, pad_thread_main, 0, NULL, g_pad_stack + PAD_STACK_SIZE,
+                        PAD_STACK_SIZE, 15, OS_THREAD_ATTRIB_AFFINITY_CPU2)) {
+        MEMFreeToDefaultHeap(g_pad_stack);
+        g_pad_stack = NULL;
+        return;
+    }
+    OSSetThreadName(&g_pad_thread, "SaveRelay GamePad");
+    OSResumeThread(&g_pad_thread);
+    g_pad_running = 1;
+}
+
+static void pad_thread_stop(void) {
+    if (!g_pad_running) return;
+    g_pad_quit = 1;
+    OSSignalEvent(&g_pad_go);
+    int ret;
+    OSJoinThread(&g_pad_thread, &ret);
+    MEMFreeToDefaultHeap(g_pad_stack);
+    g_pad_stack = NULL;
+    g_pad_running = 0;
+}
+
 static void present(void) {
     if (!g_has_screen) return;   // in the background: the screen isn't ours right now
+    OSTime t0 = OSGetTime();
     g_app.ms = now_ms();
     ui_draw(&g_canvas, &g_app);
-    gfx_downscale(&g_canvas, &g_drc);
-    blit(SCREEN_TV, g_tv_buf, g_tv_size, g_canvas_px, UI_W, UI_H);
-    blit(SCREEN_DRC, g_drc_buf, g_drc_size, g_drc_px, 854, 480);
+    OSTime t1 = OSGetTime(), t2, t3;
+    g_pad_dst = back_buffer(SCREEN_DRC, g_drc_buf, g_drc_size, 480, 854, &g_pad_pitch);
+    if (g_pad_running && g_pad_dst) {
+        OSSignalEvent(&g_pad_go);                       // GamePad on the other core...
+        blit(SCREEN_TV, g_tv_buf, g_tv_size, g_canvas_px, UI_W, UI_H);   // ...TV on this one
+        t2 = OSGetTime();
+        OSWaitEvent(&g_pad_done);
+        t3 = OSGetTime();
+    } else {
+        gamepad_frame();
+        t3 = OSGetTime();
+        blit(SCREEN_TV, g_tv_buf, g_tv_size, g_canvas_px, UI_W, UI_H);
+        t2 = OSGetTime();
+    }
     OSScreenFlipBuffersEx(SCREEN_TV);
     OSScreenFlipBuffersEx(SCREEN_DRC);
     g_app.frame++;
+    g_app.perf_draw = OSTicksToMicroseconds(t1 - t0) / 1000.0f;
+    int both = g_pad_running && g_pad_dst;
+    g_app.perf_tv = OSTicksToMicroseconds(both ? t2 - t1 : t2 - t3) / 1000.0f;
+    g_app.perf_gamepad = OSTicksToMicroseconds(t3 - t1) / 1000.0f;
+    g_app.perf_total = OSTicksToMicroseconds(OSGetTime() - t0) / 1000.0f;
 }
 
 static void read_input(uint32_t *trig, uint32_t *hold);
@@ -881,6 +966,7 @@ int main(void) {
     memset(&g_app, 0, sizeof(g_app));
     ui_theme_default(&g_theme);
     theme_load();
+    pad_thread_start();
     http_tick = net_tick;
     g_app.games = g_games;
     g_app.version = APP_VERSION;
@@ -1062,6 +1148,43 @@ int main(void) {
                 break;
 
             case VIEW_SETTINGS: {
+                int s = g_app.set_sel;
+                if ((trig & VPAD_BUTTON_DOWN) && s + 1 < SET_COUNT) s++;
+                if ((trig & VPAD_BUTTON_UP) && s > 0) s--;
+                g_app.set_sel = s;
+                if (trig & VPAD_BUTTON_A) {
+                    switch (s) {
+                        case SET_HUB:
+                            addr_to_digits(g_app.hub_addr, g_app.edit_digits);
+                            g_app.edit_cursor = 0;
+                            g_app.view = VIEW_HUB;
+                            break;
+                        case SET_FIND: {
+                            busy("Looking for the hub on your network...", -1);
+                            char found[64];
+                            if (hub_discover(found, sizeof(found), 2000) == 0) {
+                                snprintf(g_app.hub_addr, sizeof(g_app.hub_addr), "%s", found);
+                                config_save();
+                                busy("Connecting to the hub...", -1);
+                                refresh_hub();
+                                toast(g_app.hub_state == HUB_ONLINE, g_app.hub_state == HUB_ONLINE ? "Found the hub and connected" : "Found a hub, but it didn't answer");
+                            } else {
+                                toast(0, "No hub found. Is it running on your PC?");
+                            }
+                            g_app.view = VIEW_SETTINGS;
+                            break;
+                        }
+                        case SET_THEME: busy("Loading themes...", -1); g_app.th_sel = 0; open_themes(); break;
+                        case SET_WHATSNEW: busy("Loading what's new...", -1); open_whatsnew(); break;
+                        case SET_REPORT: g_app.view = VIEW_REPORT; break;
+                        case SET_PERF: g_app.perf = !g_app.perf; break;
+                        default: break;
+                    }
+                }
+                if (trig & VPAD_BUTTON_B) g_app.view = VIEW_LIST;
+                break;
+            }
+            case VIEW_HUB: {
                 char *d = g_app.edit_digits;
                 int cur = g_app.edit_cursor;
                 if ((trig & VPAD_BUTTON_RIGHT) && cur < 15) g_app.edit_cursor++;
@@ -1073,7 +1196,7 @@ int main(void) {
                     config_save();
                     busy("Connecting to the hub...", -1);
                     refresh_hub();
-                    g_app.view = VIEW_LIST;
+                    g_app.view = VIEW_SETTINGS;
                     toast(g_app.hub_state == HUB_ONLINE, g_app.hub_state == HUB_ONLINE ? "Connected to the hub" : "Saved, but the hub didn't answer");
                 }
                 if (trig & VPAD_BUTTON_Y) {
@@ -1085,12 +1208,9 @@ int main(void) {
                     } else {
                         toast(0, "No hub found. Is it running on your PC?");
                     }
-                    g_app.view = VIEW_SETTINGS;
+                    g_app.view = VIEW_HUB;
                 }
-                if (trig & VPAD_BUTTON_X) g_app.view = VIEW_REPORT;
-                if (trig & VPAD_BUTTON_PLUS) { busy("Loading what's new...", -1); open_whatsnew(); }
-                if (trig & VPAD_BUTTON_R) { busy("Loading themes...", -1); g_app.th_sel = 0; open_themes(); }
-                if (trig & VPAD_BUTTON_B) g_app.view = VIEW_LIST;
+                if (trig & VPAD_BUTTON_B) g_app.view = VIEW_SETTINGS;
                 break;
             }
             case VIEW_THEMES: {
@@ -1104,13 +1224,12 @@ int main(void) {
                 if (s / 3 < g_app.th_scroll) g_app.th_scroll = s / 3;
                 if (s / 3 > g_app.th_scroll + 1) g_app.th_scroll = s / 3 - 1;
                 if ((trig & VPAD_BUTTON_A) && n) {
-                    ui_theme_use(&g_app.th[s]);
-                    theme_save(&g_app.th[s]);
+                    ui_theme_use(&g_app.th[s]);     // instant; written to the SD card on the way out
                     char msg[80];
                     snprintf(msg, sizeof(msg), "Now using %s", g_app.th[s].name);
                     toast(1, msg);
                 }
-                if (trig & VPAD_BUTTON_B) g_app.view = VIEW_SETTINGS;
+                if (trig & VPAD_BUTTON_B) { theme_save(&g_theme); g_app.view = VIEW_SETTINGS; }
                 break;
             }
             case VIEW_WHATSNEW: {
