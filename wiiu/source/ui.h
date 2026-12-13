@@ -6,7 +6,23 @@
 #define UI_W 1280
 #define UI_H 720
 
-typedef enum { VIEW_LIST, VIEW_CONFIRM, VIEW_BUSY, VIEW_MESSAGE, VIEW_SETTINGS, VIEW_SENDTO, VIEW_HISTORY, VIEW_REPORT, VIEW_WHATSNEW } View;
+typedef enum { VIEW_LIST, VIEW_CONFIRM, VIEW_BUSY, VIEW_MESSAGE, VIEW_SETTINGS, VIEW_SENDTO, VIEW_HISTORY, VIEW_REPORT, VIEW_WHATSNEW, VIEW_THEMES } View;
+
+// A theme: colours, background pattern and corner style (see hub/saverelay_hub.py, themes).
+enum { PAT_NONE, PAT_DOTS, PAT_GRID, PAT_SCANLINES, PAT_STARS, PAT_DIAGONAL };
+typedef struct {
+    uint32_t bg, surface, surface2, border, text, muted, faint, accent, accent2;
+    int      pattern;
+    int      radius_pct;          // 35 sharp, 100 normal, 150 round
+    char     name[28];
+    char     author[24];
+} UiTheme;
+extern UiTheme g_theme;
+void ui_theme_default(UiTheme *t);
+// A line from the hub's /api/themes: T src name author 9 colours pattern corners. 0 on success.
+int  ui_theme_parse(UiTheme *t, const char *line);
+// Make a theme the one everything is drawn with.
+void ui_theme_use(const UiTheme *t);
 
 typedef enum { HUB_CHECKING, HUB_ONLINE, HUB_OFFLINE, HUB_NOT_SET } HubState;
 
@@ -76,6 +92,13 @@ typedef struct {
     char     wn_text[WN_ROWS][72];
     char     wn_detail[WN_ROWS][260];
 
+    // themes to pick from (from the hub)
+#define TH_MAX 32
+    int      th_count;
+    int      th_sel;
+    int      th_scroll;           // first row of cards shown
+    UiTheme  th[TH_MAX];
+
     // toast
     char     toast[120];
     int      toast_ok;
@@ -85,15 +108,16 @@ typedef struct {
     const char *device_label;  // "Wii U"
 } App;
 
-// colours (exported so the app can reuse them)
-#define C_BG       0x07080A
-#define C_SURFACE  0x101216
-#define C_SURFACE2 0x181B21
-#define C_BORDER   0x22262E
-#define C_TEXT     0xF2F4F8
-#define C_MUTED    0x8A919E
-#define C_FAINT    0x525865
-#define C_ACCENT   0x5B8CFF
+// colours: the theme's (they change when you pick a theme), plus fixed ones for good/warning/bad
+#define C_BG       (g_theme.bg)
+#define C_SURFACE  (g_theme.surface)
+#define C_SURFACE2 (g_theme.surface2)
+#define C_BORDER   (g_theme.border)
+#define C_TEXT     (g_theme.text)
+#define C_MUTED    (g_theme.muted)
+#define C_FAINT    (g_theme.faint)
+#define C_ACCENT   (g_theme.accent)
+#define C_ACCENT2  (g_theme.accent2)
 #define C_GREEN    0x34D399
 #define C_AMBER    0xFBBF24
 #define C_RED      0xF87171

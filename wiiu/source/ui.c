@@ -55,6 +55,65 @@ void ui_format_ago(long now, long t, char *out, size_t sz) {
     }
 }
 
+// ---------------------------------------------------------------- themes
+
+UiTheme g_theme;
+
+void ui_theme_default(UiTheme *t) {
+    static const uint32_t c[9] = { 0x07080A, 0x101216, 0x181B21, 0x22262E, 0xF2F4F8, 0x8A919E, 0x525865, 0x5B8CFF, 0x34D399 };
+    memset(t, 0, sizeof(*t));
+    t->bg = c[0]; t->surface = c[1]; t->surface2 = c[2]; t->border = c[3]; t->text = c[4];
+    t->muted = c[5]; t->faint = c[6]; t->accent = c[7]; t->accent2 = c[8];
+    t->radius_pct = 100;
+    snprintf(t->name, sizeof(t->name), "SaveRelay");
+    snprintf(t->author, sizeof(t->author), "SaveRelay");
+}
+
+static uint32_t hex6(const char *s) {
+    uint32_t v = 0;
+    for (int i = 0; i < 6; i++) {
+        char ch = s[i];
+        int d = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+        if (d < 0) return 0xFFFFFFFF;
+        v = v << 4 | (uint32_t)d;
+    }
+    return v;
+}
+
+int ui_theme_parse(UiTheme *t, const char *line) {
+    char buf[400], *f[16];
+    int n = 0;
+    snprintf(buf, sizeof(buf), "%s", line);
+    char *p = buf;
+    while (n < 16) {
+        f[n++] = p;
+        char *tab = strchr(p, '\t');
+        if (!tab) break;
+        *tab = 0;
+        p = tab + 1;
+    }
+    if (n < 15 || strcmp(f[0], "T") != 0) return -1;
+    uint32_t c[9];
+    for (int i = 0; i < 9; i++) {
+        if (strlen(f[4 + i]) < 6 || (c[i] = hex6(f[4 + i])) == 0xFFFFFFFF) return -1;
+    }
+    ui_theme_default(t);
+    t->bg = c[0]; t->surface = c[1]; t->surface2 = c[2]; t->border = c[3]; t->text = c[4];
+    t->muted = c[5]; t->faint = c[6]; t->accent = c[7]; t->accent2 = c[8];
+    static const char *pats[] = { "none", "dots", "grid", "scanlines", "stars", "diagonal" };
+    for (int i = 0; i < 6; i++) if (!strncmp(f[13], pats[i], strlen(pats[i])) && strlen(f[13]) >= strlen(pats[i])) t->pattern = i;
+    t->radius_pct = !strncmp(f[14], "sharp", 5) ? 35 : !strncmp(f[14], "round", 5) ? 150 : 100;
+    snprintf(t->name, sizeof(t->name), "%s", f[2]);
+    snprintf(t->author, sizeof(t->author), "%s", f[3]);
+    return 0;
+}
+
+void ui_theme_use(const UiTheme *t) {
+    g_theme = *t;
+    gfx_radius_pct = t->radius_pct;
+    ui_forget_icons();      // the cached glow behind the game picture was drawn in the old colours
+}
+
 static uint32_t tile_color(const char *id) {
     unsigned h = 5381;
     for (; *id; id++) h = h * 33 + (unsigned char)*id;
@@ -253,17 +312,22 @@ static void draw_footer(Canvas *c, App *a) {
         case VIEW_REPORT:
             x = hint(c, x, y, "B", "Back");
             break;
+        case VIEW_THEMES:
+            x = hint(c, x, y, "D-Pad", "Choose");
+            x = hint(c, x, y, "A", "Use this theme");
+            x = hint(c, x, y, "B", "Back");
+            break;
         case VIEW_WHATSNEW:
             x = hint(c, x, y, "L/R", "Version");
             x = hint(c, x, y, "D-Pad", "Scroll");
             x = hint(c, x, y, "B", "Back");
             break;
         case VIEW_SETTINGS:
-            x = hint(c, x, y, "D-Pad", "Digit");
             x = hint(c, x, y, "A", "Save");
             x = hint(c, x, y, "Y", "Find hub");
             x = hint(c, x, y, "X", "Report");
             x = hint(c, x, y, "+", "What's new");
+            x = hint(c, x, y, "R", "Themes");
             x = hint(c, x, y, "B", "Back");
             break;
         case VIEW_CONFIRM:
@@ -355,6 +419,51 @@ static int motion_busy(const App *a) {
     return 0;
 }
 
+// The theme's background pattern, a faint pattern in its accent colour, one row at a time.
+// No divisions per pixel (the Wii U's CPU is slow at those): counters step across instead.
+static uint32_t mix_col(uint32_t a, uint32_t b, int k /* 0..256 */) {
+    uint32_t rb = (((a & 0xFF00FF) * (256 - k) + (b & 0xFF00FF) * k) >> 8) & 0xFF00FF;
+    uint32_t g = (((a & 0x00FF00) * (256 - k) + (b & 0x00FF00) * k) >> 8) & 0x00FF00;
+    return rb | g;
+}
+
+static void pattern_row(uint32_t *row, int w, int y, uint32_t base) {
+    uint32_t pc = mix_col(base, g_theme.accent, 30);
+    switch (g_theme.pattern) {
+        case PAT_DOTS: {
+            int ry = y % 24;
+            if (ry == 11 || ry == 12)
+                for (int x = 11; x < w; x += 24) { row[x] = pc; row[x + 1] = pc; }
+            break;
+        }
+        case PAT_GRID:
+            if (y % 36 == 0) for (int x = 0; x < w; x++) row[x] = pc;
+            else for (int x = 0; x < w; x += 36) row[x] = pc;
+            break;
+        case PAT_SCANLINES:
+            if ((y & 3) == 0) for (int x = 0; x < w; x++) row[x] = mix_col(base, g_theme.accent, 22);
+            break;
+        case PAT_DIAGONAL: {
+            int start = 15 - (y % 16);
+            for (int x = start; x < w; x += 16) { row[x] = pc; if (x + 1 < w) row[x + 1] = pc; }
+            break;
+        }
+        case PAT_STARS: {
+            // the same sky every time: each row hashes to a few fixed star positions
+            uint32_t h = (uint32_t)y * 2654435761u;
+            if ((h >> 28) < 3) {
+                int x = (int)((h >> 8) & 2047);
+                if (x < w) {
+                    uint32_t sc = mix_col(base, (h & 64) ? g_theme.accent2 : g_theme.accent, 120);
+                    row[x] = sc;
+                    if (x + 1 < w) row[x + 1] = sc;
+                }
+            }
+            break;
+        }
+    }
+}
+
 // Background: a dark wash of the game's colour at the top, fading to near-black.
 static void backdrop_rows(Canvas *c, int y0, int y1) {
     const int base[3] = { (C_BG >> 16) & 255, (C_BG >> 8) & 255, C_BG & 255 };
@@ -368,6 +477,7 @@ static void backdrop_rows(Canvas *c, int y0, int y1) {
         }
         uint32_t *row = &c->px[y * c->w];
         for (int x = 0; x < c->w; x++) row[x] = col;
+        if (g_theme.pattern) pattern_row(row, c->w, y, col);
     }
 }
 
@@ -975,6 +1085,62 @@ static void draw_whatsnew(Canvas *c, App *a) {
     if (r0 + n < r1) arrow(c, WN_CX + WN_CW - 40, top + WN_H - 30, 0, C_MUTED);
 }
 
+// ---------------------------------------------------------------- themes screen
+// Every theme as a little picture of SaveRelay in its colours, three to a row.
+#define TH_COLS 3
+#define TH_CARD_W 384
+#define TH_CARD_H 232
+#define TH_GAP 24
+
+static void theme_card(Canvas *c, const UiTheme *t, int x, int y, int sel, int in_use) {
+    int pr = gfx_radius_pct;
+    gfx_round_rect(c, x, y, TH_CARD_W, TH_CARD_H, 18, sel ? C_SURFACE2 : C_SURFACE, 255);
+    gfx_round_rect_outline(c, x, y, TH_CARD_W, TH_CARD_H, 18, sel ? 3 : 1, sel ? C_ACCENT : C_BORDER, 255);
+    // the little SaveRelay, drawn in that theme's colours and corners
+    int px = x + 14, py = y + 14, pw = TH_CARD_W - 28, ph = 140;
+    gfx_radius_pct = t->radius_pct;
+    gfx_round_rect(c, px, py, pw, ph, 12, t->bg, 255);
+    gfx_round_rect(c, px + 12, py + 12, 14, 14, 4, t->accent, 255);
+    gfx_round_rect(c, px + 32, py + 15, 90, 8, 4, t->text, 255);
+    gfx_round_rect(c, px + pw - 62, py + 12, 50, 14, 7, t->accent, 255);
+    const uint32_t tiles[3] = { t->accent, t->accent2, t->surface2 };
+    for (int i = 0; i < 3; i++) {
+        int ry = py + 36 + i * 33;
+        gfx_round_rect(c, px + 12, ry, pw - 24, 28, 8, t->surface, 255);
+        gfx_round_rect_outline(c, px + 12, ry, pw - 24, 28, 8, i == 0 ? 2 : 1, i == 0 ? t->accent : t->border, 255);
+        gfx_round_rect(c, px + 20, ry + 7, 14, 14, 4, tiles[i], 255);
+        gfx_round_rect(c, px + 42, ry + 11, pw - 140, 6, 3, t->text, 220);
+        gfx_round_rect(c, px + pw - 80, ry + 12, 44, 5, 2, t->muted, 255);
+    }
+    gfx_radius_pct = pr;
+    gfx_text_fit(c, &font_bold, x + 16, y + TH_CARD_H - 74, TH_CARD_W - 32 - (in_use ? 110 : 0), t->name, C_TEXT);
+    if (in_use) chip(c, x + TH_CARD_W - 14, y + TH_CARD_H - 72, "IN USE", C_GREEN, 1);
+    char by[40];
+    snprintf(by, sizeof(by), "by %s", t->author);
+    gfx_text_fit(c, &font_small, x + 16, y + TH_CARD_H - 38, TH_CARD_W - 32, by, C_MUTED);
+}
+
+static void draw_themes(Canvas *c, App *a) {
+    int rise = (int)(24 * (1 - g_open));
+    int x0 = (UI_W - (TH_COLS * TH_CARD_W + (TH_COLS - 1) * TH_GAP)) / 2, y0 = LIST_Y + 6 + rise;
+    if (!a->th_count) {
+        gfx_round_rect(c, 40, LIST_Y + rise, UI_W - 80, 200, 20, C_SURFACE, 255);
+        gfx_text(c, &font_title, 80, LIST_Y + 40 + rise, "Themes", C_TEXT);
+        gfx_text(c, &font_body, 80, LIST_Y + 100 + rise, "Couldn't load the themes. Make sure the hub is connected, then try again.", C_MUTED);
+        return;
+    }
+    for (int k = 0; k < TH_COLS * 2; k++) {
+        int i = a->th_scroll * TH_COLS + k;
+        if (i >= a->th_count) break;
+        int col = k % TH_COLS, row = k / TH_COLS;
+        theme_card(c, &a->th[i], x0 + col * (TH_CARD_W + TH_GAP), y0 + row * (TH_CARD_H + TH_GAP),
+                   i == a->th_sel, !strcmp(a->th[i].name, g_theme.name));
+    }
+    int rows = (a->th_count + TH_COLS - 1) / TH_COLS;
+    if (a->th_scroll > 0) arrow(c, UI_W - 22, LIST_Y + 20, 1, C_MUTED);
+    if (a->th_scroll + 2 < rows) arrow(c, UI_W - 22, FOOTER_Y - 30, 0, C_MUTED);
+}
+
 static void draw_sendto(Canvas *c, App *a) {
     dim(c);
     int w = 680, row_h = 72;
@@ -1079,6 +1245,9 @@ void ui_draw(Canvas *c, App *a) {
     } else if (a->view == VIEW_WHATSNEW) {
         draw_header(c, a);
         draw_whatsnew(c, a);
+    } else if (a->view == VIEW_THEMES) {
+        draw_header(c, a);
+        draw_themes(c, a);
     } else {
         draw_list(c, a);
         // Rows sliding in or out while scrolling are cut off at the list's edges by
@@ -1095,5 +1264,5 @@ void ui_draw(Canvas *c, App *a) {
     if (a->view == VIEW_HISTORY) draw_history(c, a);
     if (a->view == VIEW_REPORT) draw_report(c, a);
     draw_footer(c, a);
-    if (a->view == VIEW_LIST || a->view == VIEW_SETTINGS) draw_toast(c, a);
+    if (a->view == VIEW_LIST || a->view == VIEW_SETTINGS || a->view == VIEW_THEMES) draw_toast(c, a);
 }

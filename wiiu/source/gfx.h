@@ -27,6 +27,8 @@ extern const Font font_small, font_body, font_bold, font_title, font_huge;
 
 void gfx_clear(Canvas *c, uint32_t color);
 void gfx_rect(Canvas *c, int x, int y, int w, int h, uint32_t color, int alpha);
+// Corner roundness for every rounded rect, in percent (themes: 35 sharp, 100 normal, 150 round).
+extern int gfx_radius_pct;
 void gfx_round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t color, int alpha);
 void gfx_round_rect_outline(Canvas *c, int x, int y, int w, int h, int r, int thick, uint32_t color, int alpha);
 void gfx_circle(Canvas *c, float cx, float cy, float r, uint32_t color, int alpha);

@@ -263,6 +263,60 @@ static void config_load(void) {
     fclose(f);
 }
 
+// The theme picked on this Wii U: one line like the hub's /api/themes, in theme.txt.
+#define THEME_PATH SD_DIR "/theme.txt"
+
+static void theme_load(void) {
+    FILE *f = fopen(THEME_PATH, "r");
+    if (!f) return;
+    char line[400];
+    UiTheme t;
+    if (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (ui_theme_parse(&t, line) == 0) ui_theme_use(&t);
+    }
+    fclose(f);
+}
+
+static void theme_save(const UiTheme *t) {
+    mkdirs(SD_DIR);
+    if (!strcmp(t->name, "SaveRelay") && t->accent == 0x5B8CFF) { remove(THEME_PATH); return; }
+    FILE *f = fopen(THEME_PATH, "w");
+    if (!f) return;
+    static const char *pats[] = { "none", "dots", "grid", "scanlines", "stars", "diagonal" };
+    fprintf(f, "T\tmine\t%s\t%s\t%06x\t%06x\t%06x\t%06x\t%06x\t%06x\t%06x\t%06x\t%06x\t%s\t%s\n",
+            t->name, t->author, (unsigned)t->bg, (unsigned)t->surface, (unsigned)t->surface2, (unsigned)t->border,
+            (unsigned)t->text, (unsigned)t->muted, (unsigned)t->faint, (unsigned)t->accent, (unsigned)t->accent2,
+            pats[t->pattern], t->radius_pct < 60 ? "sharp" : t->radius_pct > 120 ? "round" : "normal");
+    fclose(f);
+}
+
+// Themes: the hub sends every theme as one line each.
+static void open_themes(void) {
+    HttpResult r;
+    g_app.th_count = 0;
+    if (g_app.hub_state == HUB_ONLINE && http_get(g_app.hub_addr, "/api/themes", &r) == 0 && r.body.data) {
+        const char *p = (const char *)r.body.data;
+        while (*p && g_app.th_count < TH_MAX) {
+            const char *end = strchr(p, '\n');
+            size_t len = end ? (size_t)(end - p) : strlen(p);
+            char line[400];
+            if (len >= sizeof(line)) len = sizeof(line) - 1;
+            memcpy(line, p, len); line[len] = 0;
+            if (ui_theme_parse(&g_app.th[g_app.th_count], line) == 0) {
+                if (!strcmp(g_app.th[g_app.th_count].name, g_theme.name)) g_app.th_sel = g_app.th_count;
+                g_app.th_count++;
+            }
+            if (!end) break;
+            p = end + 1;
+        }
+    }
+    http_result_free(&r);
+    if (g_app.th_sel >= g_app.th_count) g_app.th_sel = 0;
+    g_app.th_scroll = g_app.th_sel / 3 > 0 ? g_app.th_sel / 3 - (g_app.th_sel / 3 > 0) : 0;
+    g_app.view = VIEW_THEMES;
+}
+
 static void config_save(void) {
     mkdirs(SD_DIR);
     FILE *f = fopen(CONFIG_PATH, "w");
@@ -825,6 +879,8 @@ int main(void) {
     WPADEnableURCC(1);   // allow Pro Controllers
 
     memset(&g_app, 0, sizeof(g_app));
+    ui_theme_default(&g_theme);
+    theme_load();
     http_tick = net_tick;
     g_app.games = g_games;
     g_app.version = APP_VERSION;
@@ -1033,7 +1089,28 @@ int main(void) {
                 }
                 if (trig & VPAD_BUTTON_X) g_app.view = VIEW_REPORT;
                 if (trig & VPAD_BUTTON_PLUS) { busy("Loading what's new...", -1); open_whatsnew(); }
+                if (trig & VPAD_BUTTON_R) { busy("Loading themes...", -1); g_app.th_sel = 0; open_themes(); }
                 if (trig & VPAD_BUTTON_B) g_app.view = VIEW_LIST;
+                break;
+            }
+            case VIEW_THEMES: {
+                int n = g_app.th_count, s = g_app.th_sel;
+                if ((trig & VPAD_BUTTON_RIGHT) && s + 1 < n) s++;
+                if ((trig & VPAD_BUTTON_LEFT) && s > 0) s--;
+                if ((trig & VPAD_BUTTON_DOWN) && s + 3 < n) s += 3;
+                else if ((trig & VPAD_BUTTON_DOWN) && s / 3 < (n - 1) / 3) s = n - 1;
+                if ((trig & VPAD_BUTTON_UP) && s >= 3) s -= 3;
+                g_app.th_sel = s;
+                if (s / 3 < g_app.th_scroll) g_app.th_scroll = s / 3;
+                if (s / 3 > g_app.th_scroll + 1) g_app.th_scroll = s / 3 - 1;
+                if ((trig & VPAD_BUTTON_A) && n) {
+                    ui_theme_use(&g_app.th[s]);
+                    theme_save(&g_app.th[s]);
+                    char msg[80];
+                    snprintf(msg, sizeof(msg), "Now using %s", g_app.th[s].name);
+                    toast(1, msg);
+                }
+                if (trig & VPAD_BUTTON_B) g_app.view = VIEW_SETTINGS;
                 break;
             }
             case VIEW_WHATSNEW: {

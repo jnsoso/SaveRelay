@@ -58,7 +58,10 @@ static float rr_cover(float px, float py, float x, float y, float w, float h, fl
     return cov < 0 ? 0 : (cov > 1 ? 1 : cov);
 }
 
+int gfx_radius_pct = 100;
+
 void gfx_round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t color, int alpha) {
+    if (gfx_radius_pct != 100) r = r * gfx_radius_pct / 100;
     if (r * 2 > w) r = w / 2;
     if (r * 2 > h) r = h / 2;
     int cx0 = x < 0 ? 0 : x, cx1 = x + w > c->w ? c->w : x + w;
@@ -83,6 +86,9 @@ void gfx_round_rect(Canvas *c, int x, int y, int w, int h, int r, uint32_t color
 }
 
 void gfx_round_rect_outline(Canvas *c, int x, int y, int w, int h, int r, int t, uint32_t color, int alpha) {
+    if (gfx_radius_pct != 100) r = r * gfx_radius_pct / 100;
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
     for (int j = y; j < y + h; j++) {
         if (j < 0 || j >= c->h) continue;
         // the inside of the outline is empty: jump straight across it
