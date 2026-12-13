@@ -113,8 +113,9 @@ local function stamp()
   local ok, d = pcall(Aurora.GetDate)
   local ok2, t = pcall(Aurora.GetTime)
   if ok and ok2 and type(d) == "table" and type(t) == "table" then
-    return string.format("%04d%02d%02d-%02d%02d%02d", d.Year or 0, d.Month or 0, d.Day or 0,
-      t.Hour or 0, t.Minute or 0, t.Second or 0)
+    local n = function(x) return math.floor(tonumber(x) or 0) end
+    return string.format("%04d%02d%02d-%02d%02d%02d", n(d.Year), n(d.Month), n(d.Day),
+      n(t.Hour), n(t.Minute), n(t.Second))
   end
   return tostring(math.random(100000, 999999))
 end
@@ -196,6 +197,8 @@ local function game_names_from_db()
       local name = row.TitleName or row.titlename
       if id and name then
         if type(id) == "number" then
+          -- Aurora hands numbers back as decimals (1297287142.0): make it a whole number first
+          id = math.floor(id)
           if id < 0 then id = id + 4294967296 end
           id = string.format("%08X", id)
         end
