@@ -888,22 +888,31 @@ CATEGORY_STYLE = {   # heading -> (colour, tag on each change)
 }
 
 
-def changelog_text():
-    """The changelog: the newest from GitHub (checked at most every 30 minutes), else the copy
-    that came with this version of the hub."""
-    import sys
+def in_background(fn):
+    """Run fn on its own thread, so a slow internet never makes a page (or a console) wait."""
+    threading.Thread(target=fn, daemon=True).start()
+
+
+def _fetch_changelog():
     import urllib.request
-    if time.time() - _CHANGELOG["t"] > 1800 or not _CHANGELOG["text"]:
+    try:
+        req = urllib.request.Request(f"https://raw.githubusercontent.com/{UPDATE_REPO}/main/CHANGELOG.md",
+                                     headers={"User-Agent": "SaveRelay-Hub"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            text = r.read().decode("utf-8", "replace")
+        if "## " in text:
+            _CHANGELOG["text"] = text
+    except Exception:
+        pass
+
+
+def changelog_text():
+    """The changelog: the newest from GitHub (refreshed in the background at most every 30
+    minutes), else the copy that came with this version of the hub. Never waits on the internet."""
+    import sys
+    if time.time() - _CHANGELOG["t"] > 1800:
         _CHANGELOG["t"] = time.time()
-        try:
-            req = urllib.request.Request(f"https://raw.githubusercontent.com/{UPDATE_REPO}/main/CHANGELOG.md",
-                                         headers={"User-Agent": "SaveRelay-Hub"})
-            with urllib.request.urlopen(req, timeout=6) as r:
-                text = r.read().decode("utf-8", "replace")
-            if "## " in text:
-                _CHANGELOG["text"] = text
-        except Exception:
-            pass
+        in_background(_fetch_changelog)
     if not _CHANGELOG["text"]:
         here = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
         for path in (os.path.join(here, "CHANGELOG.md"), os.path.join(here, "..", "CHANGELOG.md")):
@@ -1633,11 +1642,9 @@ def parse_theme_code(code):
 _GALLERY = {"t": 0, "themes": []}
 
 
-def gallery_themes():
-    """The community gallery (themes/gallery.json on GitHub), checked at most every 30 minutes."""
+def _fetch_gallery():
     import urllib.request
-    if time.time() - _GALLERY["t"] > 1800:
-        _GALLERY["t"] = time.time()
+    if True:
         try:
             req = urllib.request.Request(f"https://raw.githubusercontent.com/{UPDATE_REPO}/main/themes/gallery.json",
                                          headers={"User-Agent": "SaveRelay-Hub"})
@@ -1652,6 +1659,14 @@ def gallery_themes():
             _GALLERY["themes"] = good
         except Exception:
             pass
+
+
+def gallery_themes():
+    """The community gallery (themes/gallery.json on GitHub), refreshed in the background at most
+    every 30 minutes. Never waits on the internet: a console asking for themes gets them at once."""
+    if time.time() - _GALLERY["t"] > 1800:
+        _GALLERY["t"] = time.time()
+        in_background(_fetch_gallery)
     return _GALLERY["themes"]
 
 
