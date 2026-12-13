@@ -1,0 +1,40 @@
+# Approving a theme: open its "Share a theme" issue and add the label "approved-theme".
+# This adds it to themes/gallery.json, thanks the person and closes the issue.
+name: Add theme to gallery
+on:
+  issues:
+    types: [labeled]
+permissions:
+  contents: write
+  issues: write
+jobs:
+  add:
+    if: github.event.label.name == 'approved-theme'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Add the theme
+        id: add
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: echo "name=$(python tools/add_theme.py)" >> "$GITHUB_OUTPUT"
+      - name: Commit
+        env:
+          NAME: ${{ steps.add.outputs.name }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add themes/gallery.json
+          git commit -m "Gallery: add the theme $NAME (#$ISSUE)" || exit 0
+          git pull --rebase origin main && git push
+      - name: Thank and close
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.add.outputs.name }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          gh issue close "$ISSUE" -R "${{ github.repository }}" -c "Thanks! **$NAME** is now in the SaveRelay theme gallery 🎨 It shows up in everyone's Themes screen within about half an hour."
