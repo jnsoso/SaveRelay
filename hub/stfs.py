@@ -221,3 +221,149 @@ class Package:
 
 def is_package(data):
     return len(data) >= 0xA000 and data[:4] in MAGICS
+
+
+# ------------------------------------------------------------ build a package
+
+OFF_CONTENT_TYPE = 0x344
+OFF_METADATA_VERSION = 0x348
+OFF_CONTENT_SIZE = 0x34C
+OFF_LICENSES = 0x22C
+CONTENT_SAVED_GAME = 0x00000001
+MAX_BUILD_BLOCKS = ENTRIES_PER_TABLE      # one hash table: up to ~680 KB of save data
+
+
+def _blank_header(title_id, profile_id, console_id, display_name):
+    """A minimal CON save header, for when there's no 360 copy of this save to start from."""
+    header_size = 0x971A
+    first_table = (header_size + 0xFFF) & ~0xFFF
+    h = bytearray(first_table)
+    h[:4] = b"CON "
+    h[OFF_LICENSES:OFF_LICENSES + 8] = b"\xff" * 8          # licensed to anyone
+    struct.pack_into(">I", h, OFF_HEADER_SIZE, header_size)
+    struct.pack_into(">I", h, OFF_CONTENT_TYPE, CONTENT_SAVED_GAME)
+    struct.pack_into(">I", h, OFF_METADATA_VERSION, 2)
+    struct.pack_into(">I", h, OFF_TITLE_ID, int(title_id, 16))
+    if console_id:
+        h[OFF_CONSOLE_ID:OFF_CONSOLE_ID + 5] = bytes.fromhex(console_id)
+    if profile_id:
+        h[OFF_PROFILE_ID:OFF_PROFILE_ID + 8] = bytes.fromhex(profile_id)
+    name = (display_name or "Saved game")[:0x3F].encode("utf-16-be")
+    h[OFF_DISPLAY_NAME:OFF_DISPLAY_NAME + len(name)] = name
+    return h
+
+
+def build(files, template=None, title_id=None, profile_id=None, console_id=None, display_name=None):
+    """Make a save package holding `files` [(path, bytes)].
+
+    With a template (the same save from the 360), its header is kept as it is - title,
+    profile, console, names, picture - and only the files inside are replaced. Without one,
+    a minimal header is made. The layout is the simple single-table kind; modded 360s don't
+    check Microsoft's signature, only the checksums, which are all filled in here."""
+    if template is not None:
+        src = template if isinstance(template, Package) else Package(template)
+        header = bytearray(src.data[:src.first_table])
+        old = {f["path"]: f for f in src.files()}
+        old_raw = {}
+        n = src.file_table_start
+        raw = b""
+        for _ in range(src.file_table_blocks):
+            raw += src._read_block(n)
+            n = src._next_block(n)
+        for f in old.values():                         # keep each file's timestamps
+            old_raw[f["path"]] = raw[f["index"] * 0x40 + 0x38:f["index"] * 0x40 + 0x40]
+    else:
+        if not title_id:
+            raise StfsError("need the game's title ID to make a new save")
+        header = _blank_header(title_id, profile_id, console_id, display_name)
+        old_raw = {}
+    header_size = struct.unpack_from(">I", header, OFF_HEADER_SIZE)[0]
+    first_table = (header_size + 0xFFF) & ~0xFFF
+    header = header[:first_table].ljust(first_table, b"\0")
+
+    # folders first (so files can point at them), then files
+    files = sorted(((p.strip("/"), d) for p, d in files if p.strip("/")), key=lambda x: x[0])
+    dirs = []
+    for p, _ in files:
+        parts = p.split("/")[:-1]
+        for i in range(1, len(parts) + 1):
+            d = "/".join(parts[:i])
+            if d not in dirs:
+                dirs.append(d)
+    entries = []                                       # (path, is_dir, data)
+    index = {}
+    for d in dirs:
+        index[d] = len(entries)
+        entries.append((d, True, b""))
+    for p, data in files:
+        index[p] = len(entries)
+        entries.append((p, False, data))
+    if not files:
+        raise StfsError("no files to put in the save")
+    for p, _, _ in entries:
+        if len(p.split("/")[-1].encode("ascii", "replace")) > 0x28:
+            raise StfsError(f"file name too long for a 360 save: {p}")
+
+    table_blocks = max(1, (len(entries) * 0x40 + BLOCK - 1) // BLOCK)
+    blocks, chains, nxt = [], {}, table_blocks
+    for p, is_dir, data in entries:
+        if is_dir:
+            continue
+        count = max(1, (len(data) + BLOCK - 1) // BLOCK)
+        chains[p] = (nxt, count)
+        for i in range(count):
+            blocks.append(data[i * BLOCK:(i + 1) * BLOCK].ljust(BLOCK, b"\0"))
+        nxt += count
+    total = table_blocks + len(blocks)
+    if total > MAX_BUILD_BLOCKS:
+        raise StfsError(f"this save is too big to rebuild here ({total} blocks, the limit is {MAX_BUILD_BLOCKS})")
+
+    table = bytearray(table_blocks * BLOCK)
+    for i, (p, is_dir, data) in enumerate(entries):
+        e = bytearray(0x40)
+        name = p.split("/")[-1].encode("ascii", "replace")
+        e[:len(name)] = name
+        parent = p.rsplit("/", 1)[0] if "/" in p else None
+        struct.pack_into(">h", e, 0x32, index[parent] if parent is not None else -1)
+        if is_dir:
+            e[0x28] = len(name) | 0x80
+        else:
+            start, count = chains[p]
+            e[0x28] = len(name) | 0x40                 # consecutive blocks
+            e[0x29:0x2C] = count.to_bytes(3, "little")
+            e[0x2C:0x2F] = count.to_bytes(3, "little")
+            e[0x2F:0x32] = start.to_bytes(3, "little")
+            struct.pack_into(">I", e, 0x34, len(data))
+        e[0x38:0x40] = old_raw.get(p, b"\0" * 8)
+        table[i * 0x40:(i + 1) * 0x40] = e
+    all_blocks = [bytes(table[i * BLOCK:(i + 1) * BLOCK]) for i in range(table_blocks)] + blocks
+
+    hash_table = bytearray(BLOCK)
+    ends = {table_blocks - 1} | {s + c - 1 for s, c in chains.values()}
+    for n, b in enumerate(all_blocks):
+        off = n * 0x18
+        hash_table[off:off + 20] = hashlib.sha1(b).digest()
+        hash_table[off + 0x14] = 0x80                  # in use
+        hash_table[off + 0x15:off + 0x18] = (0xFFFFFF if n in ends else n + 1).to_bytes(3, "big")
+
+    v = OFF_VOLUME
+    header[v:v + 0x24] = b"\0" * 0x24
+    header[v] = 0x24
+    header[v + 2] = 1                                  # one copy of each hash table
+    struct.pack_into("<H", header, v + 3, table_blocks)
+    header[v + 5:v + 8] = (0).to_bytes(3, "little")
+    header[v + 8:v + 0x1C] = hashlib.sha1(hash_table).digest()
+    struct.pack_into(">I", header, v + 0x1C, total)
+    struct.pack_into(">I", header, v + 0x20, 0)
+    struct.pack_into(">Q", header, OFF_CONTENT_SIZE, total * BLOCK)
+    if template is not None and profile_id:
+        header[OFF_PROFILE_ID:OFF_PROFILE_ID + 8] = bytes.fromhex(profile_id)
+    out = bytearray(header) + hash_table + b"".join(all_blocks)
+    out[OFF_HEADER_HASH:OFF_HEADER_HASH + 20] = hashlib.sha1(bytes(out[0x344:first_table])).digest()
+    return bytes(out)
+
+
+def unpack(pkg):
+    """Every file inside a package: [(path, bytes)]."""
+    p = pkg if isinstance(pkg, Package) else Package(pkg)
+    return [(f["path"], p.extract(f["path"])) for f in p.files() if not f["dir"]]
