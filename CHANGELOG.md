@@ -7,7 +7,7 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
-## Unreleased
+## 1.0.0-beta.15 - Wii U straight to screen
 
 ### Improved
 - **Wii U even faster.** The TV picture is now drawn straight into the Wii U's fast screen memory
