@@ -102,7 +102,8 @@ jobs:
         run: python3 tools/set_version.py "${GITHUB_REF_NAME}"
       - name: Zip
         run: |
-          (cd hub && zip -r ../SaveRelay-Hub.zip saverelay_hub.py stfs.py "Start SaveRelay Hub.bat" "Start SaveRelay Hub (no window).vbs" "Start with Windows (on-off).bat" start_hub.sh README.md)
+          cp CHANGELOG.md hub/CHANGELOG.md   # for the hub's What's new page
+          (cd hub && zip -r ../SaveRelay-Hub.zip saverelay_hub.py stfs.py CHANGELOG.md "Start SaveRelay Hub.bat" "Start SaveRelay Hub (no window).vbs" "Start with Windows (on-off).bat" start_hub.sh README.md)
           (cd xbox360 && zip -r ../SaveRelay-Xbox360-Aurora.zip SaveRelay)
       - uses: actions/upload-artifact@v4
         with:
@@ -129,9 +130,10 @@ jobs:
           pip install pyinstaller pystray pillow pywebview
           python -c "from PIL import Image; Image.open('docs/logo.png').save('hub/saverelay.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
           cp docs/logo.png hub/logo.png
+          cp CHANGELOG.md hub/CHANGELOG.md
           cd hub
           pyinstaller --onefile --noconsole --name SaveRelay --icon saverelay.ico \
-            --add-data "logo.png;." --hidden-import pystray._win32 --hidden-import stfs --hidden-import webview.platforms.edgechromium saverelay_app.py
+            --add-data "logo.png;." --add-data "CHANGELOG.md;." --hidden-import pystray._win32 --hidden-import stfs --hidden-import webview.platforms.edgechromium saverelay_app.py
           # older versions of the app look for the old name when updating
           cp dist/SaveRelay.exe dist/SaveRelay-PC.exe
       - uses: actions/upload-artifact@v4
