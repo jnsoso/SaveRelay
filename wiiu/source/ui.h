@@ -6,7 +6,7 @@
 #define UI_W 1280
 #define UI_H 720
 
-typedef enum { VIEW_LIST, VIEW_CONFIRM, VIEW_BUSY, VIEW_MESSAGE, VIEW_SETTINGS, VIEW_SENDTO, VIEW_HISTORY, VIEW_REPORT } View;
+typedef enum { VIEW_LIST, VIEW_CONFIRM, VIEW_BUSY, VIEW_MESSAGE, VIEW_SETTINGS, VIEW_SENDTO, VIEW_HISTORY, VIEW_REPORT, VIEW_WHATSNEW } View;
 
 typedef enum { HUB_CHECKING, HUB_ONLINE, HUB_OFFLINE, HUB_NOT_SET } HubState;
 
@@ -62,6 +62,20 @@ typedef struct {
     char     hist_label[12][61];
     int      pending_version;     // 0 = latest
 
+    // what's new (from the hub): versions, and rows of changes for each
+#define WN_VERSIONS 8
+#define WN_ROWS     96
+    int      wn_count;              // versions loaded; 0 = couldn't load
+    int      wn_sel;                // selected version
+    int      wn_scroll;             // first row shown (counted from the version's first row)
+    char     wn_ver[WN_VERSIONS][32];
+    char     wn_title[WN_VERSIONS][64];
+    int      wn_first[WN_VERSIONS + 1];   // rows of version i: wn_first[i] .. wn_first[i+1]-1
+    char     wn_kind[WN_ROWS];      // 'G' group heading, 'I' change
+    char     wn_cat[WN_ROWS];       // 'N' new, 'I' improved, 'F' fixed, 'O' other
+    char     wn_text[WN_ROWS][72];
+    char     wn_detail[WN_ROWS][260];
+
     // toast
     char     toast[120];
     int      toast_ok;
@@ -98,3 +112,7 @@ void ui_draw(Canvas *c, App *a);
 // True while something on screen is moving, so the app should keep redrawing.
 int  ui_animating(const App *a);
 void ui_format_ago(long now, long t, char *out, size_t sz);
+// How many rows of the selected version fit from wn_scroll on (for scrolling limits).
+int  ui_whatsnew_fit(const App *a, int from);
+// Read the hub's /api/whats-new text into the app. Returns the number of versions.
+int  ui_whatsnew_parse(App *a, const char *text);

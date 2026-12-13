@@ -198,6 +198,7 @@ static uint32_t map_pro(uint32_t b) {
     if (b & WPAD_PRO_BUTTON_PLUS) v |= VPAD_BUTTON_PLUS;
     if (b & WPAD_PRO_BUTTON_MINUS) v |= VPAD_BUTTON_MINUS;
     if (b & WPAD_PRO_BUTTON_HOME) v |= VPAD_BUTTON_HOME;
+    if (b & WPAD_PRO_TRIGGER_L) v |= VPAD_BUTTON_L;
     if (b & WPAD_PRO_TRIGGER_R) v |= VPAD_BUTTON_R;
     if (b & WPAD_PRO_TRIGGER_ZR) v |= VPAD_BUTTON_ZR;
     return v;
@@ -216,6 +217,7 @@ static uint32_t map_classic(uint32_t b) {
     if (b & WPAD_CLASSIC_BUTTON_PLUS) v |= VPAD_BUTTON_PLUS;
     if (b & WPAD_CLASSIC_BUTTON_MINUS) v |= VPAD_BUTTON_MINUS;
     if (b & WPAD_CLASSIC_BUTTON_HOME) v |= VPAD_BUTTON_HOME;
+    if (b & WPAD_CLASSIC_BUTTON_L) v |= VPAD_BUTTON_L;
     if (b & WPAD_CLASSIC_BUTTON_R) v |= VPAD_BUTTON_R;
     if (b & WPAD_CLASSIC_BUTTON_ZR) v |= VPAD_BUTTON_ZR;
     return v;
@@ -656,6 +658,18 @@ static void open_history(Game *g) {
 
 static char g_update_version[40];
 
+// What's new: the hub turns SaveRelay's changelog into a few simple lines for us.
+static void open_whatsnew(void) {
+    HttpResult r;
+    g_app.wn_count = 0;
+    if (g_app.hub_state == HUB_ONLINE && http_get(g_app.hub_addr, "/api/whats-new?limit=6", &r) == 0 && r.body.data)
+        ui_whatsnew_parse(&g_app, (const char *)r.body.data);
+    http_result_free(&r);
+    g_app.wn_sel = 0;
+    g_app.wn_scroll = 0;
+    g_app.view = VIEW_WHATSNEW;
+}
+
 static void check_for_update(void) {
     g_update_version[0] = 0;
     if (g_app.hub_state != HUB_ONLINE) return;
@@ -1018,7 +1032,20 @@ int main(void) {
                     g_app.view = VIEW_SETTINGS;
                 }
                 if (trig & VPAD_BUTTON_X) g_app.view = VIEW_REPORT;
+                if (trig & VPAD_BUTTON_PLUS) { busy("Loading what's new...", -1); open_whatsnew(); }
                 if (trig & VPAD_BUTTON_B) g_app.view = VIEW_LIST;
+                break;
+            }
+            case VIEW_WHATSNEW: {
+                int v = g_app.wn_sel;
+                if ((trig & (VPAD_BUTTON_R | VPAD_BUTTON_RIGHT)) && v + 1 < g_app.wn_count) { g_app.wn_sel++; g_app.wn_scroll = 0; }
+                if ((trig & (VPAD_BUTTON_L | VPAD_BUTTON_LEFT)) && v > 0) { g_app.wn_sel--; g_app.wn_scroll = 0; }
+                if (g_app.wn_count) {
+                    int rows = g_app.wn_first[g_app.wn_sel + 1] - g_app.wn_first[g_app.wn_sel];
+                    if ((trig & VPAD_BUTTON_DOWN) && g_app.wn_scroll + ui_whatsnew_fit(&g_app, g_app.wn_scroll) < rows) g_app.wn_scroll++;
+                    if ((trig & VPAD_BUTTON_UP) && g_app.wn_scroll > 0) g_app.wn_scroll--;
+                }
+                if (trig & (VPAD_BUTTON_B | VPAD_BUTTON_A)) g_app.view = VIEW_SETTINGS;
                 break;
             }
             case VIEW_REPORT:

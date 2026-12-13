@@ -253,11 +253,17 @@ static void draw_footer(Canvas *c, App *a) {
         case VIEW_REPORT:
             x = hint(c, x, y, "B", "Back");
             break;
+        case VIEW_WHATSNEW:
+            x = hint(c, x, y, "L/R", "Version");
+            x = hint(c, x, y, "D-Pad", "Scroll");
+            x = hint(c, x, y, "B", "Back");
+            break;
         case VIEW_SETTINGS:
-            x = hint(c, x, y, "D-Pad", "Change digit");
+            x = hint(c, x, y, "D-Pad", "Digit");
             x = hint(c, x, y, "A", "Save");
-            x = hint(c, x, y, "Y", "Find hub automatically");
-            x = hint(c, x, y, "X", "Report a problem");
+            x = hint(c, x, y, "Y", "Find hub");
+            x = hint(c, x, y, "X", "Report");
+            x = hint(c, x, y, "+", "What's new");
             x = hint(c, x, y, "B", "Back");
             break;
         case VIEW_CONFIRM:
@@ -819,6 +825,156 @@ static void draw_report(Canvas *c, App *a) {
     gfx_text_fit(c, &font_body, tx, ty, tw, url, C_TEXT);
 }
 
+// ---------------------------------------------------------------- what's new
+// Versions down the left, the selected version's changes on the right, grouped into
+// New / Improved / Fixed with coloured tags. Left/Right picks a version, Up/Down scrolls.
+#define WN_X       40
+#define WN_SIDE_W  250
+#define WN_CX      (WN_X + WN_SIDE_W + 16)
+#define WN_CW      (UI_W - 40 - WN_CX)
+#define WN_TOP     LIST_Y
+#define WN_H       (FOOTER_Y - LIST_Y - 20)
+#define WN_ROWS_Y  (WN_TOP + 132)
+#define WN_ROWS_B  (WN_TOP + WN_H - 24)
+
+static uint32_t wn_colour(char cat) {
+    return cat == 'N' ? C_GREEN : cat == 'I' ? C_ACCENT : cat == 'F' ? C_AMBER : cat == 'R' ? C_RED : C_MUTED;
+}
+
+static int wn_row_h(const App *a, int r) {
+    if (a->wn_kind[r] == 'G') return 56;
+    int h = font_bold.line_h + 4;
+    if (a->wn_detail[r][0])
+        h += gfx_text_wrap(NULL, &font_body, 0, 0, WN_CW - 60 - 26 - 16, a->wn_detail[r], 0);
+    return h + 20;
+}
+
+int ui_whatsnew_fit(const App *a, int from) {
+    if (a->wn_sel >= a->wn_count) return 0;
+    int r0 = a->wn_first[a->wn_sel] + from, r1 = a->wn_first[a->wn_sel + 1];
+    int y = WN_ROWS_Y, n = 0;
+    for (int r = r0; r < r1; r++) {
+        int h = wn_row_h(a, r);
+        if (y + h > WN_ROWS_B && n) break;
+        y += h; n++;
+    }
+    return n;
+}
+
+int ui_whatsnew_parse(App *a, const char *t) {
+    a->wn_count = 0; a->wn_sel = 0; a->wn_scroll = 0;
+    int rows = 0;
+    char cat = 'O';
+    while (t && *t) {
+        const char *end = strchr(t, '\n');
+        size_t len = end ? (size_t)(end - t) : strlen(t);
+        char line[400];
+        if (len >= sizeof(line)) len = sizeof(line) - 1;
+        memcpy(line, t, len); line[len] = 0;
+        t = end ? end + 1 : NULL;
+        char *f1 = strchr(line, '\t');
+        if (!f1 || f1 != line + 1) continue;
+        *f1++ = 0;
+        char *f2 = strchr(f1, '\t');
+        if (f2) *f2++ = 0;
+        if (line[0] == 'V') {
+            if (a->wn_count >= WN_VERSIONS) break;
+            int v = a->wn_count++;
+            snprintf(a->wn_ver[v], sizeof(a->wn_ver[v]), "%s", f1);
+            snprintf(a->wn_title[v], sizeof(a->wn_title[v]), "%s", f2 ? f2 : "");
+            a->wn_first[v] = rows;
+        } else if (a->wn_count && rows < WN_ROWS && (line[0] == 'G' || line[0] == 'I')) {
+            if (line[0] == 'G') {
+                cat = !strcmp(f1, "New") ? 'N' : !strcmp(f1, "Improved") ? 'I' : !strcmp(f1, "Fixed") ? 'F'
+                    : !strcmp(f1, "Removed") ? 'R' : 'O';
+            }
+            a->wn_kind[rows] = line[0];
+            a->wn_cat[rows] = cat;
+            snprintf(a->wn_text[rows], sizeof(a->wn_text[rows]), "%s", f1);
+            snprintf(a->wn_detail[rows], sizeof(a->wn_detail[rows]), "%s", line[0] == 'I' && f2 ? f2 : "");
+            rows++;
+        }
+    }
+    a->wn_first[a->wn_count] = rows;
+    return a->wn_count;
+}
+
+static void draw_whatsnew(Canvas *c, App *a) {
+    int rise = (int)(24 * (1 - g_open));
+    int top = WN_TOP + rise;
+    // sidebar: the versions
+    gfx_round_rect(c, WN_X, top, WN_SIDE_W, WN_H, 20, C_SURFACE, 255);
+    gfx_round_rect_outline(c, WN_X, top, WN_SIDE_W, WN_H, 20, 1, C_BORDER, 255);
+    gfx_text(c, &font_small, WN_X + 24, top + 22, "VERSIONS", C_FAINT);
+    for (int v = 0; v < a->wn_count; v++) {
+        int ry = top + 60 + v * 70, sel = v == a->wn_sel;
+        if (ry + 62 > top + WN_H) break;
+        if (sel) {
+            gfx_round_rect(c, WN_X + 12, ry, WN_SIDE_W - 24, 62, 14, C_ACCENT, 46);
+            gfx_round_rect_outline(c, WN_X + 12, ry, WN_SIDE_W - 24, 62, 14, 2, C_ACCENT, 255);
+        }
+        gfx_text_fit(c, &font_bold, WN_X + 28, ry + 6, WN_SIDE_W - 66, a->wn_ver[v], sel ? C_TEXT : C_MUTED);
+        if (v == 0) gfx_circle(c, WN_X + WN_SIDE_W - 30, ry + 6 + font_bold.line_h / 2, 5, C_GREEN, 255);   // latest
+        gfx_text_fit(c, &font_small, WN_X + 28, ry + 36, WN_SIDE_W - 56, a->wn_title[v], sel ? C_MUTED : C_FAINT);
+    }
+
+    // the selected version's changes
+    gfx_round_rect(c, WN_CX, top, WN_CW, WN_H, 20, C_SURFACE, 255);
+    gfx_round_rect_outline(c, WN_CX, top, WN_CW, WN_H, 20, 1, C_BORDER, 255);
+    if (!a->wn_count) {
+        gfx_text(c, &font_title, WN_CX + 40, top + 40, "What's new", C_TEXT);
+        gfx_text(c, &font_body, WN_CX + 40, top + 100, "Couldn't load the list of changes.", C_MUTED);
+        gfx_text(c, &font_body, WN_CX + 40, top + 136, "Make sure the hub is connected, then try again.", C_MUTED);
+        return;
+    }
+    int v = a->wn_sel;
+    // header band, tinted like the hub page
+    gfx_round_rect(c, WN_CX + 1, top + 1, WN_CW - 2, 112, 19, C_ACCENT, 34);
+    char head[48];
+    snprintf(head, sizeof(head), "Version %s", a->wn_ver[v]);
+    int hx = gfx_text(c, &font_title, WN_CX + 32, top + 18, head, C_TEXT);
+    if (v == 0) chip(c, hx + 16, top + 24, "LATEST", C_GREEN, 0);
+    gfx_text_fit(c, &font_body, WN_CX + 32, top + 70, WN_CW - 220, a->wn_title[v][0] ? a->wn_title[v] : "SaveRelay changes", C_MUTED);
+    int changes = 0;
+    for (int r = a->wn_first[v]; r < a->wn_first[v + 1]; r++) changes += a->wn_kind[r] == 'I';
+    char cnt[24];
+    snprintf(cnt, sizeof(cnt), "%d change%s", changes, changes == 1 ? "" : "s");
+    int cw = gfx_text_width(&font_small, cnt) + 28;
+    gfx_round_rect(c, WN_CX + WN_CW - 32 - cw, top + 68, cw, 32, 16, C_SURFACE2, 255);
+    gfx_text(c, &font_small, WN_CX + WN_CW - 32 - cw + 14, top + 68 + (32 - font_small.line_h) / 2, cnt, C_TEXT);
+    gfx_rect(c, WN_CX, top + 113, WN_CW, 1, C_BORDER, 255);
+
+    int r0 = a->wn_first[v] + a->wn_scroll, r1 = a->wn_first[v + 1];
+    int y = WN_ROWS_Y + rise, n = ui_whatsnew_fit(a, a->wn_scroll);
+    int dx = WN_CX + 30 + 26, dw = WN_CW - 60 - 26;
+    for (int r = r0; r < r0 + n; r++) {
+        uint32_t col = wn_colour(a->wn_cat[r]);
+        if (a->wn_kind[r] == 'G') {
+            char g[40];
+            int k = 0;
+            for (const char *p = a->wn_text[r]; *p && k < 30; p++) g[k++] = (*p >= 'a' && *p <= 'z') ? *p - 32 : *p;
+            g[k] = 0;
+            int gw = gfx_text_width(&font_small, g) + 46;
+            gfx_round_rect(c, WN_CX + 30, y + 10, gw, 34, 17, col, 40);
+            gfx_circle(c, WN_CX + 30 + 18, y + 27, 5, col, 255);
+            gfx_text(c, &font_small, WN_CX + 30 + 32, y + 10 + (34 - font_small.line_h) / 2, g, col);
+            gfx_rect(c, WN_CX + 30 + gw + 14, y + 27, WN_CW - 74 - gw, 1, C_BORDER, 255);
+        } else {
+            gfx_circle(c, WN_CX + 38, y + font_bold.line_h / 2 + 1, 6, col, 255);
+            gfx_text_fit(c, &font_bold, dx, y, dw, a->wn_text[r], C_TEXT);
+            if (a->wn_detail[r][0]) {
+                int dh = gfx_text_wrap(NULL, &font_body, 0, 0, dw - 16, a->wn_detail[r], 0);
+                gfx_rect(c, dx, y + font_bold.line_h + 6, 2, dh - 4, col, 110);
+                gfx_text_wrap(c, &font_body, dx + 16, y + font_bold.line_h + 4, dw - 16, a->wn_detail[r], C_MUTED);
+            }
+        }
+        y += wn_row_h(a, r);
+    }
+    // more above / below
+    if (a->wn_scroll > 0) arrow(c, WN_CX + WN_CW - 40, WN_ROWS_Y + rise + 8, 1, C_MUTED);
+    if (r0 + n < r1) arrow(c, WN_CX + WN_CW - 40, top + WN_H - 30, 0, C_MUTED);
+}
+
 static void draw_sendto(Canvas *c, App *a) {
     dim(c);
     int w = 680, row_h = 72;
@@ -920,6 +1076,9 @@ void ui_draw(Canvas *c, App *a) {
     if (a->view == VIEW_SETTINGS || a->view == VIEW_REPORT) {
         draw_header(c, a);
         draw_settings(c, a);
+    } else if (a->view == VIEW_WHATSNEW) {
+        draw_header(c, a);
+        draw_whatsnew(c, a);
     } else {
         draw_list(c, a);
         // Rows sliding in or out while scrolling are cut off at the list's edges by
