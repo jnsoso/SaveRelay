@@ -398,6 +398,23 @@ class HubTest(unittest.TestCase):
         self.assertEqual((pkg.title_id, pkg.profile_id), ("4E4D07F0", "E000012345678901"))
         self.assertEqual(pkg.extract("GameSave.sav"), b"s" * 16384)
 
+    def test_whats_new(self):
+        text = "# Changelog\n\n## 1.2.0 - Big one\n\n### New\n- **Thing.** It does\n  stuff.\n### Fixed\n- **Bug.** Gone.\n\n## 1.1.0\n- Plain line\n"
+        v = hub.parse_changelog(text)
+        self.assertEqual([x["version"] for x in v], ["1.2.0", "1.1.0"])
+        self.assertEqual(v[0]["title"], "Big one")
+        self.assertEqual(v[0]["groups"][0], ("New", [("Thing", "It does stuff.")]))
+        self.assertEqual(v[1]["groups"][0], ("Changes", [("Plain line", "")]))
+        saved = dict(hub._CHANGELOG)
+        hub._CHANGELOG.update(text=text, t=time.time())
+        try:
+            page = self.get("/whats-new").decode()
+            self.assertIn("Version 1.2.0", page)
+            self.assertIn("LATEST", page)
+            self.assertIn("It does stuff.", page)
+        finally:
+            hub._CHANGELOG.clear(); hub._CHANGELOG.update(saved)
+
     def test_forget_device(self):
         self.get("/api/hello?device=old-phone&platforms=wiiu&label=Old")
         self.assertIn("old-phone", hub.load_devices())
