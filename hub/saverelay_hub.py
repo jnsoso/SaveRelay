@@ -865,9 +865,184 @@ def page(title, body, addr):
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect width='26' height='26' rx='7' fill='%235b8cff'/%3E%3Cpath d='M5 9h15l-4-4M21 17H6l4 4' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>{CSS}</style></head><body><div class="wrap">
 <header><div class="logo">{LOGO_SVG}</div><h1>SaveRelay <span class="sub">Hub</span></h1>
-<nav style="display:flex;gap:6px;margin-left:18px"><a class="tab" href="/">Saves</a><a class="tab" href="/stats">Play time</a></nav>
+<nav style="display:flex;gap:6px;margin-left:18px"><a class="tab" href="/">Saves</a><a class="tab" href="/stats">Play time</a><a class="tab" href="/whats-new">What's new</a></nav>
 <div class="pill"><span class="dot"></span>Running at {html.escape(addr)}</div></header>
 {body}<p class="meta" style="margin-top:40px;text-align:center">SaveRelay Hub {HUB_VERSION} &middot; <a href="https://github.com/{UPDATE_REPO}/issues/new?template=bug_report.yml&amp;device=PC%20app&amp;version={HUB_VERSION}" target="_blank" rel="noopener" style="text-decoration:underline">Report a problem</a></p></div></body></html>"""
+
+
+# ------------------------------------------------------------ what's new (from CHANGELOG.md)
+
+_CHANGELOG = {"t": 0, "text": ""}
+CATEGORY_STYLE = {   # heading -> (colour, tag on each change)
+    "new": ("#34d399", "NEW"), "improved": ("#5b8cff", "IMPROVED"), "fixed": ("#fbbf24", "FIXED"),
+    "removed": ("#f87171", "REMOVED"),
+}
+
+
+def changelog_text():
+    """The changelog: the newest from GitHub (checked at most every 30 minutes), else the copy
+    that came with this version of the hub."""
+    import sys
+    import urllib.request
+    if time.time() - _CHANGELOG["t"] > 1800 or not _CHANGELOG["text"]:
+        _CHANGELOG["t"] = time.time()
+        try:
+            req = urllib.request.Request(f"https://raw.githubusercontent.com/{UPDATE_REPO}/main/CHANGELOG.md",
+                                         headers={"User-Agent": "SaveRelay-Hub"})
+            with urllib.request.urlopen(req, timeout=6) as r:
+                text = r.read().decode("utf-8", "replace")
+            if "## " in text:
+                _CHANGELOG["text"] = text
+        except Exception:
+            pass
+    if not _CHANGELOG["text"]:
+        here = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        for path in (os.path.join(here, "CHANGELOG.md"), os.path.join(here, "..", "CHANGELOG.md")):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    _CHANGELOG["text"] = f.read()
+                break
+            except OSError:
+                pass
+    return _CHANGELOG["text"]
+
+
+def parse_changelog(text):
+    """[{version, title, groups: [(heading, [(title, detail)])]}], newest first."""
+    versions, cur, group, item = [], None, None, None
+
+    def flush_item():
+        nonlocal item
+        if item is not None and group is not None:
+            body = " ".join(x.strip() for x in item).strip()
+            m = re.match(r"^\*\*(.+?)\*\*[:.]?\s*(.*)$", body)
+            group[1].append((m.group(1).rstrip(".:"), m.group(2)) if m else (body, ""))
+        item = None
+
+    for line in text.splitlines():
+        if line.startswith("## "):
+            flush_item()
+            name, _, title = line[3:].strip().partition(" - ")
+            cur = {"version": name.strip(), "title": title.strip(), "groups": []}
+            versions.append(cur)
+            group = None
+        elif cur is None:
+            continue
+        elif line.startswith("### "):
+            flush_item()
+            group = (line[4:].strip(), [])
+            cur["groups"].append(group)
+        elif line.startswith("- "):
+            flush_item()
+            if group is None:
+                group = ("Changes", [])
+                cur["groups"].append(group)
+            item = [line[2:]]
+        elif line.startswith("  ") and item is not None:
+            item.append(line)
+        elif not line.strip():
+            flush_item()
+    flush_item()
+    return [v for v in versions if any(items for _, items in v["groups"])]
+
+
+def _md(text):
+    """Just enough markdown for change notes: **bold** and `code`."""
+    t = html.escape(text)
+    t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
+    return re.sub(r"`(.+?)`", r"<code>\1</code>", t)
+
+
+WHATS_NEW_CSS = """
+.wn{display:grid;grid-template-columns:210px 1fr;gap:26px;align-items:start}
+.wn-side{position:sticky;top:20px;background:var(--s1);border:1px solid var(--b);border-radius:18px;padding:10px}
+.wn-side .h{font-size:11px;letter-spacing:.12em;color:var(--m);padding:8px 12px 6px}
+.wn-side a{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 12px;border-radius:11px;color:var(--t);font-size:14px;text-decoration:none}
+.wn-side a:hover{background:var(--s2)}
+.wn-side a.on{background:linear-gradient(90deg,rgba(91,140,255,.22),rgba(52,211,153,.10));font-weight:600}
+.wn-side a small{color:var(--m);font-size:11px;font-weight:400}
+.wn-head{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin:6px 0 22px;flex-wrap:wrap}
+.wn-head h2{font-size:30px;margin:0;letter-spacing:-.02em}
+.wn-head p{margin:6px 0 0;color:var(--m)}
+.wn-search{background:var(--s2);border:1px solid var(--b);border-radius:12px;padding:11px 14px;color:var(--t);font:inherit;width:280px}
+.wn-search:focus{outline:none;border-color:#5b8cff}
+.wn-card{background:var(--s1);border:1px solid var(--b);border-radius:20px;overflow:hidden;margin-bottom:22px;scroll-margin-top:20px;animation:rise .5s var(--ease) both}
+.wn-top{padding:22px 26px;display:flex;justify-content:space-between;align-items:center;gap:14px;
+  background:linear-gradient(120deg,rgba(91,140,255,.30),rgba(52,211,153,.16) 70%,transparent);border-bottom:1px solid var(--b)}
+.wn-top h3{margin:0;font-size:23px;letter-spacing:-.01em;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.wn-top .t{color:var(--m);font-size:14px;margin-top:4px}
+.wn-badge{font-size:11px;font-weight:700;letter-spacing:.08em;padding:4px 9px;border-radius:999px;background:#34d399;color:#06281c}
+.wn-badge.soon{background:#fbbf24;color:#2c1d00}
+.wn-count{font-size:12px;color:var(--t);background:rgba(255,255,255,.08);border:1px solid var(--b);padding:6px 12px;border-radius:999px;white-space:nowrap}
+.wn-body{padding:8px 26px 18px}
+.wn-group{margin-top:18px}
+.wn-gh{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.wn-gh span{font-size:12px;font-weight:700;letter-spacing:.08em;padding:5px 11px;border-radius:999px;
+  color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);border:1px solid color-mix(in srgb,var(--c) 30%,transparent)}
+.wn-gh i{flex:1;height:1px;background:linear-gradient(90deg,color-mix(in srgb,var(--c) 40%,transparent),transparent)}
+.wn-item{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;padding:10px 0}
+.wn-tag{font-size:10px;font-weight:700;letter-spacing:.07em;padding:3px 7px;border-radius:6px;margin-top:2px;
+  color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);align-self:start;text-align:center;width:78px;box-sizing:border-box}
+.wn-item b.ti{font-size:15px}
+.wn-item p{grid-column:2;margin:2px 0 0;color:var(--m);font-size:14px;line-height:1.55;border-left:2px solid color-mix(in srgb,var(--c) 45%,transparent);padding-left:12px}
+.wn-item code{background:var(--s2);padding:1px 6px;border-radius:6px;font-size:13px}
+.wn-empty{display:none;color:var(--m);text-align:center;padding:40px}
+@media (max-width:820px){.wn{grid-template-columns:1fr}.wn-side{position:static;display:flex;overflow-x:auto;gap:4px}
+  .wn-side .h{display:none}.wn-side a{white-space:nowrap}.wn-search{width:100%}}
+"""
+
+WHATS_NEW_JS = """(()=>{const s=document.getElementById('wns'),cards=[...document.querySelectorAll('.wn-card')];
+s.oninput=()=>{const q=s.value.trim().toLowerCase();let any=false;
+for(const c of cards){let shown=0;for(const g of c.querySelectorAll('.wn-group')){let n=0;
+for(const it of g.querySelectorAll('.wn-item')){const ok=!q||it.textContent.toLowerCase().includes(q);it.style.display=ok?'':'none';if(ok)n++}
+g.style.display=n?'':'none';shown+=n}c.style.display=shown?'':'none';if(shown)any=true}
+document.getElementById('wne').style.display=any?'none':'block';mark()};
+const links=[...document.querySelectorAll('.wn-side a')];
+function mark(){let cur=cards.find(c=>c.style.display!=='none');for(const c of cards)if(c.style.display!=='none'&&c.getBoundingClientRect().top<160)cur=c;
+links.forEach(a=>a.classList.toggle('on',!!cur&&a.dataset.v===cur.id))}
+addEventListener('scroll',mark,{passive:true});mark()})()"""
+
+
+def render_whats_new(addr):
+    versions = parse_changelog(changelog_text())
+    released = [v for v in versions if v["version"][:1].isdigit()]
+    latest = released[0]["version"] if released else ""
+    side, cards = [], []
+    for v in versions:
+        vid = "v-" + re.sub(r"[^A-Za-z0-9]+", "-", v["version"]).strip("-").lower()
+        n = sum(len(items) for _, items in v["groups"])
+        soon = v["version"].lower() == "unreleased"
+        label = "Coming next" if soon else v["version"]
+        mark = " <small>latest</small>" if v["version"] == latest else (" <small>soon</small>" if soon else "")
+        side.append(f'<a href="#{vid}" data-v="{vid}"><span>{html.escape(label)}</span>{mark}</a>')
+        badge = ('<span class="wn-badge">LATEST</span>' if v["version"] == latest
+                 else '<span class="wn-badge soon">IN PROGRESS</span>' if soon else "")
+        heading = "Coming next" if soon else ("Version " + html.escape(v["version"])
+                                               if v["version"][:1].isdigit() else html.escape(v["version"]))
+        groups = []
+        for cat, items in v["groups"]:
+            if not items:
+                continue
+            colour, tag = CATEGORY_STYLE.get(cat.lower(), ("#a5adbd", "CHANGED"))
+            rows = "".join(
+                f'<div class="wn-item"><span class="wn-tag">{tag}</span><b class="ti">{_md(t)}</b>'
+                + (f"<p>{_md(d)}</p>" if d else "") + "</div>" for t, d in items)
+            groups.append(f'<div class="wn-group" style="--c:{colour}"><div class="wn-gh"><span>&#9679;&nbsp; '
+                          f'{html.escape(cat.upper())}&nbsp; {len(items)}</span><i></i></div>{rows}</div>')
+        title = html.escape(v["title"]) if v["title"] else ("Not released yet" if soon else "SaveRelay changes")
+        cards.append(
+            f'<section class="wn-card" id="{vid}"><div class="wn-top"><div><h3>{heading} {badge}</h3>'
+            f'<div class="t">{title}</div></div><div class="wn-count">{n} change{"" if n == 1 else "s"}</div></div>'
+            f'<div class="wn-body">{"".join(groups)}</div></section>')
+    if not cards:
+        cards.append("<div class=\"empty\">The list of changes isn't available right now.</div>")
+    body = (f"<style>{WHATS_NEW_CSS}</style>"
+            '<div class="wn-head"><div><h2>What\'s new</h2><p>Every SaveRelay update and what changed, newest first.</p></div>'
+            '<input class="wn-search" id="wns" placeholder="Search the changes..." autocomplete="off"></div>'
+            f'<div class="wn"><nav class="wn-side"><div class="h">VERSIONS</div>{"".join(side)}</nav>'
+            f'<div>{"".join(cards)}<div class="wn-empty" id="wne">Nothing matches that search.</div></div></div>'
+            f"<script>{WHATS_NEW_JS}</script>")
+    return page("What's new - SaveRelay Hub", body, addr)
 
 
 def played(g):
@@ -1372,6 +1547,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, render_index(self.addr), "text/html; charset=utf-8")
         if p == ["stats"]:
             return self.send(200, render_stats(self.addr), "text/html; charset=utf-8")
+        if p == ["whats-new"]:
+            return self.send(200, render_whats_new(self.addr), "text/html; charset=utf-8")
         if p[0] == "game" and len(p) == 3 and self.ids_ok(p[1], p[2]):
             return self.send(200, render_game(p[1], p[2], self.addr), "text/html; charset=utf-8")
         if p[0] == "x360" and len(p) == 3 and self.ids_ok("x360", p[1]) and p[2].isdigit():
