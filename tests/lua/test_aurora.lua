@@ -1,6 +1,7 @@
 -- Runs the Aurora script against a fake Aurora API and checks what it does.
 --   lua tests/lua/test_aurora.lua   (from the repo root)
 local script_path = arg and arg[1] or "xbox360/SaveRelay/main.lua"
+SAVERELAY_RAISE = true   -- let crashes fail the tests instead of being caught by the script
 local failures = 0
 local function check(cond, msg)
   if cond then print("  ok   " .. msg) else print("  FAIL " .. msg); failures = failures + 1 end
@@ -77,7 +78,12 @@ Aurora = {
   GetDate = function() return { Year = 2023, Month = 11, Day = 15 } end,
   GetTime = function() return { Hour = 1, Minute = 0, Second = 0 } end,
 }
-Profile = { GetXUID = function() return "E0000ABCDEF12345" end, GetGamerTag = function() return "Player" end }
+-- Like Aurora: user slots are 1 to 4, anything else is an error.
+local function slot(i) if type(i) ~= "number" or i < 1 or i > 4 then error("user index out of range, expected unsigned between 1 and 4") end end
+Profile = {
+  GetXUID = function(i) slot(i); return i == 1 and "E0000ABCDEF12345" or "0000000000000000" end,
+  GetGamerTag = function(i) slot(i); return i == 1 and "Player" or "" end,
+}
 Sql = { ExecuteFetchRows = function() return { { TitleId = 1297287142, TitleName = "Halo 3" }, { TitleId = 1096157379, TitleName = "Another Game" } } end }
 
 dofile(script_path)
