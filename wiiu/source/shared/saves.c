@@ -483,7 +483,7 @@ int saves_content_hash(const uint8_t *tar, size_t len, char out[41]) {
     return 0;
 }
 
-static void newest_rec(const char *dir, long *newest) {
+static void newest_rec(const char *dir, long *newest, int *files) {
     DIR *d = opendir(dir);
     if (!d) return;
     struct dirent *e;
@@ -493,8 +493,9 @@ static void newest_rec(const char *dir, long *newest) {
         snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
         struct stat st;
         if (stat(p, &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) newest_rec(p, newest);
-        else if ((long)st.st_mtime > *newest) *newest = (long)st.st_mtime;
+        if (S_ISDIR(st.st_mode)) { newest_rec(p, newest, files); continue; }
+        (*files)++;
+        if ((long)st.st_mtime > *newest) *newest = (long)st.st_mtime;
     }
     closedir(d);
 }
@@ -576,7 +577,9 @@ void saves_refresh_local(Game *g) {
     char user[300];
     snprintf(user, sizeof(user), "%s/user", g->path);
     g->local_time = 0;
-    newest_rec(user, &g->local_time);
+    int n = 0;
+    newest_rec(user, &g->local_time, &n);
+    g->local_empty = n == 0;
 }
 
 int saves_load_one(const char *save_root, const char *title_id, const char *storage, Game *g) {

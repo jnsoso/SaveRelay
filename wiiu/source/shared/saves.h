@@ -22,6 +22,7 @@ typedef struct {
     char   base_hash[41];   // fingerprint of the version this console last synced ("" if never)
     char   local_hash[41];  // fingerprint of what's on this console now
     long   local_time;      // newest file time in user/ (0 if unknown)
+    int    local_empty;     // the game made a save folder but there's nothing in user/ yet
     int    icon_loaded;
     unsigned int *icon;     // 64x64 0x00RRGGBB, NULL if none (filled by the app)
     unsigned int *icon_hi;  // the same icon at full 128x128, for sharp tiles (may be NULL)
