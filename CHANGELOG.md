@@ -13,6 +13,10 @@ Newest first. Each version is split into **New**, **Improved** and **Fixed**; th
 - **What's new page.** Every SaveRelay version and what changed, grouped and searchable, on the
   hub page.
 
+### Fixed
+- **Thor bottom screen opens things on the top screen.** Buttons like Get Shizuku, Open
+  Shizuku and Report a problem used to open squashed on the bottom screen; now they open on top.
+
 ## 1.0.0-beta.8 - Xbox 360 on the Thor
 
 ### New
