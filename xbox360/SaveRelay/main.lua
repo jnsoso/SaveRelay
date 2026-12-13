@@ -188,6 +188,21 @@ end
 
 ---------------------------------------------------------------- data
 
+-- A title ID as 8 hex digits. Done by hand: Aurora's numbers can be decimals or out of range
+-- for string.format("%X"), which then stops the whole script.
+local function hex32(n)
+  n = tonumber(n) or 0
+  if n ~= n or n == math.huge or n == -math.huge then return "00000000" end
+  n = math.floor(n % 4294967296)
+  local digits, out = "0123456789ABCDEF", ""
+  for _ = 1, 8 do
+    local d = math.floor(n % 16)
+    out = digits:sub(d + 1, d + 1) .. out
+    n = math.floor(n / 16)
+  end
+  return out
+end
+
 local function game_names_from_db()
   local names = {}
   local ok, rows = pcall(Sql.ExecuteFetchRows, "SELECT TitleId, TitleName FROM ContentItems")
@@ -196,12 +211,7 @@ local function game_names_from_db()
       local id = row.TitleId or row.titleid
       local name = row.TitleName or row.titlename
       if id and name then
-        if type(id) == "number" then
-          -- Aurora hands numbers back as decimals (1297287142.0): make it a whole number first
-          id = math.floor(id)
-          if id < 0 then id = id + 4294967296 end
-          id = string.format("%08X", id)
-        end
+        if type(id) == "number" then id = hex32(id) end
         names[tostring(id):upper()] = name
       end
     end
