@@ -398,6 +398,19 @@ class HubTest(unittest.TestCase):
         self.assertEqual((pkg.title_id, pkg.profile_id), ("4E4D07F0", "E000012345678901"))
         self.assertEqual(pkg.extract("GameSave.sav"), b"s" * 16384)
 
+    def test_activity(self):
+        game = "00050000101AC000"
+        self.upload("wiiu", game, [("user/80000001/a.dat", b"activity")], name="Activity Game", device="wiiu")
+        self.get(f"/api/save/wiiu/{game}?device=ayn-thor")
+        self.get("/api/log?device=wiiu&kind=error&text=" + urllib.parse.quote("Couldn't write the save"))
+        events = hub.load_activity()
+        self.assertEqual([e["kind"] for e in events[:3]], ["error", "download", "upload"])
+        self.assertEqual(events[2]["text"], "Uploaded Activity Game (v1)")
+        page = self.get("/activity").decode()
+        self.assertIn("<b>Activity Game</b>", page)
+        self.assertIn("Couldn&#x27;t write the save", page)
+        self.assertNotEqual(self.get("/api/activity-count"), b"0")
+
     def test_whats_new(self):
         text = "# Changelog\n\n## 1.2.0 - Big one\n\n### New\n- **Thing.** It does\n  stuff.\n### Fixed\n- **Bug.** Gone.\n\n## 1.1.0\n- Plain line\n"
         v = hub.parse_changelog(text)
