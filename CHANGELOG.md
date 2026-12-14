@@ -7,6 +7,20 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.19 - Your own pictures
+
+### New
+- **Background pictures.** Put your own picture behind SaveRelay. On the PC app's Themes page, add a
+  picture (PNG, JPEG, GIF or WebP) and pick "Use on this PC" or "Use on Wii U". The Thor picks one
+  from its own gallery, on its Themes screen. Your theme's colours and animated background stay on
+  top, and a Dim slider tints the picture in the theme's background colour so text stays easy to
+  read. The Wii U downloads its picture once and keeps it on the SD card.
+
+### Fixed
+- **Desktop icons stay put when the PC app updates.** The update is downloaded to
+  AppData\Local\SaveRelay\update instead of next to SaveRelay.exe, so no extra files appear on
+  your Desktop and your icons don't move.
+
 ## 1.0.0-beta.18 - Code rain
 
 ### New
