@@ -12,7 +12,7 @@ static void save_ppm(const Canvas *c, const char *path) {
     fprintf(f, "P6\n%d %d\n255\n", c->w, c->h);
     for (int i = 0; i < c->w * c->h; i++) {
         unsigned p = c->px[i];
-        unsigned char rgb[3] = { (p >> 16) & 255, (p >> 8) & 255, p & 255 };
+        unsigned char rgb[3] = { (p >> 24) & 255, (p >> 16) & 255, (p >> 8) & 255 };   // pixels are 0xRRGGBBAA
         fwrite(rgb, 1, 3, f);
     }
     fclose(f);
@@ -74,6 +74,7 @@ int main(int argc, char **argv) {
     snprintf(a.hub_addr, sizeof(a.hub_addr), "192.168.1.20:8642");
     a.version = "v1.0.0-beta.1";
     a.device_label = "for Wii U";
+    { UiTheme t; ui_theme_default(&t); ui_theme_use(&t); }
     a.frame = 10;
     a.ms = 100000;
     char path[512];
@@ -139,6 +140,19 @@ int main(int argc, char **argv) {
 
     a.view = VIEW_LIST; a.sel = 2; a.hub_state = HUB_OFFLINE;
     SHOT("7_offline");
+
+    // A background picture (SR_PICTURE: a hub .wiiu file, 1280x720 RGB), on the list
+    if (getenv("SR_PICTURE")) {
+        FILE *pf = fopen(getenv("SR_PICTURE"), "rb");
+        static unsigned char pic[UI_W * UI_H * 3];
+        if (pf && fread(pic, 1, sizeof(pic), pf) == sizeof(pic)) {
+            ui_set_picture(pic, 40);
+            a.view = VIEW_LIST; a.sel = 0; a.hub_state = HUB_ONLINE;
+            SHOT("8_picture");
+            ui_set_picture(NULL, 0);
+        }
+        if (pf) fclose(pf);
+    }
 
     // Animation frames (only with a second argument): the loading spinner and the
     // "done" badge, 30 frames a second, for checking motion on a PC.
