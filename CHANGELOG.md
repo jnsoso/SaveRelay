@@ -7,6 +7,16 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.17 - Animated backgrounds
+
+### New
+- **Animated backgrounds.** Themes can now have a live background: drifting stars with the odd
+  shooting star, soft snow, glassy bubbles, fireflies, rain or northern lights. They move the same
+  way on the PC, Thor and Wii U, in the theme's own colours. Pick one under "Animated background" in
+  the theme maker; it's part of the theme code, so it shares like everything else.
+- **Two new built-in themes.** Northern Lights (aurora) and First Snow. Starfield, Deep Ocean,
+  Forest Night and Retro Terminal now move too.
+
 ## 1.0.0-beta.16 - Wii U GPU test
 
 ### New
