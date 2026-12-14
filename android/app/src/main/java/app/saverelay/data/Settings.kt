@@ -57,6 +57,11 @@ class Settings(ctx: Context) {
         get() = p.getBoolean("xendroid", false)
         set(v) = p.edit().putBoolean("xendroid", v).apply()
 
+    /** How much the background picture is dimmed, 0..85 (the picture itself is a file: see AppViewModel). */
+    var pictureDim: Int
+        get() = p.getInt("picture_dim", 40)
+        set(v) = p.edit().putInt("picture_dim", v).apply()
+
     /** The theme picked on this device (a line like the hub's /api/themes), empty = SaveRelay's own. */
     var theme: String
         get() = p.getString("theme", "") ?: ""
