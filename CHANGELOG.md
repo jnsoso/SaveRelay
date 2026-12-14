@@ -7,6 +7,16 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.16 - Wii U GPU test
+
+### New
+- **SaveRelay GPU test (Wii U).** A second Wii U app, installed next to the normal one, where the
+  Wii U's graphics chip puts each frame on screen in step with the TV: no tearing. If it works
+  well it becomes the normal app.
+
+### Improved
+- **Wii U cores share the work more evenly.** Each frame is cut into 12 strips instead of 6.
+
 ## 1.0.0-beta.15 - Wii U straight to screen
 
 ### Improved
