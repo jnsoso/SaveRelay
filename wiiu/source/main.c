@@ -4,6 +4,13 @@
 #include <coreinit/event.h>
 #include <coreinit/memdefaultheap.h>
 #include <coreinit/mutex.h>
+#ifdef SR_GPU
+#include <gx2/mem.h>
+#include <gx2/surface.h>
+#include <gx2/swap.h>
+#include <gx2/enum.h>
+#include <whb/gfx.h>
+#endif
 #include <coreinit/memfrmheap.h>
 #include <coreinit/memheap.h>
 #include <coreinit/screen.h>
@@ -76,6 +83,60 @@ static uint32_t screen_released(void *ctx) {
     return 0;
 }
 
+#ifdef SR_GPU
+// The GPU test build: the Wii U's graphics chip shows each finished frame, in step with the
+// TV's refresh (no tearing), from two plain pixel buffers the CPU draws into. wut's WHBGfx
+// sets up the screens and hands their memory back whenever SaveRelay goes to the background.
+static GX2ColorBuffer g_tv_cb, g_drc_cb;
+static uint32_t *g_tv_img, *g_drc_img;
+static int g_tv_img_pitch, g_drc_img_pitch, g_gpu_ok;
+
+static int make_cb(GX2ColorBuffer *cb, int w, int h, GX2SurfaceUse use, uint32_t **img, int *pitch) {
+    memset(cb, 0, sizeof(*cb));
+    cb->surface.dim = GX2_SURFACE_DIM_TEXTURE_2D;
+    cb->surface.width = w;
+    cb->surface.height = h;
+    cb->surface.depth = 1;
+    cb->surface.mipLevels = 1;
+    cb->surface.format = GX2_SURFACE_FORMAT_UNORM_R8_G8_B8_A8;
+    cb->surface.aa = GX2_AA_MODE1X;
+    cb->surface.use = use;
+    cb->surface.tileMode = GX2_TILE_MODE_LINEAR_ALIGNED;    // plain rows the CPU can write
+    cb->viewNumSlices = 1;
+    GX2CalcSurfaceSizeAndAlignment(&cb->surface);
+    GX2InitColorBufferRegs(cb);
+    *img = (uint32_t *)MEMAllocFromDefaultHeapEx(cb->surface.imageSize, cb->surface.alignment < 256 ? 256 : cb->surface.alignment);
+    if (!*img) return 0;
+    memset(*img, 0, cb->surface.imageSize);
+    DCFlushRange(*img, cb->surface.imageSize);
+    cb->surface.image = *img;
+    *pitch = (int)cb->surface.pitch;
+    return 1;
+}
+
+static uint32_t gpu_acquired(void *ctx) { (void)ctx; g_has_screen = g_gpu_ok; return 0; }
+static uint32_t gpu_released(void *ctx) { (void)ctx; g_has_screen = 0; return 0; }
+
+static void screen_init(void) {
+    g_gpu_ok = WHBGfxInit() &&
+               make_cb(&g_tv_cb, UI_W, UI_H, GX2_SURFACE_USE_TEXTURE_COLOR_BUFFER_TV, &g_tv_img, &g_tv_img_pitch) &&
+               make_cb(&g_drc_cb, 854, 480, GX2_SURFACE_USE_TEXTURE_COLOR_BUFFER_TV, &g_drc_img, &g_drc_img_pitch);
+    g_has_screen = g_gpu_ok;
+    ProcUIRegisterCallback(PROCUI_CALLBACK_ACQUIRE, gpu_acquired, NULL, 50);
+    ProcUIRegisterCallback(PROCUI_CALLBACK_RELEASE, gpu_released, NULL, 50);
+}
+
+static void workers_stop(void);
+
+static void screen_shutdown(void) {
+    workers_stop();
+    g_has_screen = 0;
+    WHBGfxShutdown();
+    if (g_tv_img) MEMFreeToDefaultHeap(g_tv_img);
+    if (g_drc_img) MEMFreeToDefaultHeap(g_drc_img);
+    g_tv_img = g_drc_img = NULL;
+}
+#else
 static void screen_init(void) {
     OSScreenInit();
     g_tv_size = OSScreenGetBufferSizeEx(SCREEN_TV);
@@ -96,6 +157,7 @@ static void screen_shutdown(void) {
         screen_released(NULL);
     }
 }
+#endif
 
 // Find the buffer OSScreen will show next, so we can write the whole frame straight into
 // memory. That's far faster than one OSScreenPutPixelEx call per pixel (about 1.3 million a
@@ -138,8 +200,8 @@ static unsigned now_ms(void) { return (unsigned)OSTicksToMilliseconds(OSGetTime(
 // The Wii U has three CPU cores. Each frame is cut into bands of rows; every core takes the
 // next free band, draws it, copies it to the TV picture and shrinks it into the GamePad
 // picture. So all three cores work on every part of a frame at once.
-#define BANDS     6
-#define BAND_ROWS (UI_H / BANDS)          // 120: a multiple of 3, so a band shrinks to whole GamePad rows
+#define BANDS     12
+#define BAND_ROWS (UI_H / BANDS)          // 60: a multiple of 3, so a band shrinks to whole GamePad rows
 #define WORKERS   2                       // plus the main thread
 #define WORKER_STACK (64 * 1024)
 
@@ -256,6 +318,52 @@ static void workers_stop(void) {
     g_workers = 0;
 }
 
+#ifdef SR_GPU
+static void present(void) {
+    if (!g_has_screen) return;   // in the background: the screen isn't ours right now
+    OSTime t0 = OSGetTime();
+    g_app.ms = now_ms();
+    ui_prepare(&g_app);
+    OSTime t1 = OSGetTime();
+    // Draw into the plain TV buffer (or g_canvas_px if its rows aren't 1280 apart) and shrink
+    // into the GamePad one. The GPU finished copying both out last frame (WHBGfxFinishRender
+    // waits for it), so they're free to draw over.
+    g_draw = g_canvas;
+    g_tv_dst = NULL;
+    if (g_tv_img_pitch == UI_W) g_draw.px = g_tv_img;
+    else { g_tv_dst = g_tv_img; g_tv_pitch = g_tv_img_pitch; }
+    g_pad_dst = g_drc_img;
+    g_pad_pitch = g_drc_img_pitch;
+    g_band_next = 0;
+    int n = g_workers;
+    for (int i = 0; i < WORKERS + 1; i++) g_t_render[i] = g_t_out[i] = 0;
+    for (int i = 0; i < n; i++) OSSignalEvent(&g_worker_go[i]);
+    do_bands(0);
+    for (int i = 0; i < n; i++) OSWaitEvent(&g_worker_done[i]);
+    OSTime t2 = OSGetTime();
+    GX2Invalidate(GX2_INVALIDATE_MODE_CPU, g_tv_img, g_tv_cb.surface.imageSize);
+    GX2Invalidate(GX2_INVALIDATE_MODE_CPU, g_drc_img, g_drc_cb.surface.imageSize);
+    // Wait for the last frame to be on screen (in step with the TV), then hand this one over.
+    WHBGfxBeginRender();
+    WHBGfxBeginRenderTV();
+    GX2CopyColorBufferToScanBuffer(&g_tv_cb, GX2_SCAN_TARGET_TV);
+    WHBGfxBeginRenderDRC();
+    GX2CopyColorBufferToScanBuffer(&g_drc_cb, GX2_SCAN_TARGET_DRC);
+    WHBGfxFinishRender();
+    g_app.frame++;
+    float tr = 0, to = 0;
+    for (int i = 0; i < WORKERS + 1; i++) { tr += g_t_render[i]; to += g_t_out[i]; }
+    g_app.perf_prep = OSTicksToMicroseconds(t1 - t0) / 1000.0f;
+    g_app.perf_draw = tr;
+    g_app.perf_out = to + OSTicksToMicroseconds(OSGetTime() - t2) / 1000.0f;
+    g_app.perf_cores = n + 1;
+    // the time a frame takes, waiting for the TV included
+    static OSTime last;
+    g_app.perf_total = last ? OSTicksToMicroseconds(OSGetTime() - last) / 1000.0f
+                            : OSTicksToMicroseconds(OSGetTime() - t0) / 1000.0f;
+    last = OSGetTime();
+}
+#else
 static void present(void) {
     if (!g_has_screen) return;   // in the background: the screen isn't ours right now
     OSTime t0 = OSGetTime();
@@ -289,6 +397,7 @@ static void present(void) {
     g_app.perf_cores = n + 1;
     g_app.perf_total = OSTicksToMicroseconds(OSGetTime() - t0) / 1000.0f;
 }
+#endif
 
 
 static void read_input(uint32_t *trig, uint32_t *hold);
