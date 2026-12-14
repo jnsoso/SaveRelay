@@ -437,6 +437,34 @@ class HubTest(unittest.TestCase):
             hub.CONFIG.pop("pc_theme", None)
         self.assertNotIn("#123456", self.get("/").decode())
 
+    def test_background_pictures(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"x" * 100
+        with self.assertRaises(urllib.error.HTTPError):
+            self.post("/api/backgrounds", b"not a picture")
+        pid = self.post("/api/backgrounds", png).split()[1]
+        self.assertEqual(self.get("/backgrounds/" + pid), png)
+        self.get("/api/hello?device=my-wiiu&platforms=wiiu&label=Wii%20U")
+        self.assertIn("Add a picture", self.get("/themes").decode())
+        # no Wii U copy yet: the Wii U gets nothing
+        self.post("/themes/background", urllib.parse.urlencode({"device": "my-wiiu", "pic": pid}).encode())
+        self.assertEqual(self.get("/api/background?device=my-wiiu"), b"NONE\n")
+        rgb = bytes(range(256)) * (1280 * 720 * 3 // 256)
+        self.post(f"/api/backgrounds/{pid}/wiiu", rgb)
+        got = self.get("/api/background?device=my-wiiu")
+        head, _, px = got.partition(b"\n")
+        self.assertEqual(head, f"BG {pid}-40 40 1280 720".encode())
+        self.assertEqual(px, rgb)
+        self.assertEqual(self.get(f"/api/background?device=my-wiiu&have={pid}-40"), b"SAME\n")
+        self.post("/themes/background", urllib.parse.urlencode({"device": "my-wiiu", "dim": "60"}).encode())
+        self.assertTrue(self.get("/api/background?device=my-wiiu").startswith(f"BG {pid}-60 60 ".encode()))
+        # the PC app
+        self.post("/themes/background", urllib.parse.urlencode({"device": "pc", "pic": pid}).encode())
+        self.assertIn(f"/backgrounds/{pid}", self.get("/stats").decode())
+        # deleting it takes it off every device
+        self.post("/themes/background-delete", urllib.parse.urlencode({"pic": pid}).encode())
+        self.assertEqual(self.get("/api/background?device=my-wiiu"), b"NONE\n")
+        self.assertNotIn(f"/backgrounds/{pid}", self.get("/").decode())
+
     def test_whats_new(self):
         text = "# Changelog\n\n## 1.2.0 - Big one\n\n### New\n- **Thing.** It does\n  stuff.\n### Fixed\n- **Bug.** Gone.\n\n## 1.1.0\n- Plain line\n"
         v = hub.parse_changelog(text)
