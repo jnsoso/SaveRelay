@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -113,6 +115,12 @@ fun ThemeEffect(effect: String = C.Effect, accent: Color = C.Accent, accent2: Co
                 scale: Float = 1f) {
     if (effect == "none") return
     var t by remember { mutableStateOf(0f) }
+    val paint = remember {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+    }
     LaunchedEffect(effect) {
         val start = withFrameNanos { it }
         while (true) withFrameNanos { now -> t = (now - start) / 1e9f }
@@ -188,6 +196,32 @@ fun ThemeEffect(effect: String = C.Effect, accent: Color = C.Accent, accent2: Co
                 val end = Offset(x - len * .16f, y + len)
                 drawLine(Brush.linearGradient(listOf(Color.Transparent, a(accent, .1f + .4f * z)), Offset(x, y), end),
                     Offset(x, y), end, 1.2f * d)
+            }
+            "code" -> {
+                // falling columns of glowing characters, the bright one at the front of each trail
+                val cw = 16 * d
+                val ch = 17 * d
+                val glyphs = "0123456789ABCDEF<>=+*:;#$%&"
+                paint.textSize = 14 * d
+                val nc = kotlin.math.ceil(w / cw).toInt()
+                val canvas = drawContext.canvas.nativeCanvas
+                for (i in 0 until nc) {
+                    if (rnd(i + 3) < .3f) continue
+                    val sp = (55 + 120 * rnd(i)) * d
+                    val len = 8 + (16 * rnd(i + 1)).toInt()
+                    val period = h + len * ch
+                    val hy = wrap(rnd(i + 2) * period + t * sp, period)
+                    val x = i * cw + cw / 2
+                    val st = (t * (3 + 5 * rnd(i + 4))).toInt()
+                    for (k in 0 until len) {
+                        val y = hy - k * ch
+                        if (y < -ch || y > h + ch) continue
+                        val q = ((i * 73 + k * 31 + 1) * -1640531535) xor ((st + k * 7) * 40503)
+                        paint.color = if (k == 0) a(text, .95f).toArgb()
+                            else a(accent, .75f * Math.pow((1.0 - k.toDouble() / len), 1.4).toFloat()).toArgb()
+                        canvas.drawText(glyphs[((q ushr 3) % glyphs.length)].toString(), x, y + paint.textSize * .35f, paint)
+                    }
+                }
             }
             "aurora" -> {
                 // curtains of light: thin vertical strips under a slow wavy line, each fading at both ends
