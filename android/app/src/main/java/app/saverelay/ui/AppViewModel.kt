@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.saverelay.data.CemuConnector
@@ -378,12 +379,59 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var themeName by mutableStateOf(Themes.DEFAULT.name); private set
 
     // (after the line above, so the saved theme's name isn't overwritten by the default)
-    init { loadSavedTheme() }
+    init { loadSavedTheme(); loadPicture() }
 
     private fun loadSavedTheme() {
         val t = Themes.parseLine(settings.theme) ?: return
         C.apply(t)
         themeName = t.name
+    }
+
+    // Your own background picture: a copy kept in the app's files, shown on both screens.
+    private val pictureFile get() = java.io.File(getApplication<Application>().filesDir, "background-picture")
+
+    private fun loadPicture() {
+        C.PictureDim = settings.pictureDim
+        viewModelScope.launch {
+            C.Picture = withContext(Dispatchers.IO) { decodePicture(pictureFile) }
+        }
+    }
+
+    /** The picture, made small enough for the screen (big photos would use lots of memory). */
+    private fun decodePicture(f: java.io.File): androidx.compose.ui.graphics.ImageBitmap? = try {
+        if (!f.exists()) null else {
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(f.path, o)
+            var sample = 1
+            while (o.outWidth / (sample * 2) >= 1920 || o.outHeight / (sample * 2) >= 1920) sample *= 2
+            android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+                ?.asImageBitmap()
+        }
+    } catch (e: Throwable) { null }
+
+    /** A picture from the gallery becomes the background on this device. */
+    fun usePicture(uri: Uri) {
+        viewModelScope.launch {
+            val pic = withContext(Dispatchers.IO) {
+                try {
+                    val tmp = java.io.File(pictureFile.path + ".new")
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+                    decodePicture(tmp)?.also { tmp.renameTo(pictureFile) } ?: run { tmp.delete(); null }
+                } catch (e: Exception) { null }
+            }
+            if (pic != null) { C.Picture = pic; toast = "Background picture set" }
+            else toast = "Couldn't open that picture"
+        }
+    }
+
+    fun removePicture() {
+        C.Picture = null
+        pictureFile.delete()
+    }
+
+    fun setPictureDim(v: Int) {
+        C.PictureDim = v.coerceIn(0, 85)
+        settings.pictureDim = C.PictureDim
     }
 
     fun openThemes() {

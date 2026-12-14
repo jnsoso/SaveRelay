@@ -66,7 +66,8 @@ fun TopScreen(vm: AppViewModel) {
     Box(Modifier.fillMaxSize().background(C.Bg)) {
     Backdrop(vm.selected?.icon)
     GameGlow(vm.selected, 0.22f)
-    ThemePattern()
+    ThemePicture()
+    ThemePattern(if (C.Picture != null) "none" else C.Pattern)
     ThemeEffect()
     Column(Modifier.fillMaxSize().padding(horizontal = 32.dp)) {
         Header(vm)
@@ -178,7 +179,8 @@ private fun Hint(btn: String, label: String) {
 fun BottomScreen(vm: AppViewModel) {
     Box(Modifier.fillMaxSize().background(C.Bg)) {
         GameGlow(vm.selected, 0.18f)
-        ThemePattern()
+        ThemePicture()
+        ThemePattern(if (C.Picture != null) "none" else C.Pattern)
         ThemeEffect()
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             if (vm.showSettings) {

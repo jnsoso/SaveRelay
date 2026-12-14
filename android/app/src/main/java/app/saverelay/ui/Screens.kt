@@ -75,7 +75,8 @@ fun App(vm: AppViewModel) {
     }
     Box(Modifier.fillMaxSize().background(C.Bg)) {
         GameGlow(vm.selected)
-        ThemePattern()
+        ThemePicture()
+        ThemePattern(if (C.Picture != null) "none" else C.Pattern)
         ThemeEffect()
     }
     Box(Modifier.fillMaxSize().systemBarsPadding()) {
@@ -723,6 +724,7 @@ private fun ThemesDialog(vm: AppViewModel, list: List<app.saverelay.data.Themes.
                     Btn("Use code", primary = true) { bad = !vm.useThemeCode(code); if (!bad) code = "" }
                 }
                 if (bad) Text("That isn't a SaveRelay theme code. They start with SR1-", style = T.small.copy(color = C.Amber))
+                PicturePicker(vm)
             }
             val groups = listOf("mine" to "My themes", "code" to "Pasted in", "gallery" to "Community gallery", "builtin" to "Built in")
             LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp)) {
@@ -739,6 +741,39 @@ private fun ThemesDialog(vm: AppViewModel, list: List<app.saverelay.data.Themes.
                 }
             }
         }
+    }
+}
+
+// Your own background picture, from the gallery: choose or remove it, and how much it's dimmed.
+@Composable
+private fun PicturePicker(vm: AppViewModel) {
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) vm.usePicture(uri) }
+    Spacer(Modifier.height(12.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.width(96.dp).height(54.dp).clip(rc(10)).background(C.Surface2).border(1.dp, C.Border, rc(10)),
+            contentAlignment = Alignment.Center) {
+            val pic = C.Picture
+            if (pic != null) androidx.compose.foundation.Image(pic, null, Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            else Text("No picture", style = T.small.copy(fontSize = 11.sp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text("Background picture", style = T.body)
+            if (C.Picture != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Dim", style = T.small)
+                androidx.compose.material3.Slider(
+                    value = C.PictureDim.toFloat(), onValueChange = { vm.setPictureDim(((it / 5).toInt()) * 5) },
+                    valueRange = 0f..85f, modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = C.Accent, activeTrackColor = C.Accent,
+                        inactiveTrackColor = C.Surface2),
+                )
+                Text("${C.PictureDim}%", style = T.small, modifier = Modifier.width(40.dp))
+            } else Text("A picture from your gallery, behind SaveRelay on this device.", style = T.small)
+        }
+        Btn(if (C.Picture == null) "Choose picture" else "Change", primary = C.Picture == null) {
+            pick.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+        if (C.Picture != null) Btn("Remove") { vm.removePicture() }
     }
 }
 

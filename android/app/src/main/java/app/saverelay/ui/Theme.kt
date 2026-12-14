@@ -1,6 +1,11 @@
 package app.saverelay.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +58,9 @@ object C {
     var R by mutableStateOf(1f)
     var Pattern by mutableStateOf("none")
     var Effect by mutableStateOf("none")
+    /** Your own background picture on this device (null = none), and how much it's dimmed (0..85). */
+    var Picture by mutableStateOf<ImageBitmap?>(null)
+    var PictureDim by mutableStateOf(40)
 
     fun apply(t: Themes.Theme) {
         val c = t.colours.map { Color(0xFF000000 or it.toLong()) }
@@ -74,6 +82,17 @@ object T {
     val muted get() = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = C.Muted)
     val small get() = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, color = C.Muted)
     val label get() = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = C.Faint, letterSpacing = 1.sp)
+}
+
+/**
+ * Your background picture, filling the screen and tinted in the theme's background colour so the
+ * text stays easy to read (the same as on the PC and Wii U). Draws nothing without one.
+ */
+@Composable
+fun ThemePicture() {
+    val pic = C.Picture ?: return
+    Image(pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    Box(Modifier.fillMaxSize().background(C.Bg.copy(alpha = C.PictureDim / 100f)))
 }
 
 /** The theme's background pattern (dots, grid, scanlines, stars...), drawn faintly over the background. */
