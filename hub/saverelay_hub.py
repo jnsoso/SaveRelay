@@ -1553,7 +1553,7 @@ THEME_PATTERNS = ["none", "dots", "grid", "scanlines", "stars", "diagonal"]
 THEME_CORNERS = ["sharp", "normal", "round"]
 # Animated backgrounds ("live wallpapers"). Built-in effects drawn in the theme's own colours, the
 # same on the PC, Thor and Wii U, so a theme code stays short and can't carry anything harmful.
-THEME_EFFECTS = ["none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora"]
+THEME_EFFECTS = ["none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora", "code"]
 HEX_RE = re.compile(r"^#?([0-9a-fA-F]{6})$")
 
 
@@ -1567,7 +1567,7 @@ BUILTIN_THEMES = [
     # true black, so OLED screens switch those pixels off: deep, sharp, and easy on the battery
     _t("OLED", "SaveRelay", "000000 0a0a0a 141414 1c1c1c f5f5f7 8e8e93 48484a 3d7eff 34d399"),
     _t("Midnight Arcade", "SaveRelay", "0b0618 150d2b 1e1440 2e2158 f5f0ff a99bd1 6b5f8f ff4fd8 4fe3ff", "grid"),
-    _t("Retro Terminal", "SaveRelay", "030a05 07140b 0c1f12 143a20 b6ffc8 5fbf7a 357a48 39ff6a a8ff3e", "scanlines", "sharp", "rain"),
+    _t("Retro Terminal", "SaveRelay", "030a05 07140b 0c1f12 143a20 b6ffc8 5fbf7a 357a48 39ff6a a8ff3e", "scanlines", "sharp", "code"),
     _t("Deep Ocean", "SaveRelay", "03101a 06192a 0a2338 123450 e8f6ff 8cb3cc 4f7287 2ec4ff 5effc4", "dots", "round", "bubbles"),
     _t("Sunset Drive", "SaveRelay", "140a0f 23121a 2f1822 43222f fff3ec d1a99a 8a6458 ff7a45 ffc145", "diagonal", "round"),
     _t("Starfield", "SaveRelay", "05060d 0d0f1d 141729 22263f eef0ff 9196b8 565a7a 8f7bff ffd166", "none", "normal", "stars"),
@@ -1787,6 +1787,11 @@ function draw(){if(!on){g.clearRect(0,0,W,H);return}fit();const t=(performance.n
  else if(fx==='rain'){g.lineWidth=1.2*D;for(let i=0,N=n(3800);i<N;i++){const z=.35+rnd(i)*.65,L=(16+26*z)*D,y=wrap(rnd(i+2)*(H+L)+t*(380+420*z)*D,H+L)-L,
    x=wrap(rnd(i+1)*W-y*.16,W),gr=g.createLinearGradient(x,y,x-L*.16,y+L);gr.addColorStop(0,rgba(col[0],0));gr.addColorStop(1,rgba(col[0],.1+.4*z));
    g.strokeStyle=gr;g.beginPath();g.moveTo(x,y);g.lineTo(x-L*.16,y+L);g.stroke()}}
+ else if(fx==='code'){const cw=16*D,ch=17*D,G='0123456789ABCDEF<>=+*:;#$%&',hd=col[2];g.font=`bold ${14*D}px ui-monospace,Consolas,monospace`;
+  g.textAlign='center';g.textBaseline='middle';for(let i=0,nc=Math.ceil(W/cw);i<nc;i++){if(rnd(i+3)<.3)continue;
+   const sp=(55+120*rnd(i))*D,L=8+Math.floor(16*rnd(i+1)),P=H+L*ch,hy=wrap(rnd(i+2)*P+t*sp,P),x=i*cw+cw/2,st=Math.floor(t*(3+5*rnd(i+4)));
+   for(let k=0;k<L;k++){const y=hy-k*ch;if(y<-ch||y>H+ch)continue;const q=Math.imul(i*73+k*31+1,2654435761)^Math.imul(st+k*7,40503);
+    g.fillStyle=k?rgba(col[0],.75*Math.pow(1-k/L,1.4)):rgba(hd,.95);g.fillText(G[(q>>>3)%G.length],x,y)}}}
  else if(fx==='aurora'){g.globalCompositeOperation='lighter';const S=5*D;
   for(let b=0;b<3;b++){const c=b===1?col[1]:col[0],L=H*(.28+.08*b),gr=g.createLinearGradient(0,0,0,L);
    gr.addColorStop(0,rgba(c,0));gr.addColorStop(.15,rgba(c,.95));gr.addColorStop(.45,rgba(c,.32));gr.addColorStop(1,rgba(c,0));g.fillStyle=gr;
