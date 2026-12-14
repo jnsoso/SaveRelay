@@ -422,7 +422,12 @@ class HubTest(unittest.TestCase):
         mine = dict(t, name="Test Theme", accent="#123456")
         self.post("/themes/save", urllib.parse.urlencode({"code": hub.theme_code(mine)}).encode())
         lines = [l.split("\t") for l in self.get("/api/themes").decode().splitlines()]
-        self.assertIn(["T", "mine", "Test Theme", "SaveRelay"] + [mine[k].lstrip("#") for k in hub.THEME_KEYS] + ["dots", "round"], lines)
+        self.assertIn(["T", "mine", "Test Theme", "SaveRelay"] + [mine[k].lstrip("#") for k in hub.THEME_KEYS] + ["dots", "round", "bubbles"], lines)
+        # an older code (no animated background) still reads, as no effect
+        old = hub.theme_code(dict(t, effect="none"))
+        self.assertEqual(hub.parse_theme_code(old)["effect"], "none")
+        self.assertEqual(hub.parse_theme_code(code)["effect"], "bubbles")
+        self.assertIn("srFx", self.get("/themes").decode())
         # use it on the PC: the page takes its colours
         self.post("/themes/use", urllib.parse.urlencode({"code": hub.theme_code(mine)}).encode())
         try:
