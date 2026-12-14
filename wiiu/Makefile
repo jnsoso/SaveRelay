@@ -26,7 +26,9 @@ DATA     :=
 INCLUDES := source source/shared
 
 CFLAGS   := -g -Wall -O2 -ffunction-sections $(MACHDEP)
-CFLAGS   += $(INCLUDE) -D__WIIU__ -D__WUT__
+CFLAGS   += $(INCLUDE) -D__WIIU__ -D__WUT__ $(EXTRA_CFLAGS)
+# The GPU test build:
+#   make TARGET=saverelay-gpu-test BUILD=build-gpu APP_NAME="SaveRelay GPU test" EXTRA_CFLAGS=-DSR_GPU
 CXXFLAGS := $(CFLAGS)
 ASFLAGS  := -g $(ARCH)
 LDFLAGS   = -g $(ARCH) $(RPXSPECS) -Wl,-Map,$(notdir $*.map)
