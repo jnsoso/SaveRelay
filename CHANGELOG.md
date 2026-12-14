@@ -7,6 +7,12 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.18 - Code rain
+
+### New
+- **Code rain.** A new animated background: columns of glowing characters falling down the screen,
+  each with a bright one leading the way. Retro Terminal uses it now (it had rain before).
+
 ## 1.0.0-beta.17 - Animated backgrounds
 
 ### New
