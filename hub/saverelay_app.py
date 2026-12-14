@@ -152,7 +152,10 @@ def main():
     after_update = "--after-update" in sys.argv
 
     # Tidy up after an update (the app used to be called SaveRelay-PC.exe).
-    for old in (sys.executable + ".old", os.path.join(here(), "SaveRelay-PC.exe.old")):
+    olds = [sys.executable + ".old", os.path.join(here(), "SaveRelay-PC.exe.old")]
+    if os.environ.get("LOCALAPPDATA"):
+        olds.append(os.path.join(os.environ["LOCALAPPDATA"], "SaveRelay", "update", "SaveRelay.old.exe"))
+    for old in olds:
         try:
             os.remove(old)
         except OSError:

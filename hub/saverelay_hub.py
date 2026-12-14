@@ -482,6 +482,22 @@ def update_file(target):
     return None
 
 
+def update_stage_dir():
+    """Where updates are downloaded and the old SaveRelay.exe is parked until the next start."""
+    base = os.environ.get("LOCALAPPDATA") or DATA_DIR
+    d = os.path.join(base, "SaveRelay", "update")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def hide_file(path):
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetFileAttributesW(str(path), 0x2)    # FILE_ATTRIBUTE_HIDDEN
+    except Exception:
+        pass
+
+
 def self_update():
     """Replace this file (or SaveRelay.exe) with the newest version and restart."""
     import sys
@@ -498,10 +514,29 @@ def self_update():
             os.remove(me + ".old")
         except OSError:
             pass
-        with open(target + ".new", "wb") as f:
+        # Download and swap via a folder out of sight, so the only file that ever appears next
+        # to SaveRelay.exe (often the Desktop) is SaveRelay.exe itself: no extra icons popping
+        # up and shuffling the icons around it.
+        stage = update_stage_dir()
+        new_path = os.path.join(stage, "SaveRelay.exe.new")
+        old_path = os.path.join(stage, "SaveRelay.old.exe")
+        try:
+            os.remove(old_path)
+        except OSError:
+            pass
+        with open(new_path, "wb") as f:
             f.write(new)
-        os.replace(me, me + ".old")          # Windows lets a running .exe be renamed
-        os.replace(target + ".new", target)
+        try:
+            os.replace(me, old_path)         # Windows lets a running .exe be moved (same drive)
+        except OSError:
+            os.replace(me, me + ".old")      # another drive: next to it, as before
+            hide_file(me + ".old")
+        try:
+            os.replace(new_path, target)
+        except OSError:
+            import shutil
+            shutil.copyfile(new_path, target)
+            os.remove(new_path)
         if APP_RESTART:
             threading.Thread(target=lambda: (time.sleep(1.5), APP_RESTART(target)), daemon=True).start()
         return
