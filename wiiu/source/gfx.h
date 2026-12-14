@@ -46,6 +46,10 @@ void gfx_round_rect_around(Canvas *c, int x, int y, int w, int h, int r, uint32_
 void gfx_round_rect_rows(Canvas *c, int x, int y, int w, int h, int r, const uint32_t *row_rgb);
 void gfx_round_rect_outline(Canvas *c, int x, int y, int w, int h, int r, int thick, uint32_t color, int alpha);
 void gfx_circle(Canvas *c, float cx, float cy, float r, uint32_t color, int alpha);
+// A soft glowing dot: strongest in the middle, fading to nothing at radius r.
+void gfx_soft_dot(Canvas *c, float cx, float cy, float r, uint32_t color, int alpha);
+// Add colour (0xRRGGBB, scaled by k/256) onto row[x0..x1): light adding up, like a glow.
+void gfx_add_span(uint32_t *row, int x0, int x1, uint32_t color, int k);
 void gfx_line(Canvas *c, float x0, float y0, float x1, float y1, float thick, uint32_t color, int alpha);
 // Anti-aliased ring stroke from angle a0 sweeping `sweep` radians clockwise (0 = 3 o'clock).
 // fade > 0 makes the start of the arc fade out over that fraction of it (a spinner's tail).

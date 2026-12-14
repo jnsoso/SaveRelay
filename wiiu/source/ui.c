@@ -104,6 +104,9 @@ int ui_theme_parse(UiTheme *t, const char *line) {
     static const char *pats[] = { "none", "dots", "grid", "scanlines", "stars", "diagonal" };
     for (int i = 0; i < 6; i++) if (!strncmp(f[13], pats[i], strlen(pats[i])) && strlen(f[13]) >= strlen(pats[i])) t->pattern = i;
     t->radius_pct = !strncmp(f[14], "sharp", 5) ? 35 : !strncmp(f[14], "round", 5) ? 150 : 100;
+    t->effect = FX_NONE;
+    if (n >= 16)
+        for (int i = 1; i < FX_COUNT; i++) if (!strncmp(f[15], UI_EFFECTS[i], strlen(UI_EFFECTS[i]))) t->effect = i;
     snprintf(t->name, sizeof(t->name), "%s", f[2]);
     snprintf(t->author, sizeof(t->author), "%s", f[3]);
     return 0;
@@ -546,6 +549,189 @@ static void backdrop_rows(Canvas *c, int y0, int y1, int skip) {
     }
 }
 
+
+// ---------------------------------------------------------------- animated backgrounds
+// Stars, snow, bubbles, fireflies, rain and aurora: the same effects, speeds and amounts as the
+// hub page (srFx) and the Thor. Everything that moves is worked out once a frame in ui_prepare
+// (fx_prepare), so the cores drawing bands of the frame only draw.
+const char *const UI_EFFECTS[FX_COUNT] = { "none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora" };
+
+enum { FXK_SQUARE, FXK_CIRCLE, FXK_DOT, FXK_BUBBLE, FXK_LINE, FXK_FIREFLY };
+typedef struct { float x, y, r, x2, y2; uint32_t col; int a; int kind; } FxPart;
+#define FX_MAX 420
+#define AUR_N 161                       // aurora samples across the screen (every 8 pixels)
+static FxPart g_fx[FX_MAX];
+static int g_fx_n;
+static float g_rnd[FX_MAX * 5 + 64];   // fixed random numbers, the same as the hub's rnd(i)
+static unsigned g_fx_start;
+static float g_aur_y[3][AUR_N], g_aur_a[3][AUR_N], g_aur_len[3];
+
+static float fx_rnd(int i) { return i >= 0 && i < (int)(sizeof(g_rnd) / sizeof(g_rnd[0])) ? g_rnd[i] : 0.5f; }
+static float fx_wrap(float v, float m) { v = fmodf(v, m); return v < 0 ? v + m : v; }
+
+static void fx_add(int kind, float x, float y, float r, uint32_t col, float alpha) {
+    if (g_fx_n >= FX_MAX || alpha <= 0.004f) return;
+    FxPart *p = &g_fx[g_fx_n++];
+    p->kind = kind; p->x = x; p->y = y; p->r = r; p->col = col;
+    p->a = (int)(alpha > 1 ? 255 : alpha * 255);
+}
+
+static void fx_prepare(App *a) {
+    g_fx_n = 0;
+    if (g_theme.effect == FX_NONE) return;
+    if (!g_rnd[1]) for (int i = 0; i < (int)(sizeof(g_rnd) / sizeof(g_rnd[0])); i++) {
+        double x = sin(i * 127.1 + 311.7) * 43758.5453;
+        g_rnd[i] = (float)(x - floor(x));
+    }
+    if (!g_fx_start) g_fx_start = a->ms;
+    float t = (float)(unsigned)(a->ms - g_fx_start) / 1000.0f;
+    const float W = UI_W, H = UI_H, area = W * H;
+    const uint32_t c0 = g_theme.accent, c1 = g_theme.accent2, c2 = g_theme.text;
+#define FXN(k) ((int)(area / (k) + 0.5f) < 5 ? 5 : (int)(area / (k) + 0.5f))
+    switch (g_theme.effect) {
+        case FX_STARS: {
+            for (int i = 0, n = FXN(3200); i < n; i++) {
+                float z = .25f + fx_rnd(i) * .75f, x = fx_wrap(fx_rnd(i + 1) * W - t * 10 * z, W), y = fx_rnd(i + 2) * H;
+                float tw = .55f + .45f * sinf(t * (1.5f + 2 * fx_rnd(i + 3)) + i);
+                uint32_t c = i % 6 ? c2 : c1;
+                fx_add(FXK_SQUARE, x, y, .7f + 1.1f * z, c, (.2f + .6f * z) * tw);
+                if (fx_rnd(i + 4) > .93f) fx_add(FXK_DOT, x, y, 6 * z, c, .35f * tw);
+            }
+            int k = (int)(t / 6);
+            float ph = t / 6 - k;
+            if (fx_rnd(k * 7 + 1) > .35f && ph < .14f && g_fx_n < FX_MAX) {   // a shooting star, now and then
+                float q = ph / .14f, x = fx_rnd(k * 7 + 2) * W * .7f + W * .15f + q * 240, y = fx_rnd(k * 7 + 3) * H * .35f + q * 110;
+                for (int sgm = 0; sgm < 6; sgm++) {          // its tail fades out behind it
+                    float f0 = sgm / 6.0f, f1 = (sgm + 1) / 6.0f;
+                    fx_add(FXK_LINE, x - 170 * f0, y - 78 * f0, 1.6f, c2, .9f * (1 - q) * (1 - f0));
+                    g_fx[g_fx_n - 1].x2 = x - 170 * f1; g_fx[g_fx_n - 1].y2 = y - 78 * f1;
+                }
+            }
+            break;
+        }
+        case FX_SNOW:
+            for (int i = 0, n = FXN(4200); i < n; i++) {
+                float z = .25f + fx_rnd(i) * .75f;
+                float y = fx_wrap(fx_rnd(i + 2) * (H + 30) + t * (14 + 34 * z), H + 30) - 15;
+                float x = fx_wrap(fx_rnd(i + 1) * W + sinf(t * (.4f + .6f * fx_rnd(i + 3)) + i) * 22 * z + t * 6, W);
+                float r = .8f + 2.6f * z;
+                if (z > .8f) fx_add(FXK_DOT, x, y, r * 2.4f, c2, .55f * z);
+                else fx_add(FXK_CIRCLE, x, y, r, c2, .2f + .55f * z);
+            }
+            break;
+        case FX_BUBBLES:
+            for (int i = 0, n = FXN(15000); i < n; i++) {
+                float z = .3f + fx_rnd(i) * .7f, r = 5 + 22 * z;
+                float y = H + r - fx_wrap(fx_rnd(i + 2) * (H + 2 * r) + t * (12 + 26 * z), H + 2 * r);
+                float x = fx_rnd(i + 1) * W + sinf(t * (.6f + .5f * fx_rnd(i + 3)) + i * 1.7f) * 16;
+                fx_add(FXK_BUBBLE, x, y, r, i % 3 ? c0 : c1, z);
+            }
+            break;
+        case FX_FIREFLIES:
+            for (int i = 0, n = FXN(13000); i < n; i++) {
+                float x = (fx_rnd(i + 1) + .07f * sinf(t * .21f + i) + .04f * sinf(t * .53f + i * 2)) * W;
+                float y = (fx_rnd(i + 2) + .07f * cosf(t * .17f + i * 3) + .04f * sinf(t * .41f + i)) * H;
+                float s0 = .5f + .5f * sinf(t * (.9f + fx_rnd(i + 3)) + i * 2);
+                fx_add(FXK_FIREFLY, x, y, 16, c1, s0 * s0);
+            }
+            break;
+        case FX_RAIN:
+            for (int i = 0, n = FXN(3800); i < n; i++) {
+                float z = .35f + fx_rnd(i) * .65f, len = 16 + 26 * z;
+                float y = fx_wrap(fx_rnd(i + 2) * (H + len) + t * (380 + 420 * z), H + len) - len;
+                float x = fx_wrap(fx_rnd(i + 1) * W - y * .16f, W);
+                // brighter at the bottom: two pieces, the top one fainter
+                fx_add(FXK_LINE, x, y, 1.2f, c0, (.1f + .4f * z) * .35f);
+                g_fx[g_fx_n - 1].x2 = x - len * .08f; g_fx[g_fx_n - 1].y2 = y + len * .5f;
+                fx_add(FXK_LINE, x - len * .08f, y + len * .5f, 1.2f, c0, .1f + .4f * z);
+                g_fx[g_fx_n - 1].x2 = x - len * .16f; g_fx[g_fx_n - 1].y2 = y + len;
+            }
+            break;
+        case FX_AURORA:
+            for (int b = 0; b < 3; b++) {
+                g_aur_len[b] = H * (.28f + .08f * b);
+                for (int s = 0; s < AUR_N; s++) {
+                    float u = s * 8 / W;
+                    g_aur_y[b][s] = H * (.08f + .08f * b + .07f * sinf(u * 5.5f * (1 + b * .35f) + t * .22f * (1 + b * .25f) + b * 2) +
+                                         .025f * sinf(u * 19 + t * .6f + b));
+                    float al = (.55f + .3f * sinf(u * 7 + t * .4f + b * 1.3f) + .2f * sinf(u * 23 - t * .8f + b));
+                    al = (al < 0 ? 0 : al) * (.7f + .3f * sinf(t * .3f + b));
+                    g_aur_a[b][s] = (al > 1 ? 1 : al) * .8f;
+                }
+            }
+            break;
+    }
+#undef FXN
+}
+
+// The aurora's brightness at a point down a curtain (0 at the top, 1 at the bottom).
+static float aur_grad(float v) {
+    if (v <= 0 || v >= 1) return 0;
+    if (v < .15f) return v / .15f * .95f;
+    if (v < .45f) return .95f - (v - .15f) / .3f * .63f;
+    return .32f * (1 - (v - .45f) / .55f);
+}
+
+static void fx_draw(Canvas *c) {
+    if (g_theme.effect == FX_NONE) return;
+    if (g_theme.effect == FX_AURORA) {
+        const uint32_t col[3] = { g_theme.accent, g_theme.accent2, g_theme.accent };
+        int y1 = (int)(UI_H * .72f);
+        for (int y = c->top; y < c->h && y < y1; y++) {
+            // how much of each colour to add at each sample across this row, then filled in between
+            int amt[3][AUR_N];
+            int any = 0;
+            for (int b = 0; b < 3; b++)
+                for (int s = 0; s < AUR_N; s++) {
+                    float k = aur_grad((y - g_aur_y[b][s]) / g_aur_len[b]) * g_aur_a[b][s];
+                    amt[b][s] = (int)(k * 150);                  // a little under full strength: it adds up
+                    any |= amt[b][s];
+                }
+            if (!any) continue;
+            uint32_t *row = &c->px[y * c->w];
+            for (int s = 0; s + 1 < AUR_N; s++) {
+                int x0 = s * 8;
+                if (x0 >= c->w) break;
+                for (int b = 0; b < 3; b++) {
+                    int k0 = amt[b][s], k1 = amt[b][s + 1];
+                    if (!k0 && !k1) continue;
+                    // two halves, each with the average of its end and the middle: smooth enough at 8 pixels
+                    int km = (k0 + k1) / 2;
+                    gfx_add_span(row, x0, x0 + 4, col[b], (k0 + km) / 2);
+                    gfx_add_span(row, x0 + 4, x0 + 8 > c->w ? c->w : x0 + 8, col[b], (km + k1) / 2);
+                }
+            }
+        }
+        return;
+    }
+    for (int i = 0; i < g_fx_n; i++) {
+        const FxPart *p = &g_fx[i];
+        float ext = p->kind == FXK_LINE ? 0 : p->r + 2;
+        float ylo = p->kind == FXK_LINE ? fminf(p->y, p->y2) - 2 : p->y - ext;
+        float yhi = p->kind == FXK_LINE ? fmaxf(p->y, p->y2) + 2 : p->y + ext;
+        if (yhi < c->top || ylo >= c->h) continue;                 // not in this band
+        switch (p->kind) {
+            case FXK_SQUARE: {
+                int s = p->r < 1.4f ? 1 : 2;
+                gfx_rect(c, (int)(p->x - s * .5f), (int)(p->y - s * .5f), s, s, p->col, p->a);
+                break;
+            }
+            case FXK_CIRCLE: gfx_circle(c, p->x, p->y, p->r, p->col, p->a); break;
+            case FXK_DOT: gfx_soft_dot(c, p->x, p->y, p->r, p->col, p->a); break;
+            case FXK_BUBBLE:
+                gfx_soft_dot(c, p->x, p->y, p->r * 1.02f, p->col, (int)(p->a * 0.05f));
+                gfx_arc(c, p->x, p->y, p->r - 1, 1.5f, 0, 6.2831853f, 0, p->col, (int)(p->a * 0.42f));
+                gfx_arc(c, p->x, p->y, p->r * .68f, 1.4f, 3.5f, 0.8f, 0, g_theme.text, (int)(p->a * 0.35f));
+                break;
+            case FXK_LINE: gfx_line(c, p->x, p->y, p->x2, p->y2, p->r, p->col, p->a); break;
+            case FXK_FIREFLY:
+                gfx_soft_dot(c, p->x, p->y, p->r, p->col, (int)(p->a * 0.55f));
+                gfx_rect(c, (int)p->x - 1, (int)p->y - 1, 2, 2, 0xFFFFFF, (int)(p->a * 0.7f));
+                break;
+        }
+    }
+}
+
 // A soft glow just outside a rounded rect: a few faint outlines, wider and fainter.
 static void soft_glow(Canvas *c, int x, int y, int w, int h, int r, uint32_t col, int strength) {
     for (int i = 1; i <= 4; i++)
@@ -797,6 +983,7 @@ static void dim(Canvas *c) { gfx_rect(c, 0, 0, UI_W, UI_H, 0x000000, (int)(170 *
 
 int ui_animating(const App *a) {
     if (a->view == VIEW_BUSY || a->hub_state == HUB_CHECKING) return 1;
+    if (g_theme.effect != FX_NONE) return 1;          // an animated background keeps moving
     if (motion_busy(a)) return 1;
     if (M.init && since(a, M.view_ms) < 260) return 1;
     if (M.init && a->view == VIEW_LIST && since(a, M.sel_ms) < 220) return 1;
@@ -1238,8 +1425,11 @@ static void theme_card(Canvas *c, const UiTheme *t, int x, int y, int sel, int i
     gfx_radius_pct = pr;
     gfx_text_fit(c, &font_bold, x + 16, y + TH_CARD_H - 74, TH_CARD_W - 32 - (in_use ? 110 : 0), t->name, C_TEXT);
     if (in_use) chip(c, x + TH_CARD_W - 14, y + TH_CARD_H - 72, "IN USE", C_GREEN, 1);
-    char by[40];
-    snprintf(by, sizeof(by), "by %s", t->author);
+    char by[64];
+    if (t->effect > FX_NONE && t->effect < FX_COUNT)    // say which animated background it has
+        snprintf(by, sizeof(by), "by %s  -  %c%s", t->author, UI_EFFECTS[t->effect][0] - 32, UI_EFFECTS[t->effect] + 1);
+    else
+        snprintf(by, sizeof(by), "by %s", t->author);
     gfx_text_fit(c, &font_small, x + 16, y + TH_CARD_H - 38, TH_CARD_W - 32, by, C_MUTED);
 }
 
@@ -1362,6 +1552,7 @@ void ui_prepare(App *a) {
     if (!M.init) motion_update(a);
     if (a->view != M.view) { M.view = a->view; M.view_ms = a->ms; }
     g_open = ease_out(since(a, M.view_ms) / 220.0f);
+    fx_prepare(a);
     if (!a->count) return;
     if (a->sel < a->scroll) a->scroll = a->sel;
     if (a->sel >= a->scroll + VISIBLE_ROWS) a->scroll = a->sel - VISIBLE_ROWS + 1;
@@ -1401,6 +1592,7 @@ void ui_render(Canvas *c, App *a) {
     int list = a->view != VIEW_SETTINGS && a->view != VIEW_REPORT && a->view != VIEW_HUB &&
                a->view != VIEW_WHATSNEW && a->view != VIEW_THEMES;
     backdrop_rows(c, 0, UI_H, list);
+    fx_draw(c);
     if (a->view == VIEW_SETTINGS || a->view == VIEW_REPORT) {
         draw_header(c, a);
         draw_settings_menu(c, a);

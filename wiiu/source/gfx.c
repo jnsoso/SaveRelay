@@ -227,6 +227,36 @@ void gfx_circle(Canvas *c, float cx, float cy, float r, uint32_t color, int alph
         }
 }
 
+void gfx_soft_dot(Canvas *c, float cx, float cy, float r, uint32_t color, int alpha) {
+    if (r <= 0 || alpha <= 0) return;
+    int x0 = (int)(cx - r), x1 = (int)(cx + r) + 1, y0 = (int)(cy - r), y1 = (int)(cy + r) + 1;
+    if (x0 < 0) x0 = 0;
+    if (x1 > c->w) x1 = c->w;
+    if (y0 < c->top) y0 = c->top;
+    if (y1 > c->h) y1 = c->h;
+    float inv = 1.0f / (r * r);
+    for (int j = y0; j < y1; j++) {
+        uint32_t *row = &c->px[j * c->w];
+        float dy = j + 0.5f - cy, dy2 = dy * dy;
+        for (int i = x0; i < x1; i++) {
+            float dx = i + 0.5f - cx, k = 1.0f - (dx * dx + dy2) * inv;
+            if (k <= 0) continue;
+            int a = (int)(alpha * k * k * k);
+            if (a > 0) row[i] = blend(row[i], color, a);
+        }
+    }
+}
+
+void gfx_add_span(uint32_t *row, int x0, int x1, uint32_t color, int k) {
+    if (k <= 0) return;
+    uint32_t r = ((color >> 16) & 255) * k >> 8, g = ((color >> 8) & 255) * k >> 8, b = (color & 255) * k >> 8;
+    for (int i = x0; i < x1; i++) {
+        uint32_t p = row[i];
+        uint32_t pr = (p >> 24) + r, pg = ((p >> 16) & 255) + g, pb = ((p >> 8) & 255) + b;
+        row[i] = ((pr > 255 ? 255 : pr) << 24) | ((pg > 255 ? 255 : pg) << 16) | ((pb > 255 ? 255 : pb) << 8) | 0xFF;
+    }
+}
+
 void gfx_line(Canvas *c, float x0, float y0, float x1, float y1, float th, uint32_t color, int alpha) {
     float minx = fminf(x0, x1) - th, maxx = fmaxf(x0, x1) + th;
     float miny = fminf(y0, y1) - th, maxy = fmaxf(y0, y1) + th;

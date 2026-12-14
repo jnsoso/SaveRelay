@@ -543,10 +543,11 @@ static void theme_save(const UiTheme *t) {
     FILE *f = fopen(THEME_PATH, "w");
     if (!f) return;
     static const char *pats[] = { "none", "dots", "grid", "scanlines", "stars", "diagonal" };
-    fprintf(f, "T\tmine\t%s\t%s\t%06x\t%06x\t%06x\t%06x\t%06x\t%06x\t%06x\t%06x\t%06x\t%s\t%s\n",
+    fprintf(f, "T\tmine\t%s\t%s\t%06x\t%06x\t%06x\t%06x\t%06x\t%06x\t%06x\t%06x\t%06x\t%s\t%s\t%s\n",
             t->name, t->author, (unsigned)t->bg, (unsigned)t->surface, (unsigned)t->surface2, (unsigned)t->border,
             (unsigned)t->text, (unsigned)t->muted, (unsigned)t->faint, (unsigned)t->accent, (unsigned)t->accent2,
-            pats[t->pattern], t->radius_pct < 60 ? "sharp" : t->radius_pct > 120 ? "round" : "normal");
+            pats[t->pattern], t->radius_pct < 60 ? "sharp" : t->radius_pct > 120 ? "round" : "normal",
+            UI_EFFECTS[t->effect >= 0 && t->effect < FX_COUNT ? t->effect : 0]);
     fclose(f);
 }
 
