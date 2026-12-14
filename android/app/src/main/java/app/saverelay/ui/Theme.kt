@@ -7,18 +7,28 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.saverelay.data.Themes
+import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 // The colours everything is drawn with. They start as SaveRelay's own (same as the Wii U and
 // the hub page) and change when you pick a theme; every screen redraws by itself.
@@ -40,6 +50,7 @@ object C {
     /** Corner roundness: 0.35 sharp, 1 normal, 1.5 round. */
     var R by mutableStateOf(1f)
     var Pattern by mutableStateOf("none")
+    var Effect by mutableStateOf("none")
 
     fun apply(t: Themes.Theme) {
         val c = t.colours.map { Color(0xFF000000 or it.toLong()) }
@@ -47,6 +58,7 @@ object C {
         Accent = c[7]; Accent2 = c[8]
         R = when (t.corners) { "sharp" -> 0.35f; "round" -> 1.5f; else -> 1f }
         Pattern = t.pattern
+        Effect = t.effect
     }
 }
 
@@ -86,6 +98,115 @@ fun ThemePattern(pattern: String = C.Pattern, accent: Color = C.Accent, accent2:
                 repeat(((w * h) / (60 * d * 60 * d)).toInt().coerceIn(20, 600)) { i ->
                     val col = if (i % 5 == 0) accent2.copy(alpha = 0.25f) else c
                     drawCircle(col, (if (i % 7 == 0) 1.6f else 1f) * d, Offset(rnd() * w, rnd() * h))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The theme's animated background (stars, snow, bubbles, fireflies, rain, aurora), the same
+ * effects with the same speeds as the hub page (srFx) and the Wii U.
+ */
+@Composable
+fun ThemeEffect(effect: String = C.Effect, accent: Color = C.Accent, accent2: Color = C.Accent2, text: Color = C.Text,
+                scale: Float = 1f) {
+    if (effect == "none") return
+    var t by remember { mutableStateOf(0f) }
+    LaunchedEffect(effect) {
+        val start = withFrameNanos { it }
+        while (true) withFrameNanos { now -> t = (now - start) / 1e9f }
+    }
+    Canvas(Modifier.fillMaxSize()) {
+        val d = density * scale
+        val w = size.width
+        val h = size.height
+        if (w < 1f || h < 1f) return@Canvas
+        val area = w * h / (d * d)
+        fun n(k: Float) = (area / k).roundToInt().coerceAtLeast(6)
+        fun rnd(i: Int): Float { val x = sin(i * 127.1 + 311.7) * 43758.5453; return (x - floor(x)).toFloat() }
+        fun wrap(v: Float, m: Float) = ((v % m) + m) % m
+        fun a(c: Color, alpha: Float) = c.copy(alpha = alpha.coerceIn(0f, 1f))
+        fun dot(x: Float, y: Float, r: Float, c: Color, al: Float) = drawCircle(
+            Brush.radialGradient(0f to a(c, al), .35f to a(c, al * .45f), 1f to Color.Transparent, center = Offset(x, y), radius = r),
+            r, Offset(x, y))
+        when (effect) {
+            "stars" -> {
+                for (i in 0 until n(3200f)) {
+                    val z = .25f + rnd(i) * .75f
+                    val x = wrap(rnd(i + 1) * w - t * 10 * z * d, w)
+                    val y = rnd(i + 2) * h
+                    val tw = .55f + .45f * sin(t * (1.5f + 2 * rnd(i + 3)) + i)
+                    val c = if (i % 6 != 0) text else accent2
+                    val s = (.7f + 1.1f * z) * d
+                    drawRect(a(c, (.2f + .6f * z) * tw), Offset(x - s / 2, y - s / 2), Size(s, s))
+                    if (rnd(i + 4) > .93f) dot(x, y, 6 * z * d, c, .35f * tw)
+                }
+                // now and then, a shooting star
+                val k = floor(t / 6).toInt()
+                val p = t / 6 - k
+                if (rnd(k * 7 + 1) > .35f && p < .14f) {
+                    val q = p / .14f
+                    val x = rnd(k * 7 + 2) * w * .7f + w * .15f + q * 240 * d
+                    val y = rnd(k * 7 + 3) * h * .35f + q * 110 * d
+                    val len = 170 * d
+                    drawLine(Brush.linearGradient(listOf(a(text, .9f * (1 - q)), Color.Transparent), Offset(x, y), Offset(x - len, y - len * .46f)),
+                        Offset(x, y), Offset(x - len, y - len * .46f), 1.6f * d)
+                }
+            }
+            "snow" -> for (i in 0 until n(4200f)) {
+                val z = .25f + rnd(i) * .75f
+                val y = wrap(rnd(i + 2) * (h + 30) + t * (14 + 34 * z) * d, h + 30) - 15
+                val x = wrap(rnd(i + 1) * w + sin(t * (.4f + .6f * rnd(i + 3)) + i) * 22 * d * z + t * 6 * d, w)
+                val r = (.8f + 2.6f * z) * d
+                if (z > .8f) dot(x, y, r * 2.4f, text, .55f * z) else drawCircle(a(text, .2f + .55f * z), r, Offset(x, y))
+            }
+            "bubbles" -> for (i in 0 until n(15000f)) {
+                val z = .3f + rnd(i) * .7f
+                val r = (5 + 22 * z) * d
+                val y = h + r - wrap(rnd(i + 2) * (h + 2 * r) + t * (12 + 26 * z) * d, h + 2 * r)
+                val x = rnd(i + 1) * w + sin(t * (.6f + .5f * rnd(i + 3)) + i * 1.7f) * 16 * d
+                val c = if (i % 3 != 0) accent else accent2
+                drawCircle(Brush.radialGradient(0f to a(c, .02f), .85f to a(c, .10f * z), 1f to a(c, .42f * z),
+                    center = Offset(x, y), radius = r), r, Offset(x, y))
+                drawArc(a(text, .35f * z), 200f, 46f, false, Offset(x - r * .68f, y - r * .68f), Size(r * 1.36f, r * 1.36f),
+                    style = Stroke(1.4f * d))
+            }
+            "fireflies" -> for (i in 0 until n(13000f)) {
+                val x = (rnd(i + 1) + .07f * sin(t * .21f + i) + .04f * sin(t * .53f + i * 2)) * w
+                val y = (rnd(i + 2) + .07f * kotlin.math.cos(t * .17f + i * 3) + .04f * sin(t * .41f + i)) * h
+                val s0 = .5f + .5f * sin(t * (.9f + rnd(i + 3)) + i * 2)
+                val al = s0 * s0
+                dot(x, y, 16 * d, accent2, .55f * al)
+                drawRect(a(Color.White, .7f * al), Offset(x - d, y - d), Size(2 * d, 2 * d))
+            }
+            "rain" -> for (i in 0 until n(3800f)) {
+                val z = .35f + rnd(i) * .65f
+                val len = (16 + 26 * z) * d
+                val y = wrap(rnd(i + 2) * (h + len) + t * (380 + 420 * z) * d, h + len) - len
+                val x = wrap(rnd(i + 1) * w - y * .16f, w)
+                val end = Offset(x - len * .16f, y + len)
+                drawLine(Brush.linearGradient(listOf(Color.Transparent, a(accent, .1f + .4f * z)), Offset(x, y), end),
+                    Offset(x, y), end, 1.2f * d)
+            }
+            "aurora" -> {
+                // curtains of light: thin vertical strips under a slow wavy line, each fading at both ends
+                val step = 5 * d
+                for (b in 0 until 3) {
+                    val c = if (b == 1) accent2 else accent
+                    val len = h * (.28f + .08f * b)
+                    var x = 0f
+                    while (x < w) {
+                        val u = x / w
+                        val y = h * (.08f + .08f * b + .07f * sin(u * 5.5f * (1 + b * .35f) + t * .22f * (1 + b * .25f) + b * 2) +
+                            .025f * sin(u * 19 + t * .6f + b))
+                        val al = ((.55f + .3f * sin(u * 7 + t * .4f + b * 1.3f) + .2f * sin(u * 23 - t * .8f + b)).coerceAtLeast(0f) *
+                            (.7f + .3f * sin(t * .3f + b))).coerceAtMost(1f) * .8f
+                        if (al > .02f) drawRect(Brush.verticalGradient(0f to Color.Transparent, .15f to a(c, .95f * al),
+                            .45f to a(c, .32f * al), 1f to Color.Transparent, startY = y, endY = y + len),
+                            Offset(x, y), Size(step + .5f, len), blendMode = BlendMode.Plus)
+                        x += step
+                    }
                 }
             }
         }

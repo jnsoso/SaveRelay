@@ -76,6 +76,7 @@ fun App(vm: AppViewModel) {
     Box(Modifier.fillMaxSize().background(C.Bg)) {
         GameGlow(vm.selected)
         ThemePattern()
+        ThemeEffect()
     }
     Box(Modifier.fillMaxSize().systemBarsPadding()) {
         Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
@@ -754,6 +755,7 @@ private fun ThemeCard(t: app.saverelay.data.Themes.Theme, on: Boolean, modifier:
         // a tiny SaveRelay in this theme's colours
         Box(Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape((10 * r).dp)).background(c[0])) {
             ThemePattern(t.pattern, c[7], c[8], 0.6f)
+            ThemeEffect(t.effect, c[7], c[8], c[4], 0.6f)
             Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(10.dp).clip(RoundedCornerShape((3 * r).dp)).background(c[7]))

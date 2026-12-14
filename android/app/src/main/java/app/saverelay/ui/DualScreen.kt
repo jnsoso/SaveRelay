@@ -67,6 +67,7 @@ fun TopScreen(vm: AppViewModel) {
     Backdrop(vm.selected?.icon)
     GameGlow(vm.selected, 0.22f)
     ThemePattern()
+    ThemeEffect()
     Column(Modifier.fillMaxSize().padding(horizontal = 32.dp)) {
         Header(vm)
         val row = vm.selected
@@ -178,6 +179,7 @@ fun BottomScreen(vm: AppViewModel) {
     Box(Modifier.fillMaxSize().background(C.Bg)) {
         GameGlow(vm.selected, 0.18f)
         ThemePattern()
+        ThemeEffect()
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             if (vm.showSettings) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
