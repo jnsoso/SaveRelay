@@ -12,7 +12,7 @@ object Themes {
     val PATTERNS = listOf("none", "dots", "grid", "scanlines", "stars", "diagonal")
     val CORNERS = listOf("sharp", "normal", "round")
     /** Animated backgrounds, drawn in the theme's colours (see ThemeEffect, and srFx on the hub). */
-    val EFFECTS = listOf("none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora")
+    val EFFECTS = listOf("none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora", "code")
 
     /** colours: bg, surface, surface2, border, text, muted, faint, accent, accent2 (0xRRGGBB). */
     data class Theme(val name: String, val author: String, val colours: List<Int>, val pattern: String,
@@ -29,7 +29,7 @@ object Themes {
         t("SaveRelay", "07080a 101216 181b21 22262e f2f4f8 8a919e 525865 5b8cff 34d399"),
         t("OLED", "000000 0a0a0a 141414 1c1c1c f5f5f7 8e8e93 48484a 3d7eff 34d399"),
         t("Midnight Arcade", "0b0618 150d2b 1e1440 2e2158 f5f0ff a99bd1 6b5f8f ff4fd8 4fe3ff", "grid"),
-        t("Retro Terminal", "030a05 07140b 0c1f12 143a20 b6ffc8 5fbf7a 357a48 39ff6a a8ff3e", "scanlines", "sharp", "rain"),
+        t("Retro Terminal", "030a05 07140b 0c1f12 143a20 b6ffc8 5fbf7a 357a48 39ff6a a8ff3e", "scanlines", "sharp", "code"),
         t("Deep Ocean", "03101a 06192a 0a2338 123450 e8f6ff 8cb3cc 4f7287 2ec4ff 5effc4", "dots", "round", "bubbles"),
         t("Sunset Drive", "140a0f 23121a 2f1822 43222f fff3ec d1a99a 8a6458 ff7a45 ffc145", "diagonal", "round"),
         t("Starfield", "05060d 0d0f1d 141729 22263f eef0ff 9196b8 565a7a 8f7bff ffd166", "none", "normal", "stars"),
