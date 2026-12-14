@@ -1551,12 +1551,15 @@ def render_stats(addr):
 THEME_KEYS = ["bg", "surface", "surface2", "border", "text", "muted", "faint", "accent", "accent2"]
 THEME_PATTERNS = ["none", "dots", "grid", "scanlines", "stars", "diagonal"]
 THEME_CORNERS = ["sharp", "normal", "round"]
+# Animated backgrounds ("live wallpapers"). Built-in effects drawn in the theme's own colours, the
+# same on the PC, Thor and Wii U, so a theme code stays short and can't carry anything harmful.
+THEME_EFFECTS = ["none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora"]
 HEX_RE = re.compile(r"^#?([0-9a-fA-F]{6})$")
 
 
-def _t(name, author, colours, pattern="none", corners="normal"):
+def _t(name, author, colours, pattern="none", corners="normal", effect="none"):
     return dict(zip(THEME_KEYS, ["#" + c for c in colours.split()]), name=name, author=author,
-                pattern=pattern, corners=corners)
+                pattern=pattern, corners=corners, effect=effect)
 
 
 BUILTIN_THEMES = [
@@ -1564,11 +1567,13 @@ BUILTIN_THEMES = [
     # true black, so OLED screens switch those pixels off: deep, sharp, and easy on the battery
     _t("OLED", "SaveRelay", "000000 0a0a0a 141414 1c1c1c f5f5f7 8e8e93 48484a 3d7eff 34d399"),
     _t("Midnight Arcade", "SaveRelay", "0b0618 150d2b 1e1440 2e2158 f5f0ff a99bd1 6b5f8f ff4fd8 4fe3ff", "grid"),
-    _t("Retro Terminal", "SaveRelay", "030a05 07140b 0c1f12 143a20 b6ffc8 5fbf7a 357a48 39ff6a a8ff3e", "scanlines", "sharp"),
-    _t("Deep Ocean", "SaveRelay", "03101a 06192a 0a2338 123450 e8f6ff 8cb3cc 4f7287 2ec4ff 5effc4", "dots", "round"),
+    _t("Retro Terminal", "SaveRelay", "030a05 07140b 0c1f12 143a20 b6ffc8 5fbf7a 357a48 39ff6a a8ff3e", "scanlines", "sharp", "rain"),
+    _t("Deep Ocean", "SaveRelay", "03101a 06192a 0a2338 123450 e8f6ff 8cb3cc 4f7287 2ec4ff 5effc4", "dots", "round", "bubbles"),
     _t("Sunset Drive", "SaveRelay", "140a0f 23121a 2f1822 43222f fff3ec d1a99a 8a6458 ff7a45 ffc145", "diagonal", "round"),
-    _t("Starfield", "SaveRelay", "05060d 0d0f1d 141729 22263f eef0ff 9196b8 565a7a 8f7bff ffd166", "stars"),
-    _t("Forest Night", "SaveRelay", "070d09 0f1912 16241a 223527 eef7ef 92a896 56685a 7ed957 f2c14e", "dots"),
+    _t("Starfield", "SaveRelay", "05060d 0d0f1d 141729 22263f eef0ff 9196b8 565a7a 8f7bff ffd166", "none", "normal", "stars"),
+    _t("Northern Lights", "SaveRelay", "040a10 0a1520 101d2b 1a2b3d eaf6ff 8fa8bd 566b7e 3ee6a8 9b7bff", "none", "round", "aurora"),
+    _t("First Snow", "SaveRelay", "0a0e16 121826 1a2234 26304a f0f5ff 9aa6c2 5f6a85 8ec5ff e6f0ff", "none", "round", "snow"),
+    _t("Forest Night", "SaveRelay", "070d09 0f1912 16241a 223527 eef7ef 92a896 56685a 7ed957 f2c14e", "dots", "normal", "fireflies"),
     _t("Bubblegum", "SaveRelay", "1a0b16 2a1224 381830 4d2343 fff0fa d6a3c6 8f6383 ff8ad8 8ad8ff", "dots", "round"),
     _t("Paper", "SaveRelay", "f4f1ea ffffff ece7dc d8d1c2 1f1d1a 6b655a 9c9586 3b6cf6 16a36a"),
 ]
@@ -1608,6 +1613,7 @@ def clean_theme(t):
     out["author"] = _ascii(t.get("author"), 20) or "someone"
     out["pattern"] = t.get("pattern") if t.get("pattern") in THEME_PATTERNS else "none"
     out["corners"] = t.get("corners") if t.get("corners") in THEME_CORNERS else "normal"
+    out["effect"] = t.get("effect") if t.get("effect") in THEME_EFFECTS else "none"
     return out
 
 
@@ -1617,6 +1623,8 @@ def theme_code(t):
     raw = bytes.fromhex("".join(t[k].lstrip("#") for k in THEME_KEYS))
     raw += bytes([THEME_PATTERNS.index(t["pattern"]) * 3 + THEME_CORNERS.index(t["corners"])])
     raw += t["name"].encode("ascii", "ignore") + b"\0" + t["author"].encode("ascii", "ignore")
+    if t.get("effect", "none") != "none":     # older apps read this as part of the author and drop it
+        raw += b"\0" + bytes([THEME_EFFECTS.index(t["effect"])])
     return "SR1-" + base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
@@ -1631,10 +1639,13 @@ def parse_theme_code(code):
         b = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
         if len(b) < 28 or b[27] >= len(THEME_PATTERNS) * 3:
             raise ValueError("too short")
-        name, _, author = b[28:].decode("ascii", "ignore").partition("\0")
+        name, _, rest = b[28:].decode("ascii", "ignore").partition("\0")
+        author, _, extra = rest.partition("\0")
+        effect = THEME_EFFECTS[ord(extra[0])] if extra and ord(extra[0]) < len(THEME_EFFECTS) else "none"
         cols = b[:27].hex()
         return clean_theme(dict(zip(THEME_KEYS, ["#" + cols[i * 6:i * 6 + 6] for i in range(9)]), name=name,
-                                author=author, pattern=THEME_PATTERNS[b[27] // 3], corners=THEME_CORNERS[b[27] % 3]))
+                                author=author, pattern=THEME_PATTERNS[b[27] // 3], corners=THEME_CORNERS[b[27] % 3],
+                                effect=effect))
     except (ValueError, TypeError) as e:
         raise ValueError(f"that theme code is damaged ({e})")
 
@@ -1740,6 +1751,52 @@ def pattern_css(t, selector):
     return f"{selector}{{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;{bg}}}"
 
 
+# The animated backgrounds, drawn on a <canvas>. srFx(canvas, effect, [accent, accent2, text]).
+# The same effects (same speeds and counts per screen area) are drawn on the Thor and Wii U.
+FX_JS = r"""
+function srFx(cv,fx,col){if(!cv||!fx||fx==='none')return()=>{};const g=cv.getContext('2d');let on=true;
+if(matchMedia('(prefers-reduced-motion: reduce)').matches)return()=>{};
+const rnd=i=>{let x=Math.sin(i*127.1+311.7)*43758.5453;return x-Math.floor(x)};
+const rgba=(h,a)=>{const n=parseInt(h.slice(1),16);return`rgba(${n>>16},${n>>8&255},${n&255},${a})`};
+let W=0,H=0,D=1;function fit(){D=Math.min(2,devicePixelRatio||1);const r=cv.getBoundingClientRect();
+ if(r.width*D!==W||r.height*D!==H){W=cv.width=Math.max(1,r.width*D);H=cv.height=Math.max(1,r.height*D)}}
+const t0=performance.now();
+function draw(){if(!on){g.clearRect(0,0,W,H);return}fit();const t=(performance.now()-t0)/1000,s=Math.min(W,H)/720*D;g.clearRect(0,0,W,H);
+ const area=W*H/(D*D),n=k=>Math.max(6,Math.round(area/k));
+ if(fx==='stars'){for(let i=0,N=n(9000);i<N;i++){const z=.3+rnd(i)*.7,x=((rnd(i+1)*W-t*14*z*D)%W+W)%W,y=rnd(i+2)*H;
+  g.fillStyle=rgba(i%5?col[2]:col[1],(.25+.55*z)*(.6+.4*Math.sin(t*2+i)));g.fillRect(x,y,1.6*z*D+.5,1.6*z*D+.5)}}
+ else if(fx==='snow'){for(let i=0,N=n(7000);i<N;i++){const z=.35+rnd(i)*.65,y=((rnd(i+2)*H+t*38*z*D)%(H+20))-10,
+  x=((rnd(i+1)*W+Math.sin(t*.8+i)*18*D*z)%W+W)%W;g.fillStyle=rgba(col[2],.25+.45*z);g.beginPath();g.arc(x,y,(1+2.2*z)*D,0,7);g.fill()}}
+ else if(fx==='bubbles'){for(let i=0,N=n(40000);i<N;i++){const z=.3+rnd(i)*.7,r=(6+20*z)*D,y=H+r-((rnd(i+2)*(H+2*r)+t*26*z*D)%(H+2*r)),
+  x=rnd(i+1)*W+Math.sin(t*.9+i*1.7)*14*D;g.strokeStyle=rgba(i%3?col[0]:col[1],.32*z);g.lineWidth=1.5*D;
+  g.fillStyle=rgba(i%3?col[0]:col[1],.06*z);g.beginPath();g.arc(x,y,r,0,7);g.fill();g.stroke()}}
+ else if(fx==='fireflies'){for(let i=0,N=n(30000);i<N;i++){const x=(rnd(i+1)+.08*Math.sin(t*.23+i)+.05*Math.sin(t*.51+i*2))*W,
+  y=(rnd(i+2)+.08*Math.cos(t*.19+i*3)+.05*Math.sin(t*.43+i))*H,a=.5+.5*Math.sin(t*(1.2+rnd(i+3))+i*2),r=10*D;
+  const gr=g.createRadialGradient(x,y,0,x,y,r);gr.addColorStop(0,rgba(col[1],.9*a));gr.addColorStop(.25,rgba(col[1],.35*a));gr.addColorStop(1,rgba(col[1],0));
+  g.fillStyle=gr;g.fillRect(x-r,y-r,2*r,2*r)}}
+ else if(fx==='rain'){g.lineWidth=1.3*D;for(let i=0,N=n(6000);i<N;i++){const z=.4+rnd(i)*.6,L=(12+16*z)*D,y=((rnd(i+2)*(H+L)+t*520*z*D)%(H+L))-L,
+  x=((rnd(i+1)*W-y*.18)%W+W)%W;g.strokeStyle=rgba(col[0],.12+.25*z);g.beginPath();g.moveTo(x,y);g.lineTo(x-L*.18,y+L);g.stroke()}}
+ else if(fx==='aurora'){g.globalCompositeOperation='lighter';for(let b=0;b<3;b++){const c=b===1?col[1]:col[0];g.beginPath();
+  for(let x=0;x<=W;x+=8*D){const y=H*(.18+.07*b+.06*Math.sin(x/W*6.3*(1+b*.3)+t*.35*(1+b*.2)+b*2)+.03*Math.sin(x/W*17+t*.7+b));x?g.lineTo(x,y):g.moveTo(x,y)}
+  g.lineTo(W,H*.75);g.lineTo(0,H*.75);g.closePath();const gr=g.createLinearGradient(0,H*.12,0,H*.75);
+  gr.addColorStop(0,rgba(c,0));gr.addColorStop(.12,rgba(c,.24*(.7+.3*Math.sin(t*.5+b))));gr.addColorStop(1,rgba(c,0));g.fillStyle=gr;g.fill()}
+  g.globalCompositeOperation='source-over'}
+ requestAnimationFrame(draw)}
+requestAnimationFrame(draw);return()=>{on=false}}
+"""
+
+
+def fx_html(t, cls, style, wrap=True):
+    """A canvas playing the theme's animated background (nothing if it has none). wrap=False when
+    it goes inside something already marked <!--noswap-->."""
+    if t.get("effect", "none") == "none":
+        return ""
+    h = (f'<script>if(!window.srFx){{{FX_JS};window.srFx=srFx}}</script>'
+         f'<canvas class="{cls}" style="{style}"></canvas><script>(()=>{{const c=document.currentScript.previousElementSibling;'
+         f'srFx(c,{json.dumps(t["effect"])},{json.dumps([t["accent"], t["accent2"], t["text"]])})}})()</script>')
+    return f"<!--noswap-->{h}<!--/noswap-->" if wrap else h
+
+
 def theme_page(html_text, t):
     """Put a theme on a finished hub page. Bits marked <!--noswap-->...<!--/noswap--> are left alone."""
     if t == DEFAULT_THEME:
@@ -1750,6 +1807,9 @@ def theme_page(html_text, t):
         if not part.startswith("<!--noswap-->"):
             parts[i] = pat.sub(lambda m: t[THEME_SWAP[m.group(1).lower()]], part)
     extra = pattern_css(t, "body::before") + ".wrap{position:relative;z-index:1}"
+    fx = ""
+    if t.get("effect", "none") != "none":
+        fx = fx_html(t, "sr-fx", "position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:0")
     if t["bg"] == "#000000":    # true black (OLED): no glows or coloured light anywhere
         extra += ("body{background:var(--bg)!important}.stat::after{display:none}.stat{background:var(--s1)!important}"
                   ".logo,.tab.on,.btn.p,.btn.p:hover,.row:hover,.th-card.on{box-shadow:none!important}"
@@ -1758,7 +1818,8 @@ def theme_page(html_text, t):
         extra += ".row,.card,.stat,.tab,.btn,.empty,.tile,.pill,.wn-card,.wn-side,.ac-row,.ac-chip,input{border-radius:5px!important}"
     elif t["corners"] == "round":
         extra += ".row,.card,.stat,.empty,.wn-card,.wn-side,.ac-row{border-radius:28px!important}.btn{border-radius:99px!important}"
-    return "".join(parts).replace("</head>", f"<style>{extra}</style></head>", 1)
+    out = "".join(parts).replace("</head>", f"<style>{extra}</style></head>", 1)
+    return out.replace("</body>", fx + "</body>", 1) if fx else out
 
 
 def theme_preview_html(t, h=150):
@@ -1775,6 +1836,7 @@ def theme_preview_html(t, h=150):
     return (f'<!--noswap--><div class="pv-pat" style="position:relative;overflow:hidden;height:{h}px;background:{t["bg"]};'
             f'border-radius:{rad + 4}px;padding:10px;display:flex;flex-direction:column;gap:6px">'
             f'<style>{pat}</style>'
+            + fx_html(t, "pv-fx", "position:absolute;inset:0;width:100%;height:100%;pointer-events:none", wrap=False) +
             f'<div style="position:relative;display:flex;align-items:center;gap:6px;margin-bottom:2px">'
             f'<span style="width:14px;height:14px;border-radius:4px;background:{t["accent"]}"></span>'
             f'<span style="width:60px;height:7px;border-radius:3px;background:{t["text"]}"></span>'
@@ -1869,7 +1931,7 @@ details summary{cursor:pointer;color:var(--m);font-size:14px;margin-top:10px}
 # The previews are plain HTML drawn with CSS variables, so they change as you pick colours.
 MAKER_PREVIEWS = """<!--noswap--><div class="mk-stage" id="stage">
 <div><p class="mk-cap">PC APP</p>
-<div class="pv pc"><div class="pv-bg"></div><div class="pv-in">
+<div class="pv pc"><div class="pv-bg"><canvas class="pv-fx"></canvas></div><div class="pv-in">
  <div class="pv-head"><span class="pv-logo"></span><b>SaveRelay</b><span class="pv-dim">Hub</span>
   <span class="pv-tab on">Saves</span><span class="pv-tab">Play time</span><span class="pv-tab">Activity</span><span class="pv-pill"><i></i>Running</span></div>
  <div class="pv-stats"><div><b>24</b><span>games backed up</span></div><div><b>3</b><span>devices</span></div><div><b>118</b><span>versions</span></div></div>
@@ -1879,7 +1941,7 @@ MAKER_PREVIEWS = """<!--noswap--><div class="mk-stage" id="stage">
  <div style="display:flex;gap:8px;margin-top:10px"><span class="pv-btn p">Update now</span><span class="pv-btn">History</span></div>
 </div></div></div>
 <div style="display:grid;grid-template-columns:1.6fr 1fr;gap:18px">
-<div><p class="mk-cap">WII U</p><div class="pv tv"><div class="pv-bg"></div><div class="pv-in">
+<div><p class="mk-cap">WII U</p><div class="pv tv"><div class="pv-bg"><canvas class="pv-fx"></canvas></div><div class="pv-in">
  <div class="pv-head"><span class="pv-logo"></span><b>SaveRelay</b><span class="pv-dim">for Wii U</span><span class="pv-pill"><i></i>Hub connected</span></div>
  <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:10px">
   <div class="pv-list"><div class="pv-row sel"><span class="pv-tile a"></span><div><b>Super Kart Racing</b><span>In sync</span></div></div>
@@ -1887,7 +1949,7 @@ MAKER_PREVIEWS = """<!--noswap--><div class="mk-stage" id="stage">
   <div class="pv-row"><span class="pv-tile c"></span><div><b>Puzzle Land</b><span>Not on hub</span></div></div></div>
   <div class="pv-panel"><span class="pv-tile a big"></span><b>Super Kart Racing</b><span>Saved 2 h ago</span><span class="pv-btn p" style="margin-top:auto">A&nbsp; Sync</span></div>
  </div></div></div></div>
-<div><p class="mk-cap">AYN THOR</p><div class="pv thor"><div class="pv-bg"></div><div class="pv-in">
+<div><p class="mk-cap">AYN THOR</p><div class="pv thor"><div class="pv-bg"><canvas class="pv-fx"></canvas></div><div class="pv-in">
  <div class="pv-head"><span class="pv-logo"></span><b>SaveRelay</b></div>
  <div class="pv-panel" style="min-height:70px"><span class="pv-tile a"></span><b>Super Kart Racing</b><span>v7 from Wii U</span></div>
  <div class="pv-split"></div>
@@ -1901,6 +1963,7 @@ MAKER_PREVIEWS = """<!--noswap--><div class="mk-stage" id="stage">
 .pv.tv{aspect-ratio:16/9}.pv.thor{aspect-ratio:9/14}
 .pv-bg{position:absolute;inset:0;background:radial-gradient(500px 240px at 10% -10%,color-mix(in srgb,var(--accent) 22%,transparent),transparent 60%)}
 .pv-bg::before{content:"";position:absolute;inset:0;background-image:var(--pat);background-size:var(--patsize);background-position:var(--patpos)}
+.pv-fx{position:absolute;inset:0;width:100%;height:100%}
 .pv-in{position:relative;padding:16px;display:flex;flex-direction:column;gap:10px;height:100%;box-sizing:border-box}
 .pv-head{display:flex;align-items:center;gap:8px}.pv-head b{font-size:16px}
 .pv-logo{width:22px;height:22px;border-radius:calc(var(--r) * .5);background:linear-gradient(135deg,var(--accent),var(--accent2))}
@@ -1954,12 +2017,16 @@ function paint(){derive();const st=$('#stage');for(const k of K){st.style.setPro
  for(const b of document.querySelectorAll('.mk-opt'))b.classList.toggle('on',th[b.dataset.k]===b.dataset.v);
  const w=[];if(contrast(th.text,th.surface)<4.5)w.push('Text may be hard to read on the cards.');
  if(contrast(th.accent,'#ffffff')<2.2)w.push('White text on the accent colour may be hard to read.');$('#warn').textContent=w.join(' ');
- $('#code').value=code()}
+ $('#code').value=code();fxPlay()}
 function ascii(s,n){return(s||'').replace(/[^\x20-\x7e]/g,'').trim().slice(0,n)}
-const PATS=['none','dots','grid','scanlines','stars','diagonal'],CORN=['sharp','normal','round'];
+const PATS=['none','dots','grid','scanlines','stars','diagonal'],CORN=['sharp','normal','round'],FXS=EFFECTS;
+let fxStop=[],fxKey='';
+function fxPlay(){const k=[th.effect,th.accent,th.accent2,th.text].join();if(k===fxKey)return;fxKey=k;fxStop.forEach(f=>f());
+ fxStop=[...document.querySelectorAll('.pv-fx')].map(c=>srFx(c,th.effect,[th.accent,th.accent2,th.text]))}
 function code(){th.name=ascii($('#name').value,24)||'My theme';th.author=ascii($('#author').value,20)||'someone';
  let b='';for(const k of K)for(const v of rgb(th[k]))b+=String.fromCharCode(v);
  b+=String.fromCharCode(PATS.indexOf(th.pattern)*3+CORN.indexOf(th.corners))+th.name+'\0'+th.author;
+ if(th.effect&&th.effect!=='none')b+='\0'+String.fromCharCode(FXS.indexOf(th.effect));
  return 'SR1-'+btoa(b).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
 for(const k of K){const i=$('#c-'+k);if(i)i.oninput=()=>{th[k]=i.value;if(AUTO.includes(k))touched.add(k);paint()}}
 for(const b of document.querySelectorAll('.mk-opt'))b.onclick=()=>{th[b.dataset.k]=b.dataset.v;paint()};
@@ -1972,6 +2039,7 @@ $('#surprise').onclick=()=>{const r=n=>Math.floor(Math.random()*n),h=r(360),h2=(
  Object.assign(th,light?{bg:hsl(h,30,94),surface:hsl(h,40,99),text:hsl(h,25,12)}:{bg:hsl(h,35,4+r(4)),surface:hsl(h,30,9+r(4)),text:hsl(h,30,94)});
  th.accent=hsl(h2,75+r(25),light?45:55+r(12));th.accent2=hsl((h2+90+r(180))%360,70+r(30),light?40:58+r(10));
  th.pattern=['none','dots','grid','scanlines','stars','diagonal'][r(6)];th.corners=['sharp','normal','round'][r(3)];
+ th.effect=Math.random()<.5?'none':FXS[1+r(FXS.length-1)];
  touched.clear();$('#name').value=A[r(A.length)]+' '+B[r(B.length)];paint()};
 $('#copy').onclick=e=>{navigator.clipboard.writeText(code());e.target.textContent='Copied!';setTimeout(()=>e.target.textContent='Copy theme code',1500)};
 $('#submit').onclick=()=>{const c=code();window.open(SUBMIT+'&title='+encodeURIComponent('Theme: '+th.name)+'&code='+encodeURIComponent(c),'_blank')};
@@ -1995,6 +2063,7 @@ def render_theme_maker(addr, start=None):
              f'<details><summary>More colours</summary>{"".join(row(k, l) for k, l in adv)}'
              f'<button type="button" class="mk-opt" id="reset" style="margin-top:6px">Work these out for me</button></details>'
              f'<h3>BACKGROUND PATTERN</h3>{opts("pattern", THEME_PATTERNS)}'
+             f'<h3>ANIMATED BACKGROUND</h3>{opts("effect", THEME_EFFECTS)}'
              f'<h3>CORNERS</h3>{opts("corners", THEME_CORNERS)}<div class="mk-warn" id="warn"></div>'
              f'<div class="mk-btns"><button type="button" class="btn" id="surprise" style="font-size:16px">&#127922; Surprise me</button>'
              f'<form class="mk-send" method="post" action="/themes/save"><input type="hidden" name="code"><button class="btn p" style="width:100%">Save to my themes</button></form>'
@@ -2006,15 +2075,16 @@ def render_theme_maker(addr, start=None):
             '<p class="meta" style="margin:6px 0 0">Pick colours, a pattern and corners, and watch SaveRelay change. '
             'Then save it, use it, or share it with everyone.</p></div>')
     body = (f"<style>{MAKER_CSS}</style>{head}<div class='mk'>{panel}<div>{MAKER_PREVIEWS}</div></div>"
-            f"<!--noswap--><script>const START={json.dumps(data)};const SUBMIT={json.dumps(submit)};{MAKER_JS}</script><!--/noswap-->")
+            f"<!--noswap--><script>{FX_JS}const EFFECTS={json.dumps(THEME_EFFECTS)};"
+            f"const START={json.dumps(data)};const SUBMIT={json.dumps(submit)};{MAKER_JS}</script><!--/noswap-->")
     return page("Make a theme - SaveRelay Hub", body, addr)
 
 
 def themes_text():
     """Every theme for the consoles: one tab-separated line each.
-       T  source  name  author  bg surface surface2 border text muted faint accent accent2  pattern  corners"""
+       T  source  name  author  bg surface surface2 border text muted faint accent accent2  pattern  corners  effect"""
     return "".join("\t".join(["T", src, t["name"], t["author"]] + [t[k].lstrip("#") for k in THEME_KEYS] +
-                             [t["pattern"], t["corners"]]) + "\n" for src, t in all_themes())
+                             [t["pattern"], t["corners"], t.get("effect", "none")]) + "\n" for src, t in all_themes())
 
 
 # ============================================================ activity log
