@@ -554,11 +554,11 @@ static void backdrop_rows(Canvas *c, int y0, int y1, int skip) {
 // Stars, snow, bubbles, fireflies, rain and aurora: the same effects, speeds and amounts as the
 // hub page (srFx) and the Thor. Everything that moves is worked out once a frame in ui_prepare
 // (fx_prepare), so the cores drawing bands of the frame only draw.
-const char *const UI_EFFECTS[FX_COUNT] = { "none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora" };
+const char *const UI_EFFECTS[FX_COUNT] = { "none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora", "code" };
 
-enum { FXK_SQUARE, FXK_CIRCLE, FXK_DOT, FXK_BUBBLE, FXK_LINE, FXK_FIREFLY };
+enum { FXK_SQUARE, FXK_CIRCLE, FXK_DOT, FXK_BUBBLE, FXK_LINE, FXK_FIREFLY, FXK_GLYPH };
 typedef struct { float x, y, r, x2, y2; uint32_t col; int a; int kind; } FxPart;
-#define FX_MAX 420
+#define FX_MAX 1200
 #define AUR_N 161                       // aurora samples across the screen (every 8 pixels)
 static FxPart g_fx[FX_MAX];
 static int g_fx_n;
@@ -647,6 +647,28 @@ static void fx_prepare(App *a) {
                 g_fx[g_fx_n - 1].x2 = x - len * .16f; g_fx[g_fx_n - 1].y2 = y + len;
             }
             break;
+        case FX_CODE: {
+            // falling columns of glowing characters, the bright one at the front of each trail
+            static const char G[] = "0123456789ABCDEF<>=+*:;#$%&";
+            const float cw = 16, chh = 17;
+            for (int i = 0, nc = (int)(W / cw) + 1; i < nc; i++) {
+                if (fx_rnd(i + 3) < .3f) continue;
+                float sp = 55 + 120 * fx_rnd(i);
+                int len = 8 + (int)(16 * fx_rnd(i + 1));
+                float period = H + len * chh, hy = fx_wrap(fx_rnd(i + 2) * period + t * sp, period);
+                int st = (int)(t * (3 + 5 * fx_rnd(i + 4)));
+                for (int k = 0; k < len; k++) {
+                    float y = hy - k * chh;
+                    if (y < -chh || y > FOOTER_Y - 12) continue;     // the button hints along the bottom stay clean
+                    uint32_t q = ((uint32_t)(i * 73 + k * 31 + 1) * 2654435761u) ^ ((uint32_t)(st + k * 7) * 40503u);
+                    float fade = 1 - (float)k / len;
+                    // fading means mixing toward the background (drawn opaque: cheaper than blending)
+                    uint32_t col = k ? mix_col(g_theme.bg, c0, (int)(192 * powf(fade, 1.4f))) : c2;
+                    fx_add(FXK_GLYPH, i * cw + cw / 2, y, (float)G[(q >> 3) % (sizeof(G) - 1)], col, 1);
+                }
+            }
+            break;
+        }
         case FX_AURORA:
             for (int b = 0; b < 3; b++) {
                 g_aur_len[b] = H * (.28f + .08f * b);
@@ -706,7 +728,7 @@ static void fx_draw(Canvas *c) {
     }
     for (int i = 0; i < g_fx_n; i++) {
         const FxPart *p = &g_fx[i];
-        float ext = p->kind == FXK_LINE ? 0 : p->r + 2;
+        float ext = p->kind == FXK_LINE ? 0 : p->kind == FXK_GLYPH ? 14 : p->r + 2;
         float ylo = p->kind == FXK_LINE ? fminf(p->y, p->y2) - 2 : p->y - ext;
         float yhi = p->kind == FXK_LINE ? fmaxf(p->y, p->y2) + 2 : p->y + ext;
         if (yhi < c->top || ylo >= c->h) continue;                 // not in this band
@@ -724,6 +746,12 @@ static void fx_draw(Canvas *c) {
                 gfx_arc(c, p->x, p->y, p->r * .68f, 1.4f, 3.5f, 0.8f, 0, g_theme.text, (int)(p->a * 0.35f));
                 break;
             case FXK_LINE: gfx_line(c, p->x, p->y, p->x2, p->y2, p->r, p->col, p->a); break;
+            case FXK_GLYPH: {
+                char str[2] = { (char)(int)p->r, 0 };
+                gfx_text(c, &font_small, (int)p->x - gfx_text_width(&font_small, str) / 2,
+                         (int)p->y - font_small.line_h / 2, str, p->col);
+                break;
+            }
             case FXK_FIREFLY:
                 gfx_soft_dot(c, p->x, p->y, p->r, p->col, (int)(p->a * 0.55f));
                 gfx_rect(c, (int)p->x - 1, (int)p->y - 1, 2, 2, 0xFFFFFF, (int)(p->a * 0.7f));
