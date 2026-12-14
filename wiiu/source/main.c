@@ -551,6 +551,56 @@ static void theme_save(const UiTheme *t) {
     fclose(f);
 }
 
+// Your background picture, from the hub's Themes page. Kept on the SD card as the hub sent it:
+// a line "BG <tag> <dim> 1280 720" and then the pixels (RGB). The tag says which picture and dim,
+// so the hub only sends it again when it changed.
+#define BG_PATH SD_DIR "/background.bin"
+static char g_bg_tag[48];
+
+static int background_use(const uint8_t *data, size_t len) {
+    const char *nl = memchr(data, '\n', len < 120 ? len : 120);
+    char tag[48];
+    int dim, w, h;
+    if (!nl || len < 3 || memcmp(data, "BG ", 3) || sscanf((const char *)data + 3, "%47s %d %d %d", tag, &dim, &w, &h) != 4) return -1;
+    size_t off = (size_t)(nl + 1 - (const char *)data);
+    if (w != UI_W || h != UI_H || len - off != (size_t)UI_W * UI_H * 3) return -1;
+    ui_set_picture(data + off, dim);
+    snprintf(g_bg_tag, sizeof(g_bg_tag), "%s", tag);
+    return 0;
+}
+
+static void background_load(void) {
+    FILE *f = fopen(BG_PATH, "rb");
+    if (!f) return;
+    size_t cap = (size_t)UI_W * UI_H * 3 + 128, len;
+    uint8_t *buf = malloc(cap);
+    if (buf) {
+        len = fread(buf, 1, cap, f);
+        background_use(buf, len);
+        free(buf);
+    }
+    fclose(f);
+}
+
+static void background_sync(void) {
+    HttpResult r;
+    char path[200], dev[100], tag[100];
+    url_encode(g_device_name, dev, sizeof(dev));
+    url_encode(g_bg_tag, tag, sizeof(tag));
+    snprintf(path, sizeof(path), "/api/background?device=%s&have=%s", dev, tag);
+    if (http_get(g_app.hub_addr, path, &r) == 0 && r.status == 200 && r.body.data) {
+        const uint8_t *d = r.body.data;
+        if (r.body.len >= 4 && !memcmp(d, "NONE", 4)) {
+            if (g_bg_tag[0]) { g_bg_tag[0] = 0; ui_set_picture(NULL, 0); remove(BG_PATH); }
+        } else if (r.body.len > 3 && !memcmp(d, "BG ", 3) && background_use(d, r.body.len) == 0) {
+            mkdirs(SD_DIR);
+            FILE *f = fopen(BG_PATH, "wb");
+            if (f) { fwrite(d, 1, r.body.len, f); fclose(f); }
+        }
+    }
+    http_result_free(&r);
+}
+
 // Themes: the hub sends every theme as one line each.
 static void open_themes(void) {
     HttpResult r;
@@ -669,6 +719,7 @@ static void refresh_hub(void) {
         g_app.hub_state = HUB_OFFLINE;
     }
     http_result_free(&r);
+    if (g_app.hub_state == HUB_ONLINE) background_sync();
 }
 
 static void scan_all(void) {
@@ -1150,6 +1201,7 @@ int main(void) {
     memset(&g_app, 0, sizeof(g_app));
     ui_theme_default(&g_theme);
     theme_load();
+    background_load();
     workers_start();
     http_tick = net_tick;
     g_app.games = g_games;

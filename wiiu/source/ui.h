@@ -28,6 +28,11 @@ int  ui_theme_parse(UiTheme *t, const char *line);
 // Make a theme the one everything is drawn with.
 void ui_theme_use(const UiTheme *t);
 
+// Your own background picture (set on the hub's Themes page): 1280x720 RGB, tinted toward the
+// theme's background colour by dim percent (0..85). NULL takes it away. The pixels are copied.
+void ui_set_picture(const uint8_t *rgb, int dim);
+int  ui_has_picture(void);
+
 typedef enum { HUB_CHECKING, HUB_ONLINE, HUB_OFFLINE, HUB_NOT_SET } HubState;
 
 typedef enum { ACT_NONE, ACT_UPLOAD, ACT_DOWNLOAD, ACT_BACKUP_ALL, ACT_FORCE_UPLOAD, ACT_UPDATE } Action;

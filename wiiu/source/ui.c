@@ -1,6 +1,7 @@
 #include "ui.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <math.h>
@@ -363,6 +364,7 @@ static void draw_footer(Canvas *c, App *a) {
             x = hint(c, x, y, "D-Pad", "Choose");
             x = hint(c, x, y, "A", "Use this theme");
             x = hint(c, x, y, "B", "Back");
+            gfx_text(c, &font_small, x + 10, y - font_small.line_h / 2, "Own picture: PC app, Themes page", C_FAINT);
             break;
         case VIEW_WHATSNEW:
             x = hint(c, x, y, "L/R", "Version");
@@ -528,12 +530,60 @@ static uint32_t backdrop_col(int y) {
     return col;
 }
 
+// ---------------------------------------------------------------- background picture
+// Kept twice: the picture as it came (RGB), and ready to copy to the screen, already tinted in
+// the theme's background colour. The ready copy is made again when the theme changes.
+static uint8_t  *g_pic_rgb;
+static uint32_t *g_pic;          // UI_W x UI_H screen pixels, or NULL
+static int       g_pic_dim;
+static uint32_t  g_pic_bg = 0xFFFFFFFF;
+
+void ui_set_picture(const uint8_t *rgb, int dim) {
+    free(g_pic_rgb); g_pic_rgb = NULL;
+    free(g_pic); g_pic = NULL;
+    g_pic_bg = 0xFFFFFFFF;
+    if (!rgb) return;
+    g_pic_rgb = malloc((size_t)UI_W * UI_H * 3);
+    g_pic = malloc((size_t)UI_W * UI_H * 4);
+    if (!g_pic_rgb || !g_pic) { free(g_pic_rgb); free(g_pic); g_pic_rgb = NULL; g_pic = NULL; return; }
+    memcpy(g_pic_rgb, rgb, (size_t)UI_W * UI_H * 3);
+    g_pic_dim = dim < 0 ? 0 : dim > 85 ? 85 : dim;
+}
+
+int ui_has_picture(void) { return g_pic != NULL; }
+
+// (Re)make the ready copy if the theme's background colour changed. Called from ui_prepare only.
+static void picture_prepare(void) {
+    if (!g_pic || g_pic_bg == C_BG) return;
+    g_pic_bg = C_BG;
+    const int k = g_pic_dim * 256 / 100, br = (C_BG >> 16) & 255, bgc = (C_BG >> 8) & 255, bb = C_BG & 255;
+    const uint8_t *s = g_pic_rgb;
+    for (int i = 0; i < UI_W * UI_H; i++, s += 3) {
+        uint32_t r = (s[0] * (256 - k) + br * k) >> 8, g = (s[1] * (256 - k) + bgc * k) >> 8, b = (s[2] * (256 - k) + bb * k) >> 8;
+        g_pic[i] = r << 24 | g << 16 | b << 8 | 0xFFu;
+    }
+}
+
 // Rows y0..y1 of the background. Where the side panel is about to cover it (skip, if
 // given), nothing is drawn: every pixel left out is time saved.
 static void backdrop_rows(Canvas *c, int y0, int y1, int skip) {
     if (y0 < c->top) y0 = c->top;
     if (y1 > c->h) y1 = c->h;
     const int sy0 = LIST_Y + 32, sy1 = LIST_BOTTOM - 32, sx0 = PANEL_X, sx1 = PANEL_X + PANEL_W;
+    if (g_pic && c->w == UI_W) {     // your picture, instead of the colour wash and pattern
+        for (int y = y0; y < y1; y++) {
+            uint32_t *row = &c->px[y * c->w];
+            const uint32_t *src = &g_pic[y * UI_W];
+            if (skip && y >= sy0 && y < sy1) {
+                memcpy(row, src, (size_t)sx0 * 4);
+                memcpy(row + sx1, src + sx1, (size_t)(c->w - sx1) * 4);
+            } else {
+                gfx_fresh_row(row, c->w);
+                memcpy(row, src, (size_t)c->w * 4);
+            }
+        }
+        return;
+    }
     for (int y = y0; y < y1; y++) {
         uint32_t col = backdrop_col(y);
         uint32_t *row = &c->px[y * c->w];
@@ -1581,6 +1631,7 @@ void ui_prepare(App *a) {
     if (a->view != M.view) { M.view = a->view; M.view_ms = a->ms; }
     g_open = ease_out(since(a, M.view_ms) / 220.0f);
     fx_prepare(a);
+    picture_prepare();
     if (!a->count) return;
     if (a->sel < a->scroll) a->scroll = a->sel;
     if (a->sel >= a->scroll + VISIBLE_ROWS) a->scroll = a->sel - VISIBLE_ROWS + 1;
