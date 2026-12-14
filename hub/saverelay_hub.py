@@ -900,7 +900,10 @@ def ago(t):
 
 
 def page(title, body, addr):
-    return theme_page(_page(title, body, addr), pc_theme())
+    t = pc_theme()
+    out = theme_page(_page(title, body, addr), t)
+    pic = pc_background_html(t)
+    return out.replace('<body><div class="wrap">', '<body>' + pic + '<div class="wrap">', 1) if pic else out
 
 
 def _page(title, body, addr):
@@ -1954,6 +1957,7 @@ def render_themes(addr, notice=""):
     mine = "".join(sections["mine"]) or ('<div class="empty" style="grid-column:1/-1">Themes you make or paste in show up here, '
                                          'and on your Wii U and Thor too.</div>')
     body = (f"<style>{THEMES_CSS}</style>{hero}{note}"
+            f'{render_backgrounds()}'
             f'<h2 class="th-sec" id="mine">My themes</h2><p class="th-sub">Made by you, or pasted in from a code.</p><div class="th-grid">{mine}</div>'
             f'<h2 class="th-sec">Community gallery</h2><p class="th-sub">Shared by SaveRelay players.</p><div class="th-grid">{gal}</div>'
             f'<h2 class="th-sec">Built in</h2><p class="th-sub">Comes with SaveRelay.</p><div class="th-grid">{"".join(sections["builtin"])}</div>'
@@ -2099,6 +2103,223 @@ $('#submit').onclick=()=>{const c=code();window.open(SUBMIT+'&title='+encodeURIC
 for(const f of document.querySelectorAll('form.mk-send'))f.onsubmit=()=>{f.querySelector('input[name=code]').value=code()};
 paint();
 """
+
+
+# ============================================================ background pictures
+# Your own picture behind SaveRelay, under the theme's animated background. Pictures live on the
+# hub (saverelay_data/backgrounds/<id>.<ext>); each device picks one, and how much it's dimmed
+# (CONFIG["backgrounds"][device] = {"pic": id, "dim": 0..85}). The PC app shows the file itself.
+# The Wii U can't open JPEG or PNG, so the hub page's own browser also makes a 1280x720 copy of
+# each picture as plain RGB (<id>.wiiu), which the Wii U downloads once and keeps on its SD card.
+# The Thor picks pictures from its own gallery instead.
+
+BG_TYPES = {b"\x89PNG": "png", b"\xff\xd8\xff": "jpg", b"GIF8": "gif", b"RIFF": "webp"}
+BG_MIME = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
+BG_MAX = 25 * 1024 * 1024
+BG_WIIU_W, BG_WIIU_H = 1280, 720
+BG_ID_RE = re.compile(r"^[0-9a-f]{12}$")
+BG_DIM_DEFAULT = 40
+
+
+def bg_dir():
+    return os.path.join(DATA_DIR, "backgrounds")
+
+
+def bg_type(data):
+    for magic, ext in BG_TYPES.items():
+        if data.startswith(magic) and (ext != "webp" or data[8:12] == b"WEBP"):
+            return ext
+    return None
+
+
+def bg_pictures():
+    """Every picture on the hub, newest first: [(id, ext, has_wiiu_copy)]."""
+    try:
+        names = os.listdir(bg_dir())
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        pid, _, ext = n.partition(".")
+        if BG_ID_RE.match(pid) and ext in BG_MIME:
+            out.append((os.path.getmtime(os.path.join(bg_dir(), n)), pid, ext, (pid + ".wiiu") in names))
+    return [(pid, ext, w) for _, pid, ext, w in sorted(out, reverse=True)]
+
+
+def bg_file(pid):
+    for p, ext, _ in bg_pictures():
+        if p == pid:
+            return os.path.join(bg_dir(), f"{pid}.{ext}"), ext
+    return None, None
+
+
+def bg_add(data):
+    """Keep a picture someone uploaded. Returns its id."""
+    ext = bg_type(data or b"")
+    if not ext:
+        raise ValueError("that isn't a picture SaveRelay can use (PNG, JPEG, GIF or WebP)")
+    pid = hashlib.sha1(data).hexdigest()[:12]
+    os.makedirs(bg_dir(), exist_ok=True)
+    path = os.path.join(bg_dir(), f"{pid}.{ext}")
+    if not os.path.exists(path):
+        with open(path + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(path + ".tmp", path)
+    return pid
+
+
+def bg_add_wiiu(pid, rgb):
+    """The Wii U copy of a picture: exactly 1280x720 pixels of RGB, made by the hub page."""
+    if not bg_file(pid)[0] or len(rgb or b"") != BG_WIIU_W * BG_WIIU_H * 3:
+        raise ValueError("bad Wii U picture")
+    path = os.path.join(bg_dir(), pid + ".wiiu")
+    with open(path + ".tmp", "wb") as f:
+        f.write(rgb)
+    os.replace(path + ".tmp", path)
+
+
+def bg_delete(pid):
+    with lock:
+        for n in (f"{pid}.{e}" for e in list(BG_MIME) + ["wiiu"]):
+            try:
+                os.remove(os.path.join(bg_dir(), n))
+            except OSError:
+                pass
+        chosen = CONFIG.get("backgrounds") or {}
+        for dev in [d for d, v in chosen.items() if v.get("pic") == pid]:
+            chosen.pop(dev)
+        save_config()
+
+
+def bg_choice(dev):
+    """(picture id or None, dim) for a device ("pc" is the PC app)."""
+    c = (CONFIG.get("backgrounds") or {}).get(dev) or {}
+    pid = c.get("pic")
+    dim = c.get("dim", BG_DIM_DEFAULT)
+    dim = max(0, min(85, int(dim))) if isinstance(dim, (int, float)) else BG_DIM_DEFAULT
+    return (pid if pid and bg_file(pid)[0] else None), dim
+
+
+def bg_set(dev, pid=None, dim=None):
+    with lock:
+        chosen = CONFIG.setdefault("backgrounds", {})
+        old_pid, old_dim = bg_choice(dev)
+        pid = old_pid if pid is None else (pid or None)
+        dim = old_dim if dim is None else max(0, min(85, int(dim)))
+        if pid:
+            chosen[dev] = {"pic": pid, "dim": dim}
+        else:
+            chosen.pop(dev, None)
+        save_config()
+
+
+def bg_wiiu_reply(dev, have=""):
+    """What a Wii U gets from /api/background: NONE, SAME, or a header line and the pixels."""
+    pid, dim = bg_choice(dev)
+    path = os.path.join(bg_dir(), f"{pid}.wiiu") if pid else None
+    if not path or not os.path.exists(path):
+        return b"NONE\n"
+    tag = f"{pid}-{dim}"
+    if have == tag:
+        return b"SAME\n"
+    with open(path, "rb") as f:
+        return f"BG {tag} {dim} {BG_WIIU_W} {BG_WIIU_H}\n".encode() + f.read()
+
+
+def bg_targets():
+    """Who can have a picture from this page: the PC app, then each Wii U (newest first)."""
+    out = [("pc", "This PC")]
+    for name, info in sorted(load_devices().items(), key=lambda kv: -kv[1].get("seen", 0)):
+        if "wiiu" in info.get("platforms", []) and name != PC_CEMU:
+            out.append((name, info.get("label") or name))
+    return out
+
+
+def pc_background_html(t):
+    """The PC app's picture, behind everything on every hub page (tinted in the theme's background colour)."""
+    pid, dim = bg_choice("pc")
+    if not pid:
+        return ""
+    return (f'<!--noswap--><div style="position:fixed;inset:0;z-index:0;pointer-events:none;'
+            f'background:url(/backgrounds/{pid}) center/cover no-repeat"></div>'
+            f'<div style="position:fixed;inset:0;z-index:0;pointer-events:none;background:{t["bg"]};opacity:{dim / 100:.2f}"></div>'
+            f'<style>.wrap{{position:relative;z-index:1}}</style><!--/noswap-->')
+
+
+BG_CSS = """
+.bg-devs{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin-bottom:16px}
+.bg-dev{background:var(--s1);border:1px solid var(--b);border-radius:18px;padding:12px;display:flex;gap:14px;align-items:center}
+.bg-thumb{width:128px;height:72px;border-radius:10px;background:var(--s2) center/cover no-repeat;flex:none;border:1px solid var(--b);
+  display:flex;align-items:center;justify-content:center;color:var(--m);font-size:12px}
+.bg-dev form{margin:0}.bg-dev label{display:flex;align-items:center;gap:8px;color:var(--m);font-size:13px;margin:6px 0}
+.bg-dev input[type=range]{width:120px;accent-color:#5b8cff}
+.bg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
+.bg-card{background:var(--s1);border:1px solid var(--b);border-radius:18px;padding:12px;display:flex;flex-direction:column;gap:10px;
+  animation:rise .45s var(--ease) both}
+.bg-card .bg-thumb{width:100%;height:auto;aspect-ratio:16/9}
+.bg-add{border:2px dashed var(--b);border-radius:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:8px;min-height:180px;cursor:pointer;color:var(--m);text-align:center;padding:12px}
+.bg-add:hover{border-color:#5b8cff;color:var(--t)}
+"""
+
+# Adding a picture: send the file, then make the Wii U copy in this browser and send that too.
+# Pictures whose Wii U copy is missing (data-need) get one when the page opens.
+BG_JS = """(()=>{const W=1280,H=720,st=document.getElementById('bg-status');
+async function wiiu(id,src){const im=await createImageBitmap(src instanceof Blob?src:await (await fetch('/backgrounds/'+id)).blob());
+ const c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d');
+ const s=Math.max(W/im.width,H/im.height),w=im.width*s,h=im.height*s;g.drawImage(im,(W-w)/2,(H-h)/2,w,h);
+ const d=g.getImageData(0,0,W,H).data,rgb=new Uint8Array(W*H*3);for(let i=0,j=0;i<d.length;i+=4){rgb[j++]=d[i];rgb[j++]=d[i+1];rgb[j++]=d[i+2]}
+ const r=await fetch('/api/backgrounds/'+id+'/wiiu',{method:'POST',body:rgb});if(!r.ok)throw new Error(await r.text())}
+const f=document.getElementById('bg-file');if(f)f.onchange=async()=>{const file=f.files[0];if(!file)return;
+ try{st.textContent='Adding '+file.name+'...';const r=await fetch('/api/backgrounds',{method:'POST',body:file});
+  const t=(await r.text()).trim();if(!t.startsWith('OK '))throw new Error(t.replace(/^ERR /,''));
+  st.textContent='Making the Wii U copy...';await wiiu(t.slice(3),file);
+  try{sessionStorage.setItem('sr_th_y',scrollY)}catch(e){}location.href='/themes?notice='+encodeURIComponent('Added your picture. Pick where to use it below.')}
+ catch(e){st.textContent='Could not add that picture: '+e.message}};
+for(const el of document.querySelectorAll('[data-need]'))wiiu(el.dataset.need).catch(()=>{});
+for(const r of document.querySelectorAll('.bg-dim')){const o=r.parentElement.querySelector('output');r.oninput=()=>o.textContent=r.value+'%';
+ r.onchange=()=>{try{sessionStorage.setItem('sr_th_y',scrollY)}catch(e){}r.form.submit()}}})()"""
+
+
+def render_backgrounds():
+    pics = bg_pictures()
+    targets = bg_targets()
+    devs = []
+    for dev, label in targets:
+        pid, dim = bg_choice(dev)
+        thumb = (f'<div class="bg-thumb" style="background-image:url(/backgrounds/{pid})"></div>' if pid
+                 else '<div class="bg-thumb">No picture</div>')
+        ctl = ""
+        if pid:
+            ctl = (f'<form method="post" action="/themes/background"><input type="hidden" name="device" value="{html.escape(dev)}">'
+                   f'<label>Dim <input class="bg-dim" type="range" name="dim" min="0" max="85" step="5" value="{dim}"><output>{dim}%</output></label></form>'
+                   f'<form method="post" action="/themes/background"><input type="hidden" name="device" value="{html.escape(dev)}">'
+                   f'<input type="hidden" name="pic" value="none"><button class="btn" style="cursor:pointer">Remove</button></form>')
+        devs.append(f'<div class="bg-dev">{thumb}<div><div class="th-name">{html.escape(label)}</div>'
+                    f'<div class="th-by">{"Wii U" if dev != "pc" else "The PC app"}</div>{ctl}</div></div>')
+    cards = []
+    for pid, ext, has_wiiu in pics:
+        acts = ""
+        for dev, label in targets:
+            on = bg_choice(dev)[0] == pid
+            name = "this PC" if dev == "pc" else (label if len(targets) > 2 else "Wii U")
+            acts += (f'<form method="post" action="/themes/background"><input type="hidden" name="device" value="{html.escape(dev)}">'
+                     f'<input type="hidden" name="pic" value="{pid}"><button class="btn{"" if on else " p"}" style="cursor:pointer">'
+                     f'{"On " + html.escape(name) if on else "Use on " + html.escape(name)}</button></form>')
+        acts += (f'<form method="post" action="/themes/background-delete" onsubmit="return confirm(\'Delete this picture?\')">'
+                 f'<input type="hidden" name="pic" value="{pid}"><button class="btn" style="cursor:pointer">Delete</button></form>')
+        need = "" if has_wiiu else f' data-need="{pid}"'
+        cards.append(f'<div class="bg-card"{need}><div class="bg-thumb" style="background-image:url(/backgrounds/{pid})"></div>'
+                     f'<div class="th-acts">{acts}</div></div>')
+    cards.append('<label class="bg-add"><span style="font-size:34px;line-height:1">+</span><b>Add a picture</b>'
+                 '<span style="font-size:13px">PNG, JPEG, GIF or WebP. A wide one (16:9) looks best.</span>'
+                 '<input id="bg-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden></label>')
+    return (f"<style>{BG_CSS}</style>"
+            '<h2 class="th-sec" id="pictures">Background picture</h2><p class="th-sub">Put your own picture behind SaveRelay. '
+            "Your theme's colours and animated background stay on top, and Dim keeps the text easy to read. "
+            "The Thor picks its picture from its own gallery, on its Themes screen.</p>"
+            f'<div class="bg-devs">{"".join(devs)}</div><div class="th-sub" id="bg-status"></div>'
+            f'<div class="bg-grid">{"".join(cards)}</div><script>{BG_JS}</script>')
 
 
 def render_theme_maker(addr, start=None):
@@ -2347,6 +2568,12 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 start = None
             return self.send(200, render_theme_maker(self.addr, start), "text/html; charset=utf-8")
+        if p[0] == "backgrounds" and len(p) == 2:
+            path, ext = bg_file(p[1]) if BG_ID_RE.match(p[1]) else (None, None)
+            if not path:
+                return self.err(404, "no such picture")
+            with open(path, "rb") as f:
+                return self.send(200, f.read(), BG_MIME[ext], {"Cache-Control": "max-age=31536000, immutable"})
         if p[0] == "game" and len(p) == 3 and self.ids_ok(p[1], p[2]):
             return self.send(200, render_game(p[1], p[2], self.addr), "text/html; charset=utf-8")
         if p[0] == "x360" and len(p) == 3 and self.ids_ok("x360", p[1]) and p[2].isdigit():
@@ -2388,6 +2615,10 @@ class Handler(BaseHTTPRequestHandler):
             log_event(qv("kind") if qv("kind") in ("download", "error", "info") else "info", qv("text")[:200],
                       qv("device")[:40], plat, game, gname)
             return self.send(200, "OK\n")
+
+        # this device's background picture (Wii U):  /api/background?device=..&have=<tag>  (see bg_wiiu_reply)
+        if p == ["background"]:
+            return self.send(200, bg_wiiu_reply(qv("device"), str(q.get("have", [""])[0])[:40]), "application/octet-stream")
 
         # every theme a console can pick (see themes_text)
         if p == ["themes"]:
@@ -2755,6 +2986,45 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 log_event("error", f"Hub update failed: {e}")
                 return self.err(500, f"update failed: {e}")
+        if p == ["api", "backgrounds"]:
+            try:
+                pid = bg_add(self.read_body(BG_MAX))
+            except ValueError as e:
+                return self.err(400, str(e))
+            log_event("info", "Added a background picture")
+            return self.send(200, f"OK {pid}\n")
+        if len(p) == 4 and p[:2] == ["api", "backgrounds"] and BG_ID_RE.match(p[2]) and p[3] == "wiiu":
+            try:
+                bg_add_wiiu(p[2], self.read_body(BG_WIIU_W * BG_WIIU_H * 3))
+            except ValueError as e:
+                return self.err(400, str(e))
+            return self.send(200, "OK\n")
+        if p in (["themes", "background"], ["themes", "background-delete"]):
+            form = parse_qs((self.read_body(4096) or b"").decode("utf-8", "ignore"))
+            f = lambda k: form.get(k, [""])[0]
+            notice = ""
+            if p[1] == "background-delete":
+                if BG_ID_RE.match(f("pic")):
+                    bg_delete(f("pic"))
+                    notice = "Picture deleted."
+            else:
+                dev = "pc" if f("device") == "pc" else device_id(f("device"))
+                if dev and dev in dict(bg_targets()):
+                    pic = f("pic")
+                    if pic == "none":
+                        bg_set(dev, pid="")
+                        notice = f"{dict(bg_targets())[dev]} has no background picture now."
+                    elif BG_ID_RE.match(pic) and bg_file(pic)[0]:
+                        bg_set(dev, pid=pic)
+                        notice = ("The PC app now has your picture." if dev == "pc" else
+                                  f"{dict(bg_targets())[dev]} gets your picture the next time SaveRelay opens there.")
+                    elif f("dim").isdigit():
+                        bg_set(dev, dim=int(f("dim")))
+            self.send_response(303)
+            self.send_header("Location", "/themes?notice=" + quote(notice) + "#pictures")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if p in (["themes", "use"], ["themes", "save"], ["themes", "delete"]):
             form = parse_qs((self.read_body(8192) or b"").decode("utf-8", "ignore"))
             code = form.get("code", [""])[0]
