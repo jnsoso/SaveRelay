@@ -25,8 +25,9 @@ import socket
 import tarfile
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 HUB_VERSION = "1.0.0-beta.1"
 API_VERSION = 1
@@ -687,6 +688,119 @@ def list_platform(platform):
     return out
 
 
+# ============================================================ game covers
+# Box art for games that have no icon of their own (saves from the Thor, Cemu or a folder),
+# looked up by name in the libretro-thumbnails collection, the same art RetroArch shows. The
+# hub fetches each cover once and keeps it next to the game (cover.png); nothing is bundled.
+
+COVER_SYSTEMS = {"wiiu": "Nintendo - Wii U", "x360": "Microsoft - Xbox 360", "gc": "Nintendo - GameCube",
+                 "wii": "Nintendo - Wii", "3ds": "Nintendo - Nintendo 3DS", "ps3": "Sony - PlayStation 3"}
+COVER_SERVER = "https://thumbnails.libretro.com"
+COVER_REGIONS = ["USA", "World", "Europe", "Australia", "Japan"]
+COVER_RETRY = 7 * 86400     # a game with no cover is looked up again after a week
+_COVER_LISTS = {}           # system -> (time, [file names])
+
+
+def cover_path(platform, game):
+    return os.path.join(game_dir(platform, game), "cover.png")
+
+
+def cover_key(name):
+    """'Legend of Zelda, The - The Wind Waker HD (USA)' and 'The Legend of Zelda: The Wind Waker HD'
+    both become 'thelegendofzeldathewindwakerhd'."""
+    n = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", name or "").replace("™", "").replace("®", "")
+    n = re.sub(r"^(.*?), (The|A|An)\b", r"\2 \1", n.strip())
+    n = n.lower().replace("&", " and ").replace("_", " ")
+    n = re.sub(r"\band\b", "", n)
+    return re.sub(r"[^a-z0-9]", "", n)
+
+
+def cover_pick(name, files):
+    """The best file for a game name, or None: same title, the most likely region first."""
+    want = cover_key(name)
+    if not want:
+        return None
+    hits = [f for f in files if cover_key(f.rsplit(".", 1)[0]) == want]
+
+    def rank(f):
+        tags = " ".join(re.findall(r"\(([^)]*)\)", f))
+        reg = next((i for i, r in enumerate(COVER_REGIONS) if r in tags), len(COVER_REGIONS))
+        return (reg, "Rev" in tags or "Beta" in tags or "Demo" in tags, len(f))
+    return min(hits, key=rank) if hits else None
+
+
+def cover_list(system):
+    """Every box-art file name libretro has for a system (cached for a week)."""
+    t, files = _COVER_LISTS.get(system, (0, None))
+    if files is not None and time.time() - t < COVER_RETRY:
+        return files
+    url = f"{COVER_SERVER}/{quote(system)}/Named_Boxarts/"
+    req = urllib.request.Request(url, headers={"User-Agent": f"SaveRelayHub/{HUB_VERSION}"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        page = r.read().decode("utf-8", "ignore")
+    files = sorted({unquote(h) for h in re.findall(r'href="([^"?/][^"]*?\.png)"', page)})
+    _COVER_LISTS[system] = (time.time(), files)
+    return files
+
+
+def fetch_cover(platform, game, name):
+    """Find and keep a cover for one game. True if it got one."""
+    system = COVER_SYSTEMS.get(platform)
+    if not system or not name or name == game:
+        return False
+    f = cover_pick(name, cover_list(system))
+    if not f:
+        return False
+    req = urllib.request.Request(f"{COVER_SERVER}/{quote(system)}/Named_Boxarts/{quote(f)}",
+                                 headers={"User-Agent": f"SaveRelayHub/{HUB_VERSION}"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        data = r.read(8 * 1024 * 1024)
+    if not data.startswith(b"\x89PNG"):
+        return False
+    path = cover_path(platform, game)
+    with open(path + ".tmp", "wb") as out:
+        out.write(data)
+    os.replace(path + ".tmp", path)
+    return True
+
+
+def covers_pass():
+    """Look for covers for games that have neither an icon nor a cover yet."""
+    if CONFIG.get("covers") is False:
+        return
+    tried = CONFIG.setdefault("cover_tried", {})
+    for platform in COVER_SYSTEMS:
+        for game, meta in list_platform(platform):
+            key = f"{platform}/{game}"
+            if (os.path.exists(icon_path(platform, game)) or os.path.exists(cover_path(platform, game))
+                    or time.time() - tried.get(key, 0) < COVER_RETRY):
+                continue
+            try:
+                fetch_cover(platform, game, meta.get("name"))
+            except Exception as e:      # offline, or libretro is down: try again next week
+                print(f"  [covers] {key}: {e}")
+            tried[key] = int(time.time())
+            save_config()
+
+
+def covers_loop():
+    time.sleep(20)
+    while True:
+        try:
+            covers_pass()
+        except Exception as e:
+            print(f"  [covers] {e}")
+        time.sleep(30 * 60)
+
+
+def game_art(platform, game):
+    """The game's own icon if it has one, else its cover (or None)."""
+    for p in (icon_path(platform, game), cover_path(platform, game)):
+        if os.path.exists(p):
+            return p
+    return None
+
+
 def mark_synced(meta, device, version):
     """Remember which version a device has, so we can tell when two devices both changed a save."""
     if device and device not in ("unknown", "shared"):
@@ -878,7 +992,7 @@ def initials(name):
 
 
 def tile_html(platform, game, name, size=48, radius=12, font=16):
-    if os.path.exists(icon_path(platform, game)):
+    if game_art(platform, game):
         return (f'<img class="tile" src="/api/icon/{quote(platform)}/{quote(game)}" alt="" '
                 f'style="width:{size}px;height:{size}px;border-radius:{radius}px;object-fit:cover">')
     return (f'<div class="tile" style="width:{size}px;height:{size}px;border-radius:{radius}px;font-size:{font}px;'
@@ -2698,8 +2812,8 @@ class Handler(BaseHTTPRequestHandler):
 
         # the game's real icon (from the save itself), PNG
         if len(p) == 3 and p[0] == "icon" and self.ids_ok(p[1], p[2]):
-            ip = icon_path(p[1], p[2])
-            if not os.path.exists(ip):
+            ip = game_art(p[1], p[2])      # its own icon, else its cover
+            if not ip:
                 return self.err(404, "no icon")
             with open(ip, "rb") as f:
                 return self.send(200, f.read(), "image/png", {"Cache-Control": "max-age=3600"})
@@ -3197,6 +3311,7 @@ def start_server(port=DEFAULT_PORT, data=None):
     srv.public_ip = lan_ip()
     threading.Thread(target=discovery_loop, args=(port,), daemon=True).start()
     threading.Thread(target=update_loop, daemon=True).start()
+    threading.Thread(target=covers_loop, daemon=True).start()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
