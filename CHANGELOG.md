@@ -15,6 +15,15 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
   from its own gallery, on its Themes screen. Your theme's colours and animated background stay on
   top, and a Dim slider tints the picture in the theme's background colour so text stays easy to
   read. The Wii U downloads its picture once and keeps it on the SD card.
+- **Game covers.** Games without an icon of their own (saves from the Thor, Cemu or a folder)
+  now show their box art on the hub page and the Thor, found by name in libretro's thumbnail
+  collection (the same art RetroArch uses). Wii U, GameCube, Wii, 3DS and PS3 have lots; Xbox 360
+  only a few so far.
+
+### Improved
+- **Thor uploads new progress by itself.** Played straight from the emulator instead of with
+  Play? When you come back to SaveRelay, saves you changed go up to the hub on their own (Settings,
+  "Upload my progress automatically"). Saves that changed in two places still wait for you.
 
 ### Fixed
 - **Desktop icons stay put when the PC app updates.** The update is downloaded to
