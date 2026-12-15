@@ -465,6 +465,42 @@ class HubTest(unittest.TestCase):
         self.assertEqual(self.get("/api/background?device=my-wiiu"), b"NONE\n")
         self.assertNotIn(f"/backgrounds/{pid}", self.get("/").decode())
 
+    def test_covers(self):
+        files = ["Legend of Zelda, The - The Wind Waker HD (Europe) (En,Fr,De).png",
+                 "Legend of Zelda, The - The Wind Waker HD (USA, Asia) (En,Fr,Es).png",
+                 "Captain Toad_ Treasure Tracker (USA).png", "Mario Kart 8 (USA) (Rev 2).png", "Mario Kart 8 (USA).png"]
+        self.assertEqual(hub.cover_pick("The Legend of Zelda: The Wind Waker HD", files), files[1])
+        self.assertEqual(hub.cover_pick("Captain Toad: Treasure Tracker", files), files[2])
+        self.assertEqual(hub.cover_pick("Mario Kart 8", files), files[4])
+        self.assertIsNone(hub.cover_pick("Splatoon", files))
+        # a pretend libretro server: a game uploaded without an icon gets its cover
+        png = b"\x89PNG\r\n\x1a\nCOVER"
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class Fake(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                body = (png if self.path.endswith(".png") else
+                        b'<a href="../">..</a><a href="Splatoon%20%28USA%29.png">x</a>')
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        old = hub.COVER_SERVER
+        hub.COVER_SERVER = f"http://127.0.0.1:{srv.server_port}"
+        hub._COVER_LISTS.clear()
+        try:
+            self.upload("wiiu", "0005000010176900", [("user/a.dat", b"x")], name="Splatoon", device="thor")
+            hub.covers_pass()
+            self.assertEqual(self.get("/api/icon/wiiu/0005000010176900"), png)
+        finally:
+            hub.COVER_SERVER = old
+            srv.shutdown()
+
     def test_whats_new(self):
         text = "# Changelog\n\n## 1.2.0 - Big one\n\n### New\n- **Thing.** It does\n  stuff.\n### Fixed\n- **Bug.** Gone.\n\n## 1.1.0\n- Plain line\n"
         v = hub.parse_changelog(text)
