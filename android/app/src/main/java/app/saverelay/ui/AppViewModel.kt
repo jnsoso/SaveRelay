@@ -256,7 +256,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             loading = false
             loadVersions()
             if (playSession != null) finishPlaySession()
-            else if (settings.autoInstall) autoInstall()
+            else if (!(settings.autoInstall && autoInstall())) autoUpload()
         }
     }
 
@@ -597,15 +597,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Saves sent to this device get installed by themselves - unless you've played since. */
-    private fun autoInstall() {
+    /**
+     * Saves you changed on this device (played from the home screen or the emulator itself, not
+     * with Play) go up to the hub by themselves when you come back to SaveRelay. Only games that
+     * are already on the hub: saves that changed in two places are left for you to choose.
+     */
+    private fun autoUpload() {
+        if (!settings.uploadAfterPlaying || hubState != HubState.ONLINE) return
+        val todo = rows.filter { it.state == SyncState.LOCAL_NEWER && it.connector != null }
+        if (todo.isEmpty()) return
+        viewModelScope.launch {
+            var done = 0
+            for (r in todo) {
+                val c = r.connector ?: continue
+                busy = "Saving ${r.name} to the hub..."
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching { HubClient(settings.hub).upload(r.platform, r.hubId, r.name, settings.device, c.pack(r.gameId)) }.isSuccess
+                }
+                if (ok) done++
+            }
+            busy = null
+            if (done > 0) {
+                toast = if (done == 1) "New progress in ${todo.first().name} saved to the hub" else "New progress in $done games saved to the hub"
+                refresh()
+            } else toast = "Couldn't upload your new progress - tap Upload to try again"
+        }
+    }
+
+    /** Saves sent to this device get installed by themselves - unless you've played since.
+     *  Returns true if it found saves to install (and is installing them). */
+    private fun autoInstall(): Boolean {
         val todo = rows.filter { r ->
             val hub = r.hub
             val local = r.local
             hub != null && hub.forMe && r.connector != null &&
                 (local == null || r.state == SyncState.SENT_TO_YOU && hub.time >= local.lastModified - 60)
         }
-        if (todo.isEmpty()) return
+        if (todo.isEmpty()) return false
         viewModelScope.launch {
             var done = 0
             for (r in todo) {
@@ -626,6 +654,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 refresh()
             }
         }
+        return true
     }
 
     /** Controller buttons (used for the Thor's top screen and any gamepad). Returns true if handled. */

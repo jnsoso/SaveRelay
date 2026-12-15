@@ -427,8 +427,8 @@ internal fun SettingsScreen(vm: AppViewModel) {
                 auto = it; vm.settings.autoInstall = it
             }
             var upAfter by remember { mutableStateOf(vm.settings.uploadAfterPlaying) }
-            ToggleRow("Upload my progress after playing",
-                "When you start a game with Play, SaveRelay uploads your save when you come back.", upAfter) {
+            ToggleRow("Upload my progress automatically",
+                "When you come back to SaveRelay after playing (with Play, or straight from the emulator), saves you changed here go up to the hub. Saves that changed in two places are left for you to choose.", upAfter) {
                 upAfter = it; vm.settings.uploadAfterPlaying = it
             }
             var notify by remember { mutableStateOf(vm.settings.notifyNewSaves) }
