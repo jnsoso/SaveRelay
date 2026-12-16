@@ -7,6 +7,17 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.20 - Welcome tour
+
+### New
+- **Welcome tour.** The first time you open the PC app, a short tour walks you through everything:
+  pick a theme (the whole tour changes to it live), choose what you play on, and connect each
+  device with simple step-by-step cards that light up the moment it connects. Then it waits for
+  your first save and celebrates when it lands. Works with mouse, keyboard or a controller, and can
+  be skipped. Replay it any time from "Welcome tour" at the bottom of the hub page.
+- **Easy app downloads.** Open `your-hub-address/get/android` in your phone's or Thor's browser to
+  download the Android app straight from the newest release (also `/get/wiiu` and `/get/x360`).
+
 ## 1.0.0-beta.19 - Your own pictures
 
 ### New
