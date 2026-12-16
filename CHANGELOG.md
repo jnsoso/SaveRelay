@@ -7,6 +7,14 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.21 - Tidy updates
+
+### Fixed
+- **No more SaveRelay.exe.old after updating.** The old version is now parked in a hidden folder
+  out of sight while it closes, and cleaned up automatically a few seconds later, so nothing
+  extra shows up next to SaveRelay.exe (often on your Desktop). Takes effect from the update
+  after this one, because the update is always done by the version you already have.
+
 ## 1.0.0-beta.20 - Welcome tour
 
 ### New
