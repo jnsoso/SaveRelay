@@ -530,8 +530,19 @@ def self_update():
         try:
             os.replace(me, old_path)         # Windows lets a running .exe be moved (same drive)
         except OSError:
-            os.replace(me, me + ".old")      # another drive: next to it, as before
-            hide_file(me + ".old")
+            try:                             # the saves folder is next to the app, so same drive
+                alt = os.path.join(DATA_DIR, ".update")
+                os.makedirs(alt, exist_ok=True)
+                hide_file(alt)
+                old_path = os.path.join(alt, "SaveRelay.old.exe")
+                try:
+                    os.remove(old_path)
+                except OSError:
+                    pass
+                os.replace(me, old_path)
+            except OSError:
+                os.replace(me, me + ".old")  # last resort: next to it, hidden, removed on next start
+                hide_file(me + ".old")
         try:
             os.replace(new_path, target)
         except OSError:

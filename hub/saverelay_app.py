@@ -155,11 +155,25 @@ def main():
     olds = [sys.executable + ".old", os.path.join(here(), "SaveRelay-PC.exe.old")]
     if os.environ.get("LOCALAPPDATA"):
         olds.append(os.path.join(os.environ["LOCALAPPDATA"], "SaveRelay", "update", "SaveRelay.old.exe"))
-    for old in olds:
-        try:
-            os.remove(old)
-        except OSError:
-            pass
+    olds.append(os.path.join(data_dir(), ".update", "SaveRelay.old.exe"))
+
+    def tidy():
+        # Right after an update the old version is still closing for a few seconds and its
+        # file can't be deleted yet, so keep trying for a minute.
+        for _ in range(30):
+            left = []
+            for old in olds:
+                try:
+                    os.remove(old)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    left.append(old)
+            if not left:
+                return
+            olds[:] = left
+            time.sleep(2)
+    threading.Thread(target=tidy, daemon=True).start()
     # "Start with Windows" points at the .exe by name: keep it pointing at this one.
     try:
         if getattr(sys, "frozen", False) and autostart_enabled():
