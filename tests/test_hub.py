@@ -151,6 +151,15 @@ class HubTest(unittest.TestCase):
         return [l.split("|") for l in self.get(path).decode().splitlines() if l]
 
     # ---------------------------------------------------------- tests
+    def test_welcome_tour(self):
+        page = self.get("/welcome").decode()
+        self.assertIn("Welcome to", page)
+        self.assertIn("srFx", page)
+        status = json.loads(self.get("/welcome/status"))
+        self.assertIn("devices", status)
+        self.assertEqual(self.post("/welcome/done", b""), "OK\n")
+        self.assertEqual(hub.CONFIG.get("welcomed"), 1)
+
     def test_ping(self):
         self.assertTrue(self.get("/api/ping").startswith(b"SAVERELAY"))
 
