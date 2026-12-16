@@ -1028,7 +1028,7 @@ def _page(title, body, addr):
 <header><div class="logo">{LOGO_SVG}</div><h1>SaveRelay <span class="sub">Hub</span></h1>
 <nav style="display:flex;gap:6px;margin-left:18px"><a class="tab" href="/">Saves</a><a class="tab" href="/stats">Play time</a><a class="tab" href="/activity">Activity</a><a class="tab" href="/themes">Themes</a><a class="tab" href="/whats-new">What's new</a></nav>
 <div class="pill"><span class="dot"></span>Running at {html.escape(addr)}</div></header>
-{body}<p class="meta" style="margin-top:40px;text-align:center">SaveRelay Hub {HUB_VERSION} &middot; <a href="https://github.com/{UPDATE_REPO}/issues/new?template=bug_report.yml&amp;device=PC%20app&amp;version={HUB_VERSION}" target="_blank" rel="noopener" style="text-decoration:underline">Report a problem</a></p></div></body></html>"""
+{body}<p class="meta" style="margin-top:40px;text-align:center">SaveRelay Hub {HUB_VERSION} &middot; <a href="https://github.com/{UPDATE_REPO}/issues/new?template=bug_report.yml&amp;device=PC%20app&amp;version={HUB_VERSION}" target="_blank" rel="noopener" style="text-decoration:underline">Report a problem</a> &middot; <a href="/welcome" style="text-decoration:underline">Welcome tour</a></p></div></body></html>"""
 
 
 # ------------------------------------------------------------ what's new (from CHANGELOG.md)
@@ -2625,6 +2625,414 @@ def render_activity(addr):
 
 # ============================================================ HTTP
 
+# ------------------------------------------------------------ welcome tour (first start of the PC app)
+
+GET_FILES = {"wiiu": "saverelay.wuhb", "x360": "SaveRelay-Xbox360-Aurora.zip",
+             "android": "SaveRelay-Android.apk", "plugin": "SaveRelayAutoBackup.wps"}
+
+
+def welcome_status():
+    games = sorted(all_games(), key=lambda g: -g["latest"]["time"])
+    g = games[0] if games else None
+    latest = None
+    if g:
+        latest = {"name": g["name"], "platform": g["platform"], "game": g["game"],
+                  "pname": PLATFORMS.get(g["platform"], (g["platform"], ""))[0],
+                  "device": device_label(g["latest"]["device"]), "art": bool(game_art(g["platform"], g["game"]))}
+    devs = [{"id": n, "label": i.get("label", n), "platforms": i.get("platforms", []), "seen": i.get("seen", 0)}
+            for n, i in load_devices().items()]
+    return {"devices": devs, "games": len(games), "latest": latest, "cemu": bool(pc_cemu_saves_dir())}
+
+
+WELCOME_CSS = r"""
+:root{--bg:#07080a;--s1:#101216;--s2:#181b21;--b:#22262e;--t:#f2f4f8;--m:#8a919e;--f:#525865;--a:#5b8cff;--g:#34d399;
+  --r:16px;--ease:cubic-bezier(.2,.8,.2,1)}
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{color:var(--t);background:var(--bg);font:16px/1.5 "Segoe UI Variable","Segoe UI",Inter,system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;overflow:hidden;transition:background-color .6s,color .4s;user-select:none}
+a{color:inherit}button{font:inherit;color:inherit}
+#glow{position:fixed;inset:-25%;pointer-events:none;transition:opacity .6s;
+  background:radial-gradient(800px 520px at 22% 12%,color-mix(in srgb,var(--a) 24%,transparent),transparent 62%),
+             radial-gradient(700px 520px at 88% 92%,color-mix(in srgb,var(--g) 16%,transparent),transparent 62%);
+  animation:drift 22s ease-in-out infinite alternate}
+@keyframes drift{to{transform:translate(4%,-3%) scale(1.06)}}
+#fx,#cf{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none}#cf{z-index:50}
+.top{position:fixed;top:0;left:0;right:0;height:72px;display:flex;align-items:center;gap:14px;padding:0 28px;z-index:5}
+.top .mark{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.01em;opacity:0;transition:opacity .5s}
+.top .mark.show{opacity:1}.top .mark svg{width:26px;height:26px}
+#dots{position:absolute;left:50%;transform:translateX(-50%);display:flex;gap:8px}
+#dots i{width:8px;height:8px;border-radius:99px;background:var(--b);transition:all .45s var(--ease)}
+#dots i.done{background:color-mix(in srgb,var(--a) 55%,var(--b))}#dots i.on{width:28px;background:var(--a)}
+.ghost{margin-left:auto;background:none;border:0;color:var(--m);cursor:pointer;padding:8px 10px;border-radius:10px;font-size:14px}
+.ghost:hover,.ghost:focus-visible{color:var(--t);background:color-mix(in srgb,var(--t) 7%,transparent)}
+.ghost+.ghost{margin-left:0}.ghost svg{width:18px;height:18px;vertical-align:-4px}
+#stage{position:fixed;inset:72px 0 92px 0}
+.step{position:absolute;inset:0;overflow-y:auto;display:flex;padding:10px 28px 30px;opacity:0;pointer-events:none;visibility:hidden;
+  transition:opacity .45s var(--ease),transform .6s var(--ease),visibility 0s .6s}
+.step>.in{margin:auto;width:100%;max-width:980px;text-align:center}
+.step.on{opacity:1;pointer-events:auto;visibility:visible;transform:none;transition:opacity .45s var(--ease),transform .6s var(--ease)}
+.step.from-r{transform:translateX(70px);transition:none;visibility:visible}.step.from-l{transform:translateX(-70px);transition:none;visibility:visible}
+.step.to-l{transform:translateX(-70px)}.step.to-r{transform:translateX(70px)}
+.step.on .rise{animation:rise .7s var(--ease) both}.step.on .rise.d1{animation-delay:.08s}.step.on .rise.d2{animation-delay:.16s}
+.step.on .rise.d3{animation-delay:.24s}.step.on .rise.d4{animation-delay:.32s}
+@keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+h1{font-size:clamp(38px,5.4vw,62px);line-height:1.05;margin:26px 0 14px;font-weight:750;letter-spacing:-.035em}
+h2{font-size:clamp(28px,3.4vw,40px);line-height:1.1;margin:0 0 10px;font-weight:720;letter-spacing:-.03em}
+.lead{color:var(--m);font-size:18px;max-width:620px;margin:0 auto 30px}
+.grad{background:linear-gradient(90deg,var(--a),var(--g));-webkit-background-clip:text;background-clip:text;color:transparent}
+.small{color:var(--f);font-size:13px}
+.big{display:inline-flex;align-items:center;gap:10px;border:0;cursor:pointer;border-radius:99px;padding:16px 30px;font-size:17px;font-weight:650;
+  color:#fff;background:linear-gradient(135deg,var(--a),color-mix(in srgb,var(--a) 70%,var(--g)));
+  box-shadow:0 10px 34px color-mix(in srgb,var(--a) 45%,transparent),inset 0 1px 0 #ffffff40;transition:transform .2s var(--ease),box-shadow .2s}
+.big:hover,.big:focus-visible{transform:translateY(-2px) scale(1.02);box-shadow:0 14px 44px color-mix(in srgb,var(--a) 60%,transparent),inset 0 1px 0 #ffffff40}
+.big:active{transform:scale(.98)}.big svg{width:20px;height:20px;transition:transform .2s}.big:hover svg{transform:translateX(3px)}
+:focus-visible{outline:2px solid var(--a);outline-offset:3px}
+.hero-logo{width:132px;height:132px;margin:0 auto;border-radius:34px;display:grid;place-items:center;position:relative;
+  background:linear-gradient(180deg,#161a36,#07080f);border:1px solid #ffffff14;box-shadow:0 20px 60px color-mix(in srgb,var(--a) 40%,transparent)}
+.hero-logo svg{width:92px;height:92px;overflow:visible}
+.hero-logo svg rect{transform-box:fill-box;transform-origin:center;opacity:0}
+.step.on .hero-logo svg rect{animation:px .9s var(--ease) both}
+@keyframes px{from{opacity:0;transform:translate(var(--dx),var(--dy)) scale(.2)}60%{opacity:1}to{opacity:1;transform:none}}
+.hero-logo::after{content:"";position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;
+  background:linear-gradient(115deg,transparent 35%,#ffffff2e 50%,transparent 65%) -200% 0/250% 100% no-repeat}
+.step.on .hero-logo::after{animation:shine 1.4s 1.5s var(--ease) both}@keyframes shine{to{background-position:200% 0}}
+.relay{height:34px;margin:0 auto 34px;position:relative;max-width:420px}
+.relay span{position:absolute;left:0;right:0;display:inline-flex;justify-content:center;align-items:center;gap:10px;color:var(--m);font-weight:600;
+  opacity:0;transform:translateY(10px);transition:all .6s var(--ease)}
+.relay span.on{opacity:1;transform:none}.relay b{color:var(--t)}.relay em{font-style:normal;color:var(--a)}
+.themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px;text-align:left}
+.th{cursor:pointer;border-radius:calc(var(--r) + 4px);padding:8px;background:color-mix(in srgb,var(--s1) 85%,transparent);border:1px solid var(--b);
+  transition:transform .25s var(--ease),border-color .25s,box-shadow .25s}
+.th:hover,.th:focus-visible{transform:translateY(-3px)}
+.th.on{border-color:var(--a);box-shadow:0 0 0 3px color-mix(in srgb,var(--a) 35%,transparent),0 14px 40px color-mix(in srgb,var(--a) 25%,transparent)}
+.pv{height:104px;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px;position:relative;overflow:hidden}
+.pv .hd{display:flex;gap:6px;align-items:center;margin-bottom:2px}.pv .hd i{display:block;border-radius:4px}
+.pv .rw{display:flex;align-items:center;gap:7px;border-radius:7px;padding:5px 7px}.pv .rw i{display:block;border-radius:3px}
+.th .nm{display:flex;align-items:center;justify-content:space-between;padding:9px 6px 3px;font-weight:600;font-size:15px}
+.th .fxn{font-size:11px;font-weight:600;color:var(--m);background:var(--s2);border-radius:99px;padding:2px 8px}
+.th .ck{width:20px;height:20px;border-radius:99px;background:var(--a);display:none;place-items:center}.th.on .ck{display:grid}
+.th .ck svg,.tile .ck svg{width:12px;height:12px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+.tile{position:relative;cursor:pointer;text-align:left;border-radius:calc(var(--r) + 4px);padding:20px;background:color-mix(in srgb,var(--s1) 88%,transparent);
+  border:1px solid var(--b);transition:transform .25s var(--ease),border-color .25s,box-shadow .25s,background .25s;min-height:150px;display:flex;flex-direction:column}
+.tile:hover,.tile:focus-visible{transform:translateY(-3px);border-color:color-mix(in srgb,var(--a) 45%,var(--b))}
+.tile .ic{width:52px;height:52px;border-radius:15px;display:grid;place-items:center;background:var(--s2);color:var(--m);margin-bottom:14px;transition:all .3s}
+.tile .ic svg{width:30px;height:30px}.tile b{font-size:17px}.tile span{color:var(--m);font-size:13px;margin-top:3px}
+.tile .ck{position:absolute;top:14px;right:14px;width:24px;height:24px;border-radius:99px;border:2px solid var(--b);display:grid;place-items:center;transition:all .3s var(--ease)}
+.tile .ck svg{opacity:0;transform:scale(.4);transition:all .3s var(--ease)}
+.tile.on{border-color:var(--a);background:color-mix(in srgb,var(--a) 10%,var(--s1));box-shadow:0 12px 36px color-mix(in srgb,var(--a) 22%,transparent)}
+.tile.on .ic{background:var(--a);color:#fff}.tile.on .ck{background:var(--a);border-color:var(--a)}.tile.on .ck svg{opacity:1;transform:none}
+.tile.soon{cursor:default;opacity:.5;min-height:0;padding:14px 16px;flex-direction:row;align-items:center;gap:12px}
+.tile.soon:hover{transform:none;border-color:var(--b)}.tile.soon .ic{width:38px;height:38px;margin:0;border-radius:11px}.tile.soon .ic svg{width:22px;height:22px}
+.tag{margin-left:auto;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--m);border:1px solid var(--b);border-radius:99px;padding:2px 8px}
+.soonrow{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px;margin-top:14px}
+.addr{display:inline-flex;align-items:center;gap:16px;padding:14px 16px 14px 22px;border-radius:calc(var(--r) + 4px);margin:0 auto 26px;
+  background:color-mix(in srgb,var(--s1) 90%,transparent);border:1px solid var(--b)}
+.addr small{display:block;color:var(--m);font-size:12px;text-align:left}.addr code{font:600 24px/1.2 ui-monospace,"Cascadia Code",Consolas,monospace;letter-spacing:.01em}
+.pill-btn{border:1px solid var(--b);background:var(--s2);border-radius:99px;padding:9px 16px;cursor:pointer;font-weight:600;font-size:14px;transition:all .2s}
+.pill-btn:hover,.pill-btn:focus-visible{border-color:var(--a)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:16px;text-align:left}
+.cc{border-radius:calc(var(--r) + 6px);padding:22px;background:color-mix(in srgb,var(--s1) 92%,transparent);border:1px solid var(--b);transition:border-color .4s,box-shadow .4s}
+.cc.ok{border-color:var(--g);box-shadow:0 0 0 3px color-mix(in srgb,var(--g) 22%,transparent)}
+.cc .hd{display:flex;align-items:center;gap:12px;margin-bottom:14px}.cc .hd .ic{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;background:var(--s2);color:var(--a)}
+.cc .hd .ic svg{width:24px;height:24px}.cc .hd b{font-size:18px}
+.cc ol{margin:0 0 16px;padding:0;list-style:none;counter-reset:s}.cc li{counter-increment:s;position:relative;padding:0 0 12px 36px;color:var(--m);font-size:15px}
+.cc li::before{content:counter(s);position:absolute;left:0;top:-1px;width:24px;height:24px;border-radius:99px;background:var(--s2);color:var(--t);font-weight:700;font-size:12px;line-height:24px;text-align:center}
+.cc li b,.cc li code{color:var(--t)}.cc code{font-family:ui-monospace,Consolas,monospace;font-size:13px;background:var(--s2);padding:1px 6px;border-radius:6px}
+.dl{display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-weight:600;font-size:14px;color:var(--a);border:1px solid color-mix(in srgb,var(--a) 40%,var(--b));
+  border-radius:99px;padding:6px 14px;margin-top:6px;transition:all .2s}.dl:hover{background:color-mix(in srgb,var(--a) 14%,transparent)}.dl svg{width:16px;height:16px}
+.st{display:flex;align-items:center;gap:10px;font-weight:600;font-size:14px;color:var(--m);padding-top:14px;border-top:1px solid var(--b)}
+.st i{width:10px;height:10px;border-radius:99px;background:var(--m);animation:pulse 1.6s ease-in-out infinite}
+.cc.ok .st{color:var(--g)}.cc.ok .st i{background:var(--g);animation:pop .5s var(--ease)}
+@keyframes pulse{50%{opacity:.25;transform:scale(.7)}}@keyframes pop{0%{transform:scale(.2)}70%{transform:scale(1.6)}100%{transform:scale(1)}}
+.cemu{display:flex;gap:8px;margin-bottom:12px}.cemu input{flex:1;min-width:0;background:var(--s2);border:1px solid var(--b);border-radius:12px;padding:10px 12px;color:var(--t);font:inherit;font-size:14px;user-select:text}
+.wait{width:220px;height:120px;margin:10px auto 26px;position:relative}
+.wait .dv{position:absolute;top:30px;width:60px;height:60px;border-radius:18px;background:var(--s1);border:1px solid var(--b);display:grid;place-items:center;color:var(--a)}
+.wait .dv svg{width:32px;height:32px}.wait .dv.l{left:0}.wait .dv.r{right:0;color:var(--g)}
+.wait .dot{position:absolute;top:56px;left:70px;width:8px;height:8px;border-radius:99px;background:var(--a);animation:fly 1.8s var(--ease) infinite}
+.wait .dot:nth-child(4){animation-delay:.3s}.wait .dot:nth-child(5){animation-delay:.6s}
+@keyframes fly{0%{transform:translateX(0);opacity:0}20%{opacity:1}80%{opacity:1}100%{transform:translateX(72px);opacity:0;background:var(--g)}}
+.game{display:inline-flex;align-items:center;gap:18px;text-align:left;padding:18px 26px 18px 18px;border-radius:calc(var(--r) + 8px);margin:6px auto 26px;
+  background:color-mix(in srgb,var(--s1) 92%,transparent);border:1px solid var(--g);box-shadow:0 18px 50px color-mix(in srgb,var(--g) 22%,transparent);animation:rise .7s var(--ease) both}
+.game img,.game .gi{width:84px;height:84px;border-radius:18px;object-fit:cover;background:var(--s2);display:grid;place-items:center;font-weight:700;font-size:26px}
+.game b{font-size:21px;display:block}.game span{color:var(--m)}
+.feats{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px;text-align:left;margin-bottom:10px}
+.feat{border-radius:calc(var(--r) + 6px);padding:24px;background:color-mix(in srgb,var(--s1) 92%,transparent);border:1px solid var(--b)}
+.feat .ic{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;margin-bottom:16px;color:#fff;
+  background:linear-gradient(135deg,var(--a),var(--g));box-shadow:0 10px 26px color-mix(in srgb,var(--a) 35%,transparent)}
+.feat .ic svg{width:26px;height:26px}.feat b{font-size:18px;display:block;margin-bottom:6px}.feat p{margin:0;color:var(--m);font-size:15px}
+.chips{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin:0 0 34px}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:99px;background:color-mix(in srgb,var(--s1) 92%,transparent);border:1px solid var(--b);font-weight:600;font-size:14px}
+.chip i{width:8px;height:8px;border-radius:99px;background:var(--g)}.chip.no i{background:var(--f)}
+.done-ring{width:120px;height:120px;margin:0 auto 6px;border-radius:99px;display:grid;place-items:center;color:#fff;
+  background:linear-gradient(135deg,var(--a),var(--g));box-shadow:0 20px 60px color-mix(in srgb,var(--g) 40%,transparent)}
+.done-ring svg{width:60px;height:60px;stroke-dasharray:40;stroke-dashoffset:40}.step.on .done-ring svg{animation:draw .7s .35s var(--ease) forwards}
+.step.on .done-ring{animation:popin .7s var(--ease) both}@keyframes draw{to{stroke-dashoffset:0}}@keyframes popin{from{transform:scale(.3);opacity:0}}
+.bot{position:fixed;left:0;right:0;bottom:0;height:92px;display:flex;align-items:center;gap:12px;padding:0 28px;z-index:5;transition:opacity .4s,transform .4s var(--ease)}
+.bot.hide{opacity:0;transform:translateY(20px);pointer-events:none}
+.bot .back{background:none;border:1px solid var(--b);border-radius:99px;padding:12px 22px;cursor:pointer;font-weight:600;color:var(--m);transition:all .2s}
+.bot .back:hover,.bot .back:focus-visible{color:var(--t);border-color:var(--m)}.bot .back.gone{visibility:hidden}
+.bot .hint{margin:0 auto;color:var(--f);font-size:13px;display:flex;gap:16px}.bot .hint kbd{font-weight:600;font-size:11px;line-height:1;border:1px solid var(--b);border-radius:6px;padding:3px 6px;color:var(--m);margin-right:5px}
+.bot .big{padding:13px 26px;font-size:16px}
+body.bye #stage,body.bye .top,body.bye .bot{transition:all .45s var(--ease);opacity:0;transform:scale(.98)}
+@media (max-width:700px){.bot .hint{visibility:hidden}.top{padding:0 16px}.step{padding:10px 16px 24px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important}
+  .hero-logo svg rect{opacity:1}}
+"""
+
+WELCOME_HTML = r"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Welcome to SaveRelay</title><style>__CSS__</style></head><body>
+<div id="glow"></div><canvas id="fx"></canvas><canvas id="cf"></canvas>
+<div class="top"><div class="mark" id="mark">__LOGO__SaveRelay</div><div id="dots"></div>
+<button class="ghost" id="snd" title="Sounds on or off" aria-label="Sounds on or off"></button><button class="ghost" id="skip">Skip tour</button></div>
+<main id="stage">
+<section class="step"><div class="in">
+  <div class="hero-logo" id="hero">__LOGO__</div>
+  <h1 class="rise d1">Welcome to <span class="grad">SaveRelay</span></h1>
+  <p class="lead rise d2">Your game saves on every console and emulator you own. Over your own Wi&#8209;Fi, no cables, no cloud.</p>
+  <div class="relay rise d3" id="relay"></div>
+  <div class="rise d4"><button class="big" data-next>Get started <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+  <p class="small" style="margin-top:22px">About 5 minutes &middot; free and fan-made &middot; vibecoded with AI</p></div>
+</div></section>
+<section class="step"><div class="in">
+  <h2 class="rise">Make it yours</h2>
+  <p class="lead rise d1">Pick a look. Your Wii U and Thor can use it too, and you can make your own later on the Themes page.</p>
+  <div class="themes rise d2" id="themes"></div>
+</div></section>
+<section class="step"><div class="in">
+  <h2 class="rise">What do you play on?</h2>
+  <p class="lead rise d1">Pick everything you want your saves on. You can add more any time.</p>
+  <div class="tiles rise d2" id="kinds"></div>
+  <div class="soonrow rise d3" id="soon"></div>
+</div></section>
+<section class="step"><div class="in">
+  <h2 class="rise">Let's connect them</h2>
+  <p class="lead rise d1">Follow the steps on each one. It lights up here the moment it connects.</p>
+  <div class="addr rise d2"><div><small>This PC's address</small><code id="addr">__ADDR__</code></div><button class="pill-btn" id="copy">Copy</button></div>
+  <p class="small rise d2" style="margin:-14px 0 26px">Devices find it on their own. You only type it in if one asks.</p>
+  <div class="cards rise d3" id="cards"></div>
+</div></section>
+<section class="step"><div class="in" id="first"></div></section>
+<section class="step"><div class="in">
+  <h2 class="rise">Your saves are safe here</h2>
+  <p class="lead rise d1">SaveRelay is built so a sync can never cost you a save.</p>
+  <div class="feats">
+    <div class="feat rise d2"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></div>
+      <b>Rewind any save</b><p>The last __KEEP__ versions of every game are kept. Open a game on the hub page to go back to any of them.</p></div>
+    <div class="feat rise d3"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+      <b>Backed up first</b><p>Before a save is replaced on any device, the one already there is backed up.</p></div>
+    <div class="feat rise d4"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></div>
+      <b>Stays in your home</b><p>Saves travel over your own Wi&#8209;Fi and live on this PC. They are never uploaded anywhere.</p></div>
+  </div>
+</div></section>
+<section class="step"><div class="in">
+  <div class="done-ring"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+  <h1 class="rise d1">You're all set</h1>
+  <p class="lead rise d2">SaveRelay keeps running by the clock on your taskbar, so your devices can always reach it.</p>
+  <div class="chips rise d3" id="sum"></div>
+  <div class="rise d4"><button class="big" id="finish">Open SaveRelay <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+  <p class="small" style="margin-top:22px">You can replay this tour any time from the bottom of the hub page.</p></div>
+</div></section>
+</main>
+<div class="bot hide" id="bot"><button class="back" id="back">Back</button>
+<div class="hint"><span><kbd>Enter</kbd>Next</span><span><kbd>A</kbd><kbd>B</kbd>Controller works too</span></div>
+<button class="big" id="next"></button></div>
+<script>__FXJS__</script>
+<script type="application/json" id="wz">__DATA__</script>
+<script>__JS__</script></body></html>"""
+
+WELCOME_JS = r"""(()=>{
+const D=JSON.parse(document.getElementById('wz').textContent);
+const $=s=>document.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const steps=$$('.step');let cur=0;
+const I={
+ wiiu:'<rect x="2" y="6" width="20" height="12" rx="4"/><rect x="7" y="9" width="10" height="6" rx="1"/><circle cx="4.6" cy="10" r=".7"/><circle cx="19.4" cy="14" r=".7"/>',
+ x360:'<circle cx="12" cy="12" r="8.5"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7"/>',
+ android:'<rect x="1.5" y="5" width="21" height="14" rx="3.5"/><rect x="7" y="7.5" width="10" height="9" rx="1"/><path d="M3.8 12h2.4M5 10.8v2.4"/><circle cx="19" cy="10.8" r=".7"/><circle cx="19" cy="13.4" r=".7"/>',
+ cemu:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+ pad:'<path d="M7 8h10a4.5 4.5 0 0 1 4.5 4.5v1.2a3 3 0 0 1-5.5 1.7L14.8 14H9.2L8 15.4a3 3 0 0 1-5.5-1.7v-1.2A4.5 4.5 0 0 1 7 8z"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="16" cy="11" r=".6"/><circle cx="17.6" cy="12.7" r=".6"/>'};
+const ico=(k,sw)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw||1.8}" stroke-linecap="round" stroke-linejoin="round">${I[k]}</svg>`;
+const CK='<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const DL='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>';
+const store=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}};
+
+// ---- sound: soft little chimes, made on the fly (no files)
+let snd=store('sr_wz_snd')!=='0',ac=null;
+function tone(f,d,v,type,when){if(!snd)return;try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();
+ const t=ac.currentTime+(when||0),o=ac.createOscillator(),g=ac.createGain();o.type=type||'sine';o.frequency.setValueAtTime(f,t);
+ g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v||.045,t+.012);g.gain.exponentialRampToValueAtTime(.0001,t+(d||.14));
+ o.connect(g).connect(ac.destination);o.start(t);o.stop(t+(d||.14)+.03)}catch(e){}}
+const sfx={next:()=>{tone(660,.1);tone(990,.16,.035,'sine',.07)},back:()=>{tone(620,.1);tone(440,.14,.03,'sine',.06)},
+ pick:()=>tone(1046,.09,.03,'triangle'),unpick:()=>tone(700,.08,.025,'triangle'),
+ ok:()=>[523,659,784,1047].forEach((f,i)=>tone(f,.3,.04,'sine',i*.085))};
+const SON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>';
+const SOFF='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9.5l5 5M22 9.5l-5 5"/></svg>';
+function sndBtn(){$('#snd').innerHTML=snd?SON:SOFF}sndBtn();
+$('#snd').onclick=()=>{snd=!snd;store('sr_wz_snd',snd?'1':'0');sndBtn();if(snd)sfx.pick()};
+
+// ---- themes: the whole tour changes as you pick one
+const V={bg:'--bg',surface:'--s1',surface2:'--s2',border:'--b',text:'--t',muted:'--m',faint:'--f',accent:'--a',accent2:'--g'};
+let fxStop=()=>{};
+function applyTheme(t,save){const r=document.documentElement.style;for(const k in V)r.setProperty(V[k],t[k]);
+ r.setProperty('--r',{sharp:'6px',normal:'16px',round:'26px'}[t.corners]||'16px');
+ fxStop();const old=$('#fx'),cv=document.createElement('canvas');cv.id='fx';old.replaceWith(cv);
+ fxStop=window.srFx?srFx(cv,t.effect,[t.accent,t.accent2,t.text]):()=>{};
+ $$('.th').forEach(c=>{const on=c.dataset.n===t.name;c.classList.toggle('on',on);c.setAttribute('aria-checked',on)});
+ if(save)fetch('/themes/use',{method:'POST',body:new URLSearchParams({code:t.code})}).catch(()=>{})}
+const FXN={stars:'Stars',snow:'Snow',bubbles:'Bubbles',fireflies:'Fireflies',rain:'Rain',aurora:'Aurora',code:'Code rain'};
+$('#themes').innerHTML=D.themes.map((t,i)=>{const rad={sharp:3,normal:8,round:14}[t.corners];
+ const row=(c,o)=>`<div class="rw" style="background:${t.surface};border:1px solid ${t.border};border-radius:${rad}px;${o?'outline:2px solid '+t.accent+';':''}"><i style="width:16px;height:16px;background:${c}"></i><i style="flex:1;height:5px;background:${t.text};opacity:.85"></i><i style="width:22px;height:4px;background:${t.muted}"></i></div>`;
+ return `<div class="th" role="radio" tabindex="0" data-i="${i}" data-n="${esc(t.name)}"><div class="pv" style="background:${t.bg}">
+ <div class="hd"><i style="width:13px;height:13px;background:${t.accent}"></i><i style="width:54px;height:6px;background:${t.text}"></i><i style="margin-left:auto;width:30px;height:11px;border-radius:99px;background:${t.accent}"></i></div>
+ ${row(t.accent,1)}${row(t.accent2)}${row(t.surface2)}</div>
+ <div class="nm"><span>${esc(t.name)}</span>${t.effect!=='none'?`<span class="fxn">${FXN[t.effect]||t.effect}</span>`:'<span class="ck">'+CK+'</span>'}</div></div>`}).join('');
+$$('.th').forEach(c=>{c.onclick=()=>{const t=D.themes[+c.dataset.i];if(c.classList.contains('on'))return;applyTheme(t,true);sfx.pick()};
+ c.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();c.click()}}});
+applyTheme(D.themes.find(t=>t.name===D.theme)||D.themes[0],false);
+
+// ---- the hero: pixels of the logo fly in, then the relay line cycles
+$$('#hero rect').forEach((r,i)=>{const a=Math.random()*Math.PI*2,d=8+Math.random()*10;
+ r.style.setProperty('--dx',Math.cos(a)*d+'px');r.style.setProperty('--dy',Math.sin(a)*d+'px');r.style.animationDelay=(i*12)+'ms'});
+const RL=[['Wii U','Ayn Thor'],['Xbox 360','your PC'],['Cemu','Wii U'],['Thor','Wii U']];
+$('#relay').innerHTML=RL.map(p=>`<span><b>${p[0]}</b><em>&#8644;</em><b>${p[1]}</b></span>`).join('');
+let rl=0;const rls=$$('#relay span');rls[0].classList.add('on');
+setInterval(()=>{if(cur)return;rls[rl].classList.remove('on');rl=(rl+1)%rls.length;rls[rl].classList.add('on')},2400);
+
+// ---- what do you play on
+const KINDS=[{k:'wiiu',n:'Wii U',s:'With Aroma'},{k:'x360',n:'Xbox 360',s:'With Aurora'},
+ {k:'android',n:'Ayn Thor & Android',s:'Cemu, Dolphin, PPSSPP, RetroArch and more'},{k:'cemu',n:'Cemu on this PC',s:'Saves go straight into Cemu'}];
+let picked=new Set(JSON.parse(store('sr_wz_picked')||'[]'));
+$('#kinds').innerHTML=KINDS.map(x=>`<div class="tile" role="checkbox" tabindex="0" data-k="${x.k}"><span class="ck">${CK}</span><div class="ic">${ico(x.k)}</div><b>${x.n}</b><span>${x.s}</span></div>`).join('');
+$('#soon').innerHTML=['PS3','PS4','3DS','Switch'].map(n=>`<div class="tile soon"><div class="ic">${ico('pad')}</div><b style="font-size:15px">${n}</b><span class="tag">Soon</span></div>`).join('');
+function paintKinds(){$$('#kinds .tile').forEach(t=>{const on=picked.has(t.dataset.k);t.classList.toggle('on',on);t.setAttribute('aria-checked',on)});render()}
+$$('#kinds .tile').forEach(t=>{t.onclick=()=>{const k=t.dataset.k;picked.has(k)?(picked.delete(k),sfx.unpick()):(picked.add(k),sfx.pick());
+ store('sr_wz_picked',JSON.stringify([...picked]));paintKinds()};t.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();t.click()}}});
+
+// ---- connect: one card per pick, each lights up when its device says hello
+const CARD={
+ wiiu:{n:'Wii U',steps:['Download <b>saverelay.wuhb</b>.','Copy it to <code>SD:/wiiu/apps/</code> on your Wii U\u2019s SD card.','Open <b>SaveRelay</b> from the Wii U Menu. It finds this PC by itself.'],dl:'wiiu'},
+ x360:{n:'Xbox 360',steps:['Download the Aurora script and unzip it.','Copy the <b>SaveRelay</b> folder to <code>Hdd1:\\Aurora\\User\\Scripts\\Utility\\</code> (FileZilla works great).','In Aurora press <b>Back</b>, then <b>Scripts \u2192 Utility Scripts \u2192 SaveRelay</b>, and type the address above.'],dl:'x360'},
+ android:{n:'Ayn Thor & Android',steps:[`On the device, open its browser and go to <code>${esc(D.addr)}/get/android</code> to download the app.`,'Install and open <b>SaveRelay</b>. It finds this PC by itself.','Pick your emulator folders, like Cemu, and you\u2019re done.'],dl:'android'},
+ cemu:{n:'Cemu on this PC',cemu:1}};
+function cards(){const ks=KINDS.map(x=>x.k).filter(k=>picked.has(k));
+ $('#cards').innerHTML=ks.map(k=>{const c=CARD[k];return `<div class="cc" data-k="${k}"><div class="hd"><div class="ic">${ico(k)}</div><b>${c.n}</b></div>`+
+ (c.cemu?`<p class="small" style="color:var(--m);font-size:15px;margin:0 0 12px">Paste your Cemu folder (the one with <code>mlc01</code> inside). Then your Wii U and Thor can send saves straight into Cemu.</p>
+ <div class="cemu"><input id="cemu" placeholder="C:\\Users\\you\\AppData\\Roaming\\Cemu" value="${esc(D.cemu_path)}" spellcheck="false"><button class="pill-btn" id="cemusave">Save</button></div>`
+ :`<ol>${c.steps.map(s=>`<li>${s}</li>`).join('')}</ol><a class="dl" href="/get/${c.dl}" target="_blank" rel="noopener">${DL}Download</a>`)+
+ `<div class="st" style="margin-top:16px"><i></i><span>${c.cemu?'Waiting for the folder':'Waiting for it to connect'}</span></div></div>`}).join('');
+ const b=$('#cemusave');if(b)b.onclick=async()=>{b.textContent='Saving...';try{await fetch('/settings',{method:'POST',body:new URLSearchParams({pc_cemu_mlc:$('#cemu').value})})}catch(e){}
+  b.textContent='Save';poll()};lit.clear();paintStatus()}
+$('#copy').onclick=()=>{const done=()=>{$('#copy').textContent='Copied!';sfx.pick();setTimeout(()=>$('#copy').textContent='Copy',1600)};
+ try{navigator.clipboard.writeText(D.addr).then(done,()=>{})}catch(e){}};
+
+// ---- live status from the hub
+let S={devices:[],games:0,latest:null,cemu:false},lit=new Set(),gamesAtStart=null;
+const kindOf=d=>d.label==='Wii U'?'wiiu':d.label==='Xbox 360'||(d.platforms.length===1&&d.platforms[0]==='x360')?'x360':'android';
+function have(k){return k==='cemu'?S.cemu:S.devices.some(d=>kindOf(d)===k)}
+function paintStatus(){$$('#cards .cc').forEach(c=>{const k=c.dataset.k,ok=have(k);
+ if(ok&&!lit.has(k)){lit.add(k);c.classList.add('ok');const d=S.devices.find(d=>kindOf(d)===k);
+  c.querySelector('.st span').textContent=k==='cemu'?'Cemu found':'Connected'+(d&&d.label&&d.label!==CARD[k].n?' \u2014 '+d.label:'');
+  if(cur===3)sfx.ok()}})}
+async function poll(){try{const r=await fetch('/welcome/status',{cache:'no-store'});S=await r.json();
+ if(gamesAtStart===null)gamesAtStart=S.games;paintStatus();if(cur===4)first();render()}catch(e){}}
+setInterval(poll,2500);poll();
+
+// ---- your first save
+let firstShown='';
+function first(){const g=S.latest,key=g?g.platform+'/'+g.game+'/'+S.games:'none';if(key===firstShown)return;firstShown=key;
+ if(!g){$('#first').innerHTML=`<h2 class="rise">Send your first save</h2>
+ <p class="lead rise d1">Open SaveRelay on any device you connected and upload a save. On the Wii U, pick a game and press <b>A</b>. It pops up here the moment it lands.</p>
+ <div class="wait rise d2"><div class="dv l">${ico('pad',1.8)}</div><div class="dv r">${ico('cemu',1.8)}</div><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+ <p class="small rise d3">No rush. You can also do this later and continue now.</p>`;return}
+ const art=g.art?`<img src="/api/icon/${encodeURIComponent(g.platform)}/${encodeURIComponent(g.game)}" alt="">`:`<div class="gi">${esc(g.name.slice(0,1))}</div>`;
+ const fresh=gamesAtStart!==null&&S.games>gamesAtStart;
+ $('#first').innerHTML=`<h2 class="rise">${fresh||!gamesAtStart?'Your first save is safe':'Your saves are already here'}</h2>
+ <p class="lead rise d1">${fresh||!gamesAtStart?'It\u2019s on this PC now, ready to send to any of your other devices.':`${S.games} game${S.games===1?' is':'s are'} backed up. Here\u2019s the newest one.`}</p>
+ <div class="game"><div>${art}</div><div><b>${esc(g.name)}</b><span>${esc(g.pname)} &middot; from ${esc(g.device)}</span></div></div>
+ <p class="small rise d2">Open it on the hub page any time to send it somewhere or rewind it.</p>`;
+ if(fresh){confetti();sfx.ok()}}
+
+// ---- the summary
+function summary(){const ks=KINDS.map(x=>x.k).filter(k=>picked.has(k)||have(k));
+ $('#sum').innerHTML=ks.map(k=>`<span class="chip${have(k)?'':' no'}"><i></i>${esc(CARD[k].n)}${have(k)?'':' &middot; finish later'}</span>`).join('')+
+ `<span class="chip"><i style="background:var(--a)"></i>${esc(($$('.th.on')[0]||{}).dataset?.n||'Theme')} theme</span>`}
+
+// ---- confetti, in the theme's colours
+function confetti(){if(reduce)return;const c=$('#cf'),g=c.getContext('2d'),dp=devicePixelRatio||1,W=c.width=innerWidth*dp,H=c.height=innerHeight*dp;
+ const cs=getComputedStyle(document.documentElement),cols=['--a','--g','--t'].map(v=>cs.getPropertyValue(v).trim());
+ const P=[...Array(170)].map((_,i)=>({x:W*(i%2?.3:.7),y:H*.62,vx:(Math.random()-.5)*W*.016+(i%2?W*.004:-W*.004),vy:-(Math.random()*H*.02+H*.01),
+  r:Math.random()*6,vr:(Math.random()-.5)*.35,s:(Math.random()*7+5)*dp,c:cols[Math.random()*3|0],w:Math.random()*6}));
+ let t=0;(function f(){g.clearRect(0,0,W,H);for(const p of P){p.vy+=H*.00055;p.vx*=.985;p.x+=p.vx;p.y+=p.vy;p.r+=p.vr;
+  g.save();g.translate(p.x,p.y);g.rotate(p.r);g.scale(1,Math.cos(t*.1+p.w));g.fillStyle=p.c;g.globalAlpha=Math.max(0,1-t/210);g.fillRect(-p.s/2,-p.s/4,p.s,p.s/2);g.restore()}
+  if(++t<210)requestAnimationFrame(f);else g.clearRect(0,0,W,H)})()}
+
+// ---- moving between steps
+const NEXT=['','Continue','Continue','Continue','Continue','Continue',''];
+function render(){$('#dots').innerHTML=steps.map((_,i)=>`<i class="${i===cur?'on':i<cur?'done':''}"></i>`).join('');
+ $('#bot').classList.toggle('hide',cur===0||cur===steps.length-1);$('#mark').classList.toggle('show',cur>0);
+ $('#back').classList.toggle('gone',cur===0);let n=NEXT[cur];
+ if(cur===2&&!picked.size)n='Skip for now';if(cur===3&&[...picked].some(k=>!have(k)))n='Finish later';
+ if(cur===4&&!S.latest)n='Do this later';$('#next').firstChild.textContent=n+' '}
+$('#next').insertBefore(document.createTextNode('Continue '),$('#next').firstChild);
+$('#next').insertAdjacentHTML('beforeend','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>');
+function enter(n){if(n===3)cards();if(n===4){firstShown='';first()}if(n===6){summary();setTimeout(()=>{confetti();sfx.ok()},350)}
+ setTimeout(()=>{const f=steps[n].querySelector('.big,.th.on,.tile,input,.pill-btn');if(f&&n!==0)f.focus({preventScroll:true})},450)}
+function go(n){n=Math.max(0,Math.min(steps.length-1,n));if(n===3&&!picked.size)n=cur<3?4:2;if(n===cur)return;
+ const d=n>cur?1:-1,a=steps[cur],b=steps[n];a.className='step '+(d>0?'to-l':'to-r');b.className='step '+(d>0?'from-r':'from-l');
+ b.scrollTop=0;void b.offsetWidth;b.className='step on';cur=n;(d>0?sfx.next:sfx.back)();render();enter(n)}
+$$('[data-next]').forEach(b=>b.onclick=()=>go(cur+1));$('#next').onclick=()=>go(cur+1);$('#back').onclick=()=>go(cur-1);
+async function finish(){try{await fetch('/welcome/done',{method:'POST'})}catch(e){}document.body.classList.add('bye');setTimeout(()=>location.href='/',reduce?0:420)}
+$('#finish').onclick=finish;$('#skip').onclick=finish;
+document.addEventListener('keydown',e=>{const tag=(document.activeElement||{}).tagName;if(tag==='INPUT')return;
+ if(e.key==='Enter'&&(tag==='BODY'||!tag)){e.preventDefault();cur===steps.length-1?finish():go(cur+1)}
+ else if(e.key==='Escape'&&cur>0)go(cur-1)});
+
+// ---- controller: stick or d-pad moves, A picks, B goes back
+let prev={};
+function pad(){const ps=navigator.getGamepads?[...navigator.getGamepads()].filter(Boolean):[];
+ if(ps.length){const p=ps[0],bt=i=>!!(p.buttons[i]&&p.buttons[i].pressed),ax=p.axes||[];
+  const now={a:bt(0),b:bt(1),start:bt(9),l:bt(14)||ax[0]<-.6,r:bt(15)||ax[0]>.6,u:bt(12)||ax[1]<-.6,d:bt(13)||ax[1]>.6};
+  const hit=k=>now[k]&&!prev[k];
+  if(hit('l')||hit('r')||hit('u')||hit('d')){const f=[...$$('button,a[href],[tabindex="0"],input',steps[cur]),...$$('#bot:not(.hide) button:not(.gone)')]
+   .filter(el=>el.offsetParent);const i=f.indexOf(document.activeElement);const step=(hit('r')||hit('d'))?1:-1;
+   const el=f[i<0?0:Math.max(0,Math.min(f.length-1,i+step))];if(el){el.focus();el.scrollIntoView({block:'nearest',behavior:'smooth'});tone(880,.05,.02,'triangle')}}
+  if(hit('a')){const a=document.activeElement;a&&a!==document.body?a.click():(cur===steps.length-1?finish():go(cur+1))}
+  if(hit('start'))cur===steps.length-1?finish():go(cur+1);
+  if(hit('b')&&cur>0)go(cur-1);prev=now}
+ requestAnimationFrame(pad)}
+requestAnimationFrame(pad);
+steps[0].className='step on';paintKinds();
+})()"""
+
+
+def render_welcome(addr):
+    cur = pc_theme()
+    themes = []
+    for t in BUILTIN_THEMES:
+        themes.append(dict(t, code=theme_code(t)))
+    if cur["name"] not in {t["name"] for t in themes}:
+        themes.insert(0, dict(cur, code=theme_code(cur)))
+    data = {"themes": themes, "theme": cur["name"], "addr": addr, "cemu_path": CONFIG.get("pc_cemu_mlc", "")}
+    logo = LOGO_SVG
+    return (WELCOME_HTML.replace("__CSS__", WELCOME_CSS).replace("__LOGO__", logo)
+            .replace("__ADDR__", html.escape(addr)).replace("__KEEP__", str(KEEP_VERSIONS))
+            .replace("__FXJS__", FX_JS + ";window.srFx=srFx")
+            .replace("__DATA__", json.dumps(data).replace("</", "<\\/"))
+            .replace("__JS__", WELCOME_JS))
+
+
+def get_file_url(kind):
+    """Where /get/<kind> sends you: the file in the newest release, or the releases page."""
+    name = GET_FILES.get(kind)
+    if name and UPDATE_REPO:
+        check_for_update()
+        if UPDATE["assets"].get(name):
+            return UPDATE["assets"][name]
+    return f"https://github.com/{UPDATE_REPO}/releases"
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = f"SaveRelayHub/{HUB_VERSION}"
     protocol_version = "HTTP/1.0"     # simplest possible for console clients
@@ -2667,7 +3075,17 @@ class Handler(BaseHTTPRequestHandler):
         version = int(qv("version")) if qv("version").isdigit() else None
 
         if not p:
+            # the very first time the PC app opens (nothing set up yet), start with the welcome tour
+            if (is_pc_app() and not CONFIG.get("welcomed") and self.client_address[0] in ("127.0.0.1", "::1")
+                    and not load_devices() and not all_games()):
+                return self.send(302, "", extra={"Location": "/welcome"})
             return self.send(200, render_index(self.addr), "text/html; charset=utf-8")
+        if p == ["welcome"]:
+            return self.send(200, render_welcome(self.addr), "text/html; charset=utf-8")
+        if p == ["welcome", "status"]:
+            return self.send(200, json.dumps(welcome_status()), "application/json", {"Cache-Control": "no-store"})
+        if p[0] == "get" and len(p) == 2 and p[1] in GET_FILES:
+            return self.send(302, "", extra={"Location": get_file_url(p[1])})
         if p == ["stats"]:
             return self.send(200, render_stats(self.addr), "text/html; charset=utf-8")
         if p == ["whats-new"]:
@@ -3001,6 +3419,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p, q = self.parts()
+        if p == ["welcome", "done"]:
+            CONFIG["welcomed"] = 1
+            save_config()
+            return self.send(200, "OK\n")
         if len(p) == 2 and p[0] == "forget-device" and ID_RE.match(p[1]):
             log_event("info", f"Forgot the device {device_label(p[1])}")
             forget_device(p[1])
