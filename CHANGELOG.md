@@ -14,6 +14,8 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
   out of sight while it closes, and cleaned up automatically a few seconds later, so nothing
   extra shows up next to SaveRelay.exe (often on your Desktop). Takes effect from the update
   after this one, because the update is always done by the version you already have.
+- **Controller in the welcome tour.** The thing you're on now glows clearly when you move with
+  the d-pad or stick.
 
 ## 1.0.0-beta.20 - Welcome tour
 
