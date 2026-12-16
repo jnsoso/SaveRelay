@@ -2697,7 +2697,8 @@ h2{font-size:clamp(28px,3.4vw,40px);line-height:1.1;margin:0 0 10px;font-weight:
   box-shadow:0 10px 34px color-mix(in srgb,var(--a) 45%,transparent),inset 0 1px 0 #ffffff40;transition:transform .2s var(--ease),box-shadow .2s}
 .big:hover,.big:focus-visible{transform:translateY(-2px) scale(1.02);box-shadow:0 14px 44px color-mix(in srgb,var(--a) 60%,transparent),inset 0 1px 0 #ffffff40}
 .big:active{transform:scale(.98)}.big svg{width:20px;height:20px;transition:transform .2s}.big:hover svg{transform:translateX(3px)}
-:focus-visible{outline:2px solid var(--a);outline-offset:3px}
+:focus-visible,.pf{outline:3px solid var(--a)!important;outline-offset:4px}
+.pf.th,.pf.tile{transform:translateY(-3px)}.pf.big{transform:translateY(-2px) scale(1.04)}
 .hero-logo{width:132px;height:132px;margin:0 auto;border-radius:34px;display:grid;place-items:center;position:relative;
   background:linear-gradient(180deg,#161a36,#07080f);border:1px solid #ffffff14;box-shadow:0 20px 60px color-mix(in srgb,var(--a) 40%,transparent)}
 .hero-logo svg{width:92px;height:92px;overflow:visible}
@@ -2989,7 +2990,7 @@ function render(){$('#dots').innerHTML=steps.map((_,i)=>`<i class="${i===cur?'on
 $('#next').insertBefore(document.createTextNode('Continue '),$('#next').firstChild);
 $('#next').insertAdjacentHTML('beforeend','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>');
 function enter(n){if(n===3)cards();if(n===4){firstShown='';first()}if(n===6){summary();setTimeout(()=>{confetti();sfx.ok()},350)}
- setTimeout(()=>{const f=steps[n].querySelector('.big,.th.on,.tile,input,.pill-btn');if(f&&n!==0)f.focus({preventScroll:true})},450)}
+ setTimeout(()=>{const f=steps[n].querySelector('.big,.th.on,.tile,input,.pill-btn');if(f&&n!==0){if(usingPad)padMark(f);f.focus({preventScroll:true})}},450)}
 function go(n){n=Math.max(0,Math.min(steps.length-1,n));if(n===3&&!picked.size)n=cur<3?4:2;if(n===cur)return;
  const d=n>cur?1:-1,a=steps[cur],b=steps[n];a.className='step '+(d>0?'to-l':'to-r');b.className='step '+(d>0?'from-r':'from-l');
  b.scrollTop=0;void b.offsetWidth;b.className='step on';cur=n;(d>0?sfx.next:sfx.back)();render();enter(n)}
@@ -3002,13 +3003,15 @@ document.addEventListener('keydown',e=>{const tag=(document.activeElement||{}).t
 
 // ---- controller: stick or d-pad moves, A picks, B goes back
 let prev={};
+function padMark(el){$$('.pf').forEach(x=>x.classList.remove('pf'));if(el)el.classList.add('pf')}
+let usingPad=false;addEventListener('mousemove',()=>{usingPad=false;padMark(null)});addEventListener('focusin',e=>{if(!e.target.classList.contains('pf'))$$('.pf').forEach(x=>x.classList.remove('pf'))});
 function pad(){const ps=navigator.getGamepads?[...navigator.getGamepads()].filter(Boolean):[];
  if(ps.length){const p=ps[0],bt=i=>!!(p.buttons[i]&&p.buttons[i].pressed),ax=p.axes||[];
   const now={a:bt(0),b:bt(1),start:bt(9),l:bt(14)||ax[0]<-.6,r:bt(15)||ax[0]>.6,u:bt(12)||ax[1]<-.6,d:bt(13)||ax[1]>.6};
-  const hit=k=>now[k]&&!prev[k];
+  const hit=k=>now[k]&&!prev[k];if(Object.keys(now).some(hit))usingPad=true;
   if(hit('l')||hit('r')||hit('u')||hit('d')){const f=[...$$('button,a[href],[tabindex="0"],input',steps[cur]),...$$('#bot:not(.hide) button:not(.gone)')]
    .filter(el=>el.offsetParent);const i=f.indexOf(document.activeElement);const step=(hit('r')||hit('d'))?1:-1;
-   const el=f[i<0?0:Math.max(0,Math.min(f.length-1,i+step))];if(el){el.focus();el.scrollIntoView({block:'nearest',behavior:'smooth'});tone(880,.05,.02,'triangle')}}
+   const el=f[i<0?0:Math.max(0,Math.min(f.length-1,i+step))];if(el){padMark(el);el.focus();el.scrollIntoView({block:'nearest',behavior:'smooth'});tone(880,.05,.02,'triangle')}}
   if(hit('a')){const a=document.activeElement;a&&a!==document.body?a.click():(cur===steps.length-1?finish():go(cur+1))}
   if(hit('start'))cur===steps.length-1?finish():go(cur+1);
   if(hit('b')&&cur>0)go(cur-1);prev=now}
