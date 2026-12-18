@@ -536,8 +536,8 @@ class HubTest(unittest.TestCase):
         self.assertNotIn("old-phone", hub.load_devices())
 
     def test_device_names_are_tidied_not_rejected(self):
-        self.assertEqual(self.get("/api/hello?device=Nicks%20thor&platforms=wiiu&label=Thor").decode().split()[0], "SAVERELAY")
-        self.assertEqual(hub.device_id("Nick's Thor!"), "Nicks-Thor")
+        self.assertEqual(self.get("/api/hello?device=Alexs%20thor&platforms=wiiu&label=Thor").decode().split()[0], "SAVERELAY")
+        self.assertEqual(hub.device_id("Alex's Thor!"), "Alexs-Thor")
         self.assertEqual(hub.device_id("ayn-thor"), "ayn-thor")
 
     def test_version_order(self):
