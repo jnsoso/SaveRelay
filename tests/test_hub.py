@@ -420,6 +420,23 @@ class HubTest(unittest.TestCase):
         self.assertIn("Couldn&#x27;t write the save", page)
         self.assertNotEqual(self.get("/api/activity-count"), b"0")
 
+    def test_season_themes(self):
+        import datetime
+        d = datetime.date
+        self.assertEqual(hub.season_theme(d(2026, 12, 17))["author"], "Christmas")
+        self.assertEqual(hub.season_theme(d(2027, 1, 1))["author"], "New Year's")
+        self.assertEqual(hub.season_theme(d(2026, 11, 26))["author"], "Thanksgiving")
+        self.assertEqual(hub.season_theme(d(2026, 8, 1))["author"], "Summer")
+        self.assertEqual(hub.season_theme(d(2026, 10, 31))["effect"], "embers")
+        self.assertEqual(hub.season_theme(d(2026, 12, 28))["author"], "Winter")
+        t = hub.season_theme(d(2027, 2, 14))
+        self.assertEqual(t["name"], hub.AUTO_THEME)
+        self.assertEqual(hub.parse_theme_code(hub.theme_code(t))["effect"], "hearts")
+        lines = self.get("/api/themes").decode()
+        self.assertIn("\tSeasons & holidays\t", lines)
+        self.assertIn("\tHalloween\t", lines)
+        self.assertIn("Seasons &amp; holidays", self.get("/themes").decode())
+
     def test_themes(self):
         t = next(x for x in hub.BUILTIN_THEMES if x["name"] == "Deep Ocean")
         code = hub.theme_code(t)
