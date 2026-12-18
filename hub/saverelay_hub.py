@@ -2131,32 +2131,62 @@ def theme_preview_html(t, h=150):
 
 
 THEMES_CSS = """
-.th-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
-.th-card{background:var(--s1);border:1px solid var(--b);border-radius:18px;padding:12px;display:flex;flex-direction:column;gap:10px;
-  animation:rise .45s var(--ease) both;transition:transform .18s var(--ease),border-color .18s}
+.th-hero{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin:4px 0 6px}
+.th-hero h2{margin:0;font-size:30px}.th-hero p{margin:4px 0 0;color:var(--m)}
+.th-hero .btn{margin-left:auto}
+.th-tabs{display:flex;gap:4px;flex-wrap:wrap;margin:16px 0 20px;padding:5px;background:var(--s1);border:1px solid var(--b);border-radius:99px;width:fit-content;max-width:100%}
+.th-tabs button{background:none;border:0;color:var(--m);font:inherit;font-weight:600;font-size:14px;padding:8px 16px;border-radius:99px;cursor:pointer;transition:background .15s,color .15s}
+.th-tabs button:hover{color:var(--t)}.th-tabs button.on{background:#5b8cff;color:#fff}
+.th-tabs i{font-style:normal;opacity:.6;margin-left:5px;font-size:12px}
+.th-pane{animation:rise .35s var(--ease) both}
+.th-sub{color:var(--m);margin:0 0 16px}
+.th-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+.th-card{background:var(--s1);border:1px solid var(--b);border-radius:18px;padding:10px;display:flex;flex-direction:column;gap:8px;
+  transition:transform .18s var(--ease),border-color .18s}
 .th-card:hover{transform:translateY(-2px);border-color:#5b8cff66}
 .th-card.on{border-color:#5b8cff;box-shadow:0 0 0 2px #5b8cff55}
-.th-name{font-weight:700;display:flex;justify-content:space-between;gap:8px;align-items:center}
-.th-by{color:var(--m);font-size:13px}
-.th-acts{display:flex;gap:8px;flex-wrap:wrap}
-.th-acts form{margin:0}
-.th-sec{font-size:20px;margin:34px 0 6px}
-.th-sub{color:var(--m);margin:0 0 14px}
-.th-hero{display:flex;gap:18px;align-items:center;flex-wrap:wrap;background:linear-gradient(120deg,#5b8cff33,#34d39922 60%,transparent);
-  border:1px solid var(--b);border-radius:22px;padding:24px;margin-bottom:10px}
-.th-hero h2{margin:0;font-size:30px}.th-hero p{margin:6px 0 0;color:var(--m)}
-.th-import{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}
-.th-import input{background:var(--s2);border:1px solid var(--b);border-radius:12px;padding:10px 13px;color:var(--t);font:inherit;width:260px}
-.th-badge{font-size:11px;font-weight:700;letter-spacing:.06em;padding:3px 8px;border-radius:99px;background:#34d39926;color:#34d399}
+.th-pick{margin:0}
+.th-pv{all:unset;display:block;width:100%;cursor:pointer;position:relative;border-radius:14px}
+.th-pv::after{content:"Use on this PC";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(.92);opacity:0;
+  background:#000b;color:#fff;font-weight:700;font-size:13px;padding:7px 14px;border-radius:99px;transition:all .18s;pointer-events:none;white-space:nowrap}
+.th-pv:hover::after,.th-pv:focus-visible::after{opacity:1;transform:translate(-50%,-50%)}
+.th-card.on .th-pv::after{content:"In use"}
+.th-row{display:flex;align-items:center;gap:6px;padding:0 4px}.th-txt{flex:1;min-width:0}
+.th-name{font-weight:700;display:flex;gap:8px;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.th-by{color:var(--m);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.th-mini{display:flex;gap:2px;opacity:0;transition:opacity .15s}.th-card:hover .th-mini,.th-card:focus-within .th-mini{opacity:1}
+.th-mini form{margin:0}
+.th-ic{all:unset;cursor:pointer;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:var(--m)}
+.th-ic:hover,.th-ic:focus-visible{background:var(--s2);color:var(--t)}.th-ic svg{width:16px;height:16px}
+.th-badge{font-size:10px;font-weight:700;letter-spacing:.06em;padding:2px 7px;border-radius:99px;background:#34d39926;color:#34d399;flex:none}
+.th-import{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 18px}
+.th-import input{background:var(--s2);border:1px solid var(--b);border-radius:12px;padding:10px 13px;color:var(--t);font:inherit;width:280px}
 button.btn{color:var(--t);font:inherit;font-weight:600;font-size:14px}button.btn.p{color:#fff}
 .th-note{background:var(--s1);border:1px solid var(--b);border-radius:14px;padding:12px 16px;margin:0 0 16px}
+.th-sec{font-size:20px;margin:0 0 6px}
 """
 
 
 # Picking a theme reloads the page in its colours; this keeps you at the same spot on it.
 THEMES_JS = """(()=>{try{const y=sessionStorage.getItem('sr_th_y');if(y!==null){sessionStorage.removeItem('sr_th_y');
 scrollTo(0,+y);requestAnimationFrame(()=>scrollTo(0,+y))}}catch(e){}
-for(const f of document.querySelectorAll('form'))f.addEventListener('submit',()=>{try{sessionStorage.setItem('sr_th_y',scrollY)}catch(e){}})})()"""
+for(const f of document.querySelectorAll('form'))f.addEventListener('submit',()=>{try{sessionStorage.setItem('sr_th_y',scrollY)}catch(e){}});
+// one section at a time: the tab you were on, else the one with the theme in use
+const tabs=[...document.querySelectorAll('.th-tabs button')],panes=[...document.querySelectorAll('.th-pane')],has=k=>tabs.some(b=>b.dataset.t===k);
+function show(k){tabs.forEach(b=>b.classList.toggle('on',b.dataset.t===k));panes.forEach(p=>p.hidden=p.dataset.p!==k);try{sessionStorage.setItem('sr_th_tab',k)}catch(e){}}
+tabs.forEach(b=>b.onclick=()=>{show(b.dataset.t);history.replaceState(null,'','#'+b.dataset.t)});
+let k=({seasons:'season'})[location.hash.slice(1)]||location.hash.slice(1);
+if(!has(k))try{k=sessionStorage.getItem('sr_th_tab')}catch(e){}
+if(!has(k)){const on=document.querySelector('.th-pane .th-card.on');k=on?on.closest('.th-pane').dataset.p:'builtin'}
+show(k)})()"""
+
+
+TH_ICONS = {
+    "remix": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+    "copy": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>',
+    "done": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+    "delete": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+}
 
 
 def render_themes(addr, notice=""):
@@ -2165,37 +2195,45 @@ def render_themes(addr, notice=""):
     for src, t in all_themes():
         code = theme_code(t)
         on = t == cur
-        acts = (f'<form method="post" action="/themes/use"><input type="hidden" name="code" value="{code}">'
-                f'<button class="btn{" p" if not on else ""}" style="cursor:pointer">{"In use" if on else "Use on this PC"}</button></form>'
-                f'<a class="btn" href="/themes/make?code={code}">Remix</a>'
-                f'<button class="btn" style="cursor:pointer" onclick="navigator.clipboard.writeText(\'{code}\');this.textContent=\'Copied!\'">Copy code</button>')
+        # click a theme to use it; remix, copy (and delete, for yours) wait quietly until you point at it
+        mini = (f'<a class="th-ic" href="/themes/make?code={code}" title="Remix">{TH_ICONS["remix"]}</a>'
+                f'<button class="th-ic" title="Copy code" onclick="navigator.clipboard.writeText(\'{code}\');'
+                f'this.innerHTML=this.dataset.ok;this.title=\'Copied!\'" data-ok=\'{TH_ICONS["done"]}\'>{TH_ICONS["copy"]}</button>')
         if src == "mine":
-            acts += (f'<form method="post" action="/themes/delete" onsubmit="return confirm(\'Delete this theme?\')">'
-                     f'<input type="hidden" name="name" value="{html.escape(t["name"])}"><button class="btn" style="cursor:pointer">Delete</button></form>')
+            mini += (f'<form method="post" action="/themes/delete" onsubmit="return confirm(\'Delete this theme?\')">'
+                     f'<input type="hidden" name="name" value="{html.escape(t["name"])}">'
+                     f'<button class="th-ic" title="Delete">{TH_ICONS["delete"]}</button></form>')
+        by = ("Right now: " if t["name"] == AUTO_THEME else "by ") + t["author"]
         sections[src].append(
-            f'<div class="th-card{" on" if on else ""}">{theme_preview_html(t)}<div><div class="th-name">{html.escape(t["name"])}'
-            f'{"<span class=th-badge>IN USE</span>" if on else ""}</div><div class="th-by">{"Right now: " if t["name"] == AUTO_THEME else "by "}{html.escape(t["author"])}</div></div>'
-            f'<div class="th-acts">{acts}</div></div>')
-    hero = ('<div class="th-hero"><div><h2>Themes</h2><p>Give SaveRelay your own look. Each device picks its own theme: '
-            'this page sets the PC app, and the Wii U and Thor have their own Themes screens.</p></div>'
-            '<a class="btn p" href="/themes/make" style="font-size:16px;padding:12px 20px">Make your own</a>'
-            '<form class="th-import" method="post" action="/themes/save"><input name="code" placeholder="Paste a theme code (SR1-...)" required>'
-            '<button class="btn" style="cursor:pointer">Add</button></form></div>')
+            f'<div class="th-card{" on" if on else ""}"><form class="th-pick" method="post" action="/themes/use">'
+            f'<input type="hidden" name="code" value="{code}"><button class="th-pv" title="Use on this PC">{theme_preview_html(t, 130)}</button></form>'
+            f'<div class="th-row"><div class="th-txt"><div class="th-name">{html.escape(t["name"])}'
+            f'{"<span class=th-badge>IN USE</span>" if on else ""}</div><div class="th-by">{html.escape(by)}</div></div>'
+            f'<div class="th-mini">{mini}</div></div></div>')
+    hero = ('<div class="th-hero"><div><h2>Themes</h2><p>Click a theme to use it on this PC. The Wii U and Thor pick their own on '
+            'their Themes screens.</p></div><a class="btn p" href="/themes/make" style="font-size:15px;padding:11px 18px">Make your own</a></div>')
     note = f'<div class="th-note">{html.escape(notice)}</div>' if notice else ""
     gal = "".join(sections["gallery"]) or ('<div class="empty" style="grid-column:1/-1">No community themes yet. '
                                            'Make one and press "Submit to gallery" to be the first!</div>')
     mine = "".join(sections["mine"]) or ('<div class="empty" style="grid-column:1/-1">Themes you make or paste in show up here, '
                                          'and on your Wii U and Thor too.</div>')
-    body = (f"<style>{THEMES_CSS}</style>{hero}{note}"
-            f'{render_backgrounds()}'
-            f'<h2 class="th-sec" id="mine">My themes</h2><p class="th-sub">Made by you, or pasted in from a code.</p><div class="th-grid">{mine}</div>'
-            f'<h2 class="th-sec">Community gallery</h2><p class="th-sub">Shared by SaveRelay players.</p><div class="th-grid">{gal}</div>'
-            f'<h2 class="th-sec" id="seasons">Seasons &amp; holidays</h2><p class="th-sub">Pick <b>Seasons &amp; holidays</b> and SaveRelay '
-            f'changes by itself through the year: twinkling lights and snow at Christmas, fireworks at New Year, hearts on Valentine\'s Day, four-leaf clovers on '
-            f'St. Patrick\'s Day, bats and jack-o\'-lanterns at Halloween '
-            f'and the four seasons in between. Or pick any one of them yourself.</p><div class="th-grid">{"".join(sections["season"])}</div>'
-            f'<h2 class="th-sec">Built in</h2><p class="th-sub">Comes with SaveRelay.</p><div class="th-grid">{"".join(sections["builtin"])}</div>'
-            f"<script>{THEMES_JS}</script>")
+    tabs = [("builtin", "Built in", len(sections["builtin"])), ("season", "Seasons &amp; holidays", len(sections["season"])),
+            ("gallery", "Community", len(sections["gallery"])), ("mine", "My themes", len(sections["mine"])), ("pictures", "Picture", 0)]
+    bar = '<div class="th-tabs">' + "".join(
+        f'<button type="button" data-t="{k}">{label}{f"<i>{n}</i>" if n else ""}</button>' for k, label, n in tabs) + "</div>"
+    pane = lambda k, inner: f'<section class="th-pane" data-p="{k}">{inner}</section>'
+    body = (f"<style>{THEMES_CSS}</style>{hero}{note}{bar}"
+            + pane("builtin", f'<div class="th-grid">{"".join(sections["builtin"])}</div>')
+            + pane("season", '<p class="th-sub">Pick <b>Seasons &amp; holidays</b> and SaveRelay dresses up by itself: lights and snow '
+                             'at Christmas, fireworks at New Year, hearts, clovers, bats and jack-o\'-lanterns on their days, '
+                             'and the season the rest of the year.</p>'
+                             f'<div class="th-grid">{"".join(sections["season"])}</div>')
+            + pane("gallery", f'<p class="th-sub">Shared by SaveRelay players.</p><div class="th-grid">{gal}</div>')
+            + pane("mine", '<form class="th-import" method="post" action="/themes/save"><input name="code" '
+                           'placeholder="Paste a theme code (SR1-...)" required><button class="btn" style="cursor:pointer">Add</button></form>'
+                           f'<div class="th-grid">{mine}</div>')
+            + pane("pictures", render_backgrounds())
+            + f"<script>{THEMES_JS}</script>")
     return page("Themes - SaveRelay Hub", body, addr)
 
 
