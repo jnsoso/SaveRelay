@@ -423,7 +423,12 @@ class HubTest(unittest.TestCase):
     def test_season_themes(self):
         import datetime
         d = datetime.date
-        self.assertEqual(hub.season_theme(d(2026, 12, 17))["author"], "Christmas")
+        self.assertEqual(hub.season_theme(d(2026, 12, 25))["author"], "Christmas")
+        self.assertEqual(hub.season_theme(d(2026, 12, 24))["author"], "Christmas")
+        self.assertEqual(hub.season_theme(d(2026, 12, 17))["author"], "Autumn")
+        self.assertEqual(hub.season_theme(d(2026, 12, 23))["author"], "Winter")
+        self.assertEqual(hub.season_theme(d(2026, 11, 25))["author"], "Thanksgiving")
+        self.assertEqual(hub.season_theme(d(2026, 11, 24))["author"], "Autumn")
         self.assertEqual(hub.season_theme(d(2027, 1, 1))["author"], "New Year's")
         self.assertEqual(hub.season_theme(d(2026, 11, 26))["author"], "Thanksgiving")
         self.assertEqual(hub.season_theme(d(2026, 8, 1))["author"], "Summer")
