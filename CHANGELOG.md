@@ -241,7 +241,7 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
 - **Other regions.** A European copy's save goes into your US copy and the other way round.
 - **Wii U app is much snappier.** And the auto-backup plugin never holds up HOME for long.
 - **Faster opening.** With lots of games, saves are only re-read when their files changed.
-- **A darker theme.** Plus friendly device names everywhere ("from Nick's Thor").
+- **A darker theme.** Plus friendly device names everywhere ("from Alex's Thor").
 
 ### Fixed
 - **Wii U: HOME on the game list.** No more freezing there or during a transfer.
