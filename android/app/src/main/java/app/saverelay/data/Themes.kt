@@ -12,7 +12,10 @@ object Themes {
     val PATTERNS = listOf("none", "dots", "grid", "scanlines", "stars", "diagonal")
     val CORNERS = listOf("sharp", "normal", "round")
     /** Animated backgrounds, drawn in the theme's colours (see ThemeEffect, and srFx on the hub). */
-    val EFFECTS = listOf("none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora", "code")
+    val EFFECTS = listOf("none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora", "code",
+        "fireworks", "hearts", "leaves", "embers")
+    /** The hub's theme that follows the calendar (Christmas, Halloween, the seasons...): refreshed from the hub. */
+    const val AUTO = "Seasons & holidays"
 
     /** colours: bg, surface, surface2, border, text, muted, faint, accent, accent2 (0xRRGGBB). */
     data class Theme(val name: String, val author: String, val colours: List<Int>, val pattern: String,
