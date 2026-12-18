@@ -1767,19 +1767,20 @@ def season_theme(day=None):
     md = (d.month, d.day)
     nov1 = datetime.date(d.year, 11, 1)
     thanks = nov1 + datetime.timedelta(days=(3 - nov1.weekday()) % 7 + 21)     # 4th Thursday of November
-    if md >= (12, 30) or md <= (1, 2):
+    # holidays are special: just the day itself and the day before
+    if md in ((12, 31), (1, 1)):
         pick = "New Year's"
-    elif (2, 7) <= md <= (2, 14):
+    elif md in ((2, 13), (2, 14)):
         pick = "Valentine's Day"
-    elif (3, 14) <= md <= (3, 17):
+    elif md in ((3, 16), (3, 17)):
         pick = "St. Patrick's Day"
-    elif (7, 1) <= md <= (7, 5):
+    elif md in ((7, 3), (7, 4)):
         pick = "Fourth of July"
-    elif (10, 15) <= md <= (10, 31):
+    elif md in ((10, 30), (10, 31)):
         pick = "Halloween"
-    elif thanks - datetime.timedelta(days=6) <= d <= thanks + datetime.timedelta(days=1):
+    elif thanks - datetime.timedelta(days=1) <= d <= thanks:
         pick = "Thanksgiving"
-    elif (12, 1) <= md <= (12, 26):
+    elif md in ((12, 24), (12, 25)):
         pick = "Christmas"
     elif (3, 20) <= md <= (6, 20):
         pick = "Spring"
