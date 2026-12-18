@@ -7,9 +7,11 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
-## 1.0.0-beta.23 - Special days
+## 1.0.0-beta.24 - Special days
 
 ### Improved
+- **Wii U GPU test: faster.** The GPU now shrinks the picture for the GamePad as it copies it to
+  the screen, so the Wii U's processor has less to do every frame (testing the road to 60 fps).
 - **Holidays are special again.** Each holiday theme now shows for just two days, the day before
   and the day itself (Christmas Eve and Christmas Day, for example). The rest of the year it's the
   season.
