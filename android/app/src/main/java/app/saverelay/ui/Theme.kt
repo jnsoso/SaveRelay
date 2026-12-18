@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -241,6 +242,83 @@ fun ThemeEffect(effect: String = C.Effect, accent: Color = C.Accent, accent2: Co
                         canvas.drawText(glyphs[((q ushr 3) % glyphs.length)].toString(), x, y + paint.textSize * .35f, paint)
                     }
                 }
+            }
+            "fireworks" -> {
+                // five bursts taking turns: a spark rises, then bursts into a ring that falls and fades
+                val period = 2.6f
+                for (j in 0 until 5) {
+                    val tt = t + j * period / 5
+                    val k = floor(tt / period).toInt()
+                    val p = tt / period - k
+                    val s = (k % 97) * 13 + j * 7
+                    val x0 = (.12f + .76f * rnd(s + 1)) * w
+                    val y0 = (.1f + .35f * rnd(s + 2)) * h
+                    val c = if ((k + j) % 2 != 0) accent else accent2
+                    if (p < .2f) {
+                        val q = p / .2f
+                        dot(x0, h - (h - y0) * (1 - (1 - q) * (1 - q)), 5 * d, text, .7f)
+                        continue
+                    }
+                    val e = (p - .2f) / .8f
+                    val f = Math.pow((1 - e).toDouble(), 1.6).toFloat()
+                    val ex = 1 - (1 - e) * (1 - e) * (1 - e)
+                    for (i in 0 until 32) {
+                        val ang = i / 32f * 6.283f + rnd(s + i + 3) * .3f
+                        val r = (60 + 55 * rnd(s + i + 40)) * d * ex
+                        val x = x0 + kotlin.math.cos(ang) * r
+                        val y = y0 + sin(ang) * r + 38 * d * e * e
+                        val cc = if (i % 5 != 0) c else text
+                        dot(x, y, 6 * d, cc, .85f * f)
+                        drawRect(a(cc, .95f * f), Offset(x - d, y - d), Size(2 * d, 2 * d))
+                    }
+                }
+            }
+            "hearts" -> for (i in 0 until n(16000f)) {
+                val z = .35f + rnd(i) * .65f
+                val s = (6 + 12 * z) * d
+                val y = h + s - wrap(rnd(i + 2) * (h + 2 * s) + t * (10 + 22 * z) * d, h + 2 * s)
+                val x = rnd(i + 1) * w + sin(t * (.5f + .5f * rnd(i + 3)) + i * 1.3f) * 18 * d
+                val c = if (i % 3 != 0) accent else accent2
+                if (z > .85f) dot(x, y, s * 2.2f, c, .25f * z)
+                val heart = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(x, y + s * .55f)
+                    cubicTo(x - s * 1.1f, y - s * .15f, x - s * .45f, y - s * .95f, x, y - s * .35f)
+                    cubicTo(x + s * .45f, y - s * .95f, x + s * 1.1f, y - s * .15f, x, y + s * .55f)
+                    close()
+                }
+                drawPath(heart, a(c, .2f + .45f * z))
+            }
+            "leaves" -> for (i in 0 until n(9000f)) {
+                val z = .3f + rnd(i) * .7f
+                val s = (5 + 9 * z) * d
+                val y = wrap(rnd(i + 2) * (h + 40 * d) + t * (18 + 30 * z) * d, h + 40 * d) - 20 * d
+                val x = wrap(rnd(i + 1) * w + sin(t * (.5f + .6f * rnd(i + 3)) + i) * 40 * d * z + t * 10 * d, w)
+                val rt = t * (.8f + 1.2f * rnd(i + 4)) + i
+                val fl = .45f + .55f * kotlin.math.abs(kotlin.math.cos(t * (1 + rnd(i + 5)) + i))
+                val c = if (i % 3 != 0) accent else accent2
+                // a pointed oval (two curves meeting at the tips), spinning and tumbling as it falls
+                val leaf = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(-s, 0f)
+                    cubicTo(-s / 3, -s * .6f, s / 3, -s * .6f, s, 0f)
+                    cubicTo(s / 3, s * .6f, -s / 3, s * .6f, -s, 0f)
+                    close()
+                }
+                withTransform({
+                    translate(x, y)
+                    rotate(rt * 57.29578f, Offset.Zero)
+                    scale(1f, fl, Offset.Zero)
+                }) { drawPath(leaf, a(c, .3f + .5f * z)) }
+            }
+            "embers" -> for (i in 0 until n(9000f)) {
+                val z = .3f + rnd(i) * .7f
+                val y = h + 10 * d - wrap(rnd(i + 2) * (h + 20 * d) + t * (25 + 45 * z) * d, h + 20 * d)
+                val x = rnd(i + 1) * w + sin(t * (.7f + .8f * rnd(i + 3)) + i * 2.3f) * (20 + 20 * z) * d
+                val fk = .6f + .4f * sin(t * (6 + 6 * rnd(i + 4)) + i)
+                val al = (.45f + .55f * z) * fk * (.35f + .65f * (y / h).coerceIn(0f, 1f))
+                val c = if (i % 4 != 0) accent else accent2
+                val s = (1.5f + 1.5f * z) * d
+                dot(x, y, (6 + 10 * z) * d, c, .6f * al)
+                drawRect(a(text, .9f * al), Offset(x - s / 2, y - s / 2), Size(s, s))
             }
             "aurora" -> {
                 // curtains of light: thin vertical strips under a slow wavy line, each fading at both ends

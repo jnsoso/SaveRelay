@@ -195,6 +195,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             // You're looking at the app now, so don't also notify about these saves.
             if (hubState == HubState.ONLINE) runCatching { app.saverelay.data.NewSaveChecker.markSeen(getApplication<Application>(), hubSaves) }
+            // "Seasons & holidays" follows the calendar: pick up today's look from the hub.
+            if (hubState == HubState.ONLINE) refreshSeasonTheme()
             val locals = withContext(Dispatchers.IO) {
                 conns.flatMap { c -> runCatching { c.scan().map { it to c } }.getOrDefault(emptyList()) }
             }
@@ -380,6 +382,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // (after the line above, so the saved theme's name isn't overwritten by the default)
     init { loadSavedTheme(); loadPicture() }
+
+    private suspend fun refreshSeasonTheme() {
+        val cur = Themes.parseLine(settings.theme) ?: return
+        if (cur.name != Themes.AUTO) return
+        val fresh = withContext(Dispatchers.IO) { runCatching { Themes.load(settings.hub) }.getOrNull() }
+            ?.firstOrNull { it.name == Themes.AUTO } ?: return
+        if (fresh.line() != settings.theme) withContext(Dispatchers.Main) { useTheme(fresh) }
+    }
 
     private fun loadSavedTheme() {
         val t = Themes.parseLine(settings.theme) ?: return
