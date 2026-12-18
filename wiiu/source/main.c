@@ -551,6 +551,34 @@ static void theme_save(const UiTheme *t) {
     fclose(f);
 }
 
+// "Seasons & holidays" follows the calendar: the hub says which holiday or season it is today.
+#define AUTO_THEME "Seasons & holidays"
+static void theme_auto_sync(void) {
+    if (strcmp(g_theme.name, AUTO_THEME)) return;
+    HttpResult r;
+    if (http_get(g_app.hub_addr, "/api/themes", &r) == 0 && r.body.data) {
+        const char *p = (const char *)r.body.data;
+        while (*p) {
+            const char *end = strchr(p, '\n');
+            size_t len = end ? (size_t)(end - p) : strlen(p);
+            char line[400];
+            if (len >= sizeof(line)) len = sizeof(line) - 1;
+            memcpy(line, p, len); line[len] = 0;
+            UiTheme t;
+            if (ui_theme_parse(&t, line) == 0 && !strcmp(t.name, AUTO_THEME)) {
+                if (t.bg != g_theme.bg || t.accent != g_theme.accent || t.effect != g_theme.effect || strcmp(t.author, g_theme.author)) {
+                    ui_theme_use(&t);
+                    theme_save(&t);
+                }
+                break;
+            }
+            if (!end) break;
+            p = end + 1;
+        }
+    }
+    http_result_free(&r);
+}
+
 // Your background picture, from the hub's Themes page. Kept on the SD card as the hub sent it:
 // a line "BG <tag> <dim> 1280 720" and then the pixels (RGB). The tag says which picture and dim,
 // so the hub only sends it again when it changed.
@@ -719,7 +747,7 @@ static void refresh_hub(void) {
         g_app.hub_state = HUB_OFFLINE;
     }
     http_result_free(&r);
-    if (g_app.hub_state == HUB_ONLINE) background_sync();
+    if (g_app.hub_state == HUB_ONLINE) { background_sync(); theme_auto_sync(); }
 }
 
 static void scan_all(void) {

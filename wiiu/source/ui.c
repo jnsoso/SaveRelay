@@ -604,9 +604,10 @@ static void backdrop_rows(Canvas *c, int y0, int y1, int skip) {
 // Stars, snow, bubbles, fireflies, rain and aurora: the same effects, speeds and amounts as the
 // hub page (srFx) and the Thor. Everything that moves is worked out once a frame in ui_prepare
 // (fx_prepare), so the cores drawing bands of the frame only draw.
-const char *const UI_EFFECTS[FX_COUNT] = { "none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora", "code" };
+const char *const UI_EFFECTS[FX_COUNT] = { "none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora", "code",
+                                           "fireworks", "hearts", "leaves", "embers" };
 
-enum { FXK_SQUARE, FXK_CIRCLE, FXK_DOT, FXK_BUBBLE, FXK_LINE, FXK_FIREFLY, FXK_GLYPH };
+enum { FXK_SQUARE, FXK_CIRCLE, FXK_DOT, FXK_BUBBLE, FXK_LINE, FXK_FIREFLY, FXK_GLYPH, FXK_HEART, FXK_LEAF };
 typedef struct { float x, y, r, x2, y2; uint32_t col; int a; int kind; } FxPart;
 #define FX_MAX 1200
 #define AUR_N 161                       // aurora samples across the screen (every 8 pixels)
@@ -719,6 +720,60 @@ static void fx_prepare(App *a) {
             }
             break;
         }
+        case FX_FIREWORKS: {
+            // five bursts taking turns: a spark rises, then bursts into a ring that falls and fades
+            const float P = 2.6f;
+            for (int j = 0; j < 5; j++) {
+                float tt = t + j * P / 5;
+                int k = (int)(tt / P);
+                float p = tt / P - k;
+                int s = (k % 97) * 13 + j * 7;
+                float x0 = (.12f + .76f * fx_rnd(s + 1)) * W, y0 = (.1f + .35f * fx_rnd(s + 2)) * H;
+                uint32_t c = (k + j) % 2 ? c0 : c1;
+                if (p < .2f) { float q = p / .2f; fx_add(FXK_DOT, x0, H - (H - y0) * (1 - (1 - q) * (1 - q)), 5, c2, .7f); continue; }
+                float e = (p - .2f) / .8f, f = powf(1 - e, 1.6f), ex = 1 - (1 - e) * (1 - e) * (1 - e);
+                for (int i = 0; i < 32; i++) {
+                    float ang = i / 32.0f * 6.283f + fx_rnd(s + i + 3) * .3f, r = (60 + 55 * fx_rnd(s + i + 40)) * ex;
+                    float x = x0 + cosf(ang) * r, y = y0 + sinf(ang) * r + 38 * e * e;
+                    uint32_t cc = i % 5 ? c : c2;
+                    fx_add(FXK_DOT, x, y, 6, cc, .85f * f);
+                    fx_add(FXK_SQUARE, x, y, 2, cc, .95f * f);
+                }
+            }
+            break;
+        }
+        case FX_HEARTS:
+            for (int i = 0, n = FXN(16000); i < n; i++) {
+                float z = .35f + fx_rnd(i) * .65f, s = 6 + 12 * z;
+                float y = H + s - fx_wrap(fx_rnd(i + 2) * (H + 2 * s) + t * (10 + 22 * z), H + 2 * s);
+                float x = fx_rnd(i + 1) * W + sinf(t * (.5f + .5f * fx_rnd(i + 3)) + i * 1.3f) * 18;
+                uint32_t c = i % 3 ? c0 : c1;
+                if (z > .85f) fx_add(FXK_DOT, x, y, s * 2.2f, c, .25f * z);
+                fx_add(FXK_HEART, x, y, s, c, .2f + .45f * z);
+            }
+            break;
+        case FX_LEAVES:
+            for (int i = 0, n = FXN(9000); i < n; i++) {
+                float z = .3f + fx_rnd(i) * .7f, s = 5 + 9 * z;
+                float y = fx_wrap(fx_rnd(i + 2) * (H + 40) + t * (18 + 30 * z), H + 40) - 20;
+                float x = fx_wrap(fx_rnd(i + 1) * W + sinf(t * (.5f + .6f * fx_rnd(i + 3)) + i) * 40 * z + t * 10, W);
+                if (g_fx_n >= FX_MAX) break;
+                fx_add(FXK_LEAF, x, y, s, i % 3 ? c0 : c1, .3f + .5f * z);
+                g_fx[g_fx_n - 1].x2 = t * (.8f + 1.2f * fx_rnd(i + 4)) + i;                          // spin
+                g_fx[g_fx_n - 1].y2 = .45f + .55f * fabsf(cosf(t * (1 + fx_rnd(i + 5)) + i));      // tumble
+            }
+            break;
+        case FX_EMBERS:
+            for (int i = 0, n = FXN(9000); i < n; i++) {
+                float z = .3f + fx_rnd(i) * .7f;
+                float y = H + 10 - fx_wrap(fx_rnd(i + 2) * (H + 20) + t * (25 + 45 * z), H + 20);
+                float x = fx_rnd(i + 1) * W + sinf(t * (.7f + .8f * fx_rnd(i + 3)) + i * 2.3f) * (20 + 20 * z);
+                float fk = .6f + .4f * sinf(t * (6 + 6 * fx_rnd(i + 4)) + i), hy = y / H;
+                float al = (.45f + .55f * z) * fk * (.35f + .65f * (hy < 0 ? 0 : hy > 1 ? 1 : hy));
+                fx_add(FXK_DOT, x, y, 6 + 10 * z, i % 4 ? c0 : c1, .6f * al);
+                fx_add(FXK_SQUARE, x, y, 1.5f + 1.5f * z, c2, .9f * al);
+            }
+            break;
         case FX_AURORA:
             for (int b = 0; b < 3; b++) {
                 g_aur_len[b] = H * (.28f + .08f * b);
@@ -742,6 +797,24 @@ static float aur_grad(float v) {
     if (v < .15f) return v / .15f * .95f;
     if (v < .45f) return .95f - (v - .15f) / .3f * .63f;
     return .32f * (1 - (v - .45f) / .55f);
+}
+
+// Fill the union of up to three [start, end) pieces of one row (a heart's lobes and point).
+static void fill_spans(Canvas *c, int y, float *iv, int n, uint32_t col, int alpha) {
+    for (int i = 0; i < n; i++)
+        for (int j = i + 1; j < n; j++)
+            if (iv[2 * j] < iv[2 * i]) {
+                float a0 = iv[2 * i], a1 = iv[2 * i + 1];
+                iv[2 * i] = iv[2 * j]; iv[2 * i + 1] = iv[2 * j + 1]; iv[2 * j] = a0; iv[2 * j + 1] = a1;
+            }
+    int have = 0;
+    float s0 = 0, s1 = 0;
+    for (int i = 0; i < n; i++) {
+        if (have && iv[2 * i] <= s1) { if (iv[2 * i + 1] > s1) s1 = iv[2 * i + 1]; continue; }
+        if (have) gfx_rect(c, (int)(s0 + .5f), y, (int)(s1 + .5f) - (int)(s0 + .5f), 1, col, alpha);
+        s0 = iv[2 * i]; s1 = iv[2 * i + 1]; have = 1;
+    }
+    if (have) gfx_rect(c, (int)(s0 + .5f), y, (int)(s1 + .5f) - (int)(s0 + .5f), 1, col, alpha);
 }
 
 static void fx_draw(Canvas *c) {
@@ -800,6 +873,50 @@ static void fx_draw(Canvas *c) {
                 char str[2] = { (char)(int)p->r, 0 };
                 gfx_text(c, &font_small, (int)p->x - gfx_text_width(&font_small, str) / 2,
                          (int)p->y - font_small.line_h / 2, str, p->col);
+                break;
+            }
+            case FXK_HEART: {
+                // two round lobes on a point, drawn a row at a time
+                float s = p->r, lx = p->x - .32f * s, rx = p->x + .32f * s, cy = p->y - .28f * s, cr = .42f * s;
+                float ty = p->y - .2f * s, tip = p->y + .6f * s, hw = .74f * s;
+                int y0 = (int)(cy - cr), y1 = (int)tip + 1;
+                if (y0 < c->top) y0 = c->top;
+                if (y1 > c->h) y1 = c->h;
+                for (int yy = y0; yy < y1; yy++) {
+                    float fy = yy + .5f, dy = fy - cy, iv[6];
+                    int n = 0;
+                    if (dy * dy < cr * cr) {
+                        float hh = sqrtf(cr * cr - dy * dy);
+                        iv[n * 2] = lx - hh; iv[n * 2 + 1] = lx + hh; n++;
+                        iv[n * 2] = rx - hh; iv[n * 2 + 1] = rx + hh; n++;
+                    }
+                    if (fy >= ty && fy <= tip) {
+                        float tw = hw * (tip - fy) / (tip - ty);
+                        iv[n * 2] = p->x - tw; iv[n * 2 + 1] = p->x + tw; n++;
+                    }
+                    if (n) fill_spans(c, yy, iv, n, p->col, p->a);
+                }
+                break;
+            }
+            case FXK_LEAF: {
+                // a pointed oval, spinning (x2) and tumbling (y2 squashes it)
+                float s = p->r, cs = cosf(p->x2), sn = sinf(p->x2), fl = p->y2 < .2f ? .2f : p->y2;
+                int y0 = (int)(p->y - s), y1 = (int)(p->y + s) + 1;
+                if (y0 < c->top) y0 = c->top;
+                if (y1 > c->h) y1 = c->h;
+                for (int yy = y0; yy < y1; yy++) {
+                    float dy = yy + .5f - p->y;
+                    int found = 0, first = 0, last = 0;
+                    for (int xx = (int)(p->x - s); xx <= (int)(p->x + s); xx++) {
+                        float dx = xx + .5f - p->x, u = dx * cs + dy * sn, v = (-dx * sn + dy * cs) / fl, k = u / s;
+                        if (k > -1 && k < 1 && fabsf(v) < .45f * s * (1 - k * k)) {
+                            if (!found) first = xx;
+                            last = xx;
+                            found = 1;
+                        }
+                    }
+                    if (found) gfx_rect(c, first, yy, last - first + 1, 1, p->col, p->a);
+                }
                 break;
             }
             case FXK_FIREFLY:
