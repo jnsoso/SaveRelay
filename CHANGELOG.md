@@ -7,6 +7,18 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.22 - Seasons & holidays
+
+### New
+- **Seasons & holidays.** Pick the "Seasons & holidays" theme and SaveRelay dresses up by itself
+  through the year: snow for Christmas, fireworks for New Year's and the Fourth of July, hearts for
+  Valentine's Day, falling leaves for St. Patrick's Day and Thanksgiving, glowing embers for
+  Halloween, and Spring, Summer, Autumn and Winter in between. It's optional: pick it on the PC's
+  Themes page, the Thor or the Wii U, and each one follows the calendar from then on. Every holiday
+  and season is also a theme of its own, if you'd rather pick one yourself.
+- **Four new animated backgrounds.** Fireworks, hearts, falling leaves and embers, on the PC, the
+  Thor and the Wii U. Use them in your own themes too.
+
 ## 1.0.0-beta.21 - Tidy updates
 
 ### Fixed
