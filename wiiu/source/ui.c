@@ -605,9 +605,79 @@ static void backdrop_rows(Canvas *c, int y0, int y1, int skip) {
 // hub page (srFx) and the Thor. Everything that moves is worked out once a frame in ui_prepare
 // (fx_prepare), so the cores drawing bands of the frame only draw.
 const char *const UI_EFFECTS[FX_COUNT] = { "none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora", "code",
-                                           "fireworks", "hearts", "leaves", "embers" };
+                                           "fireworks", "hearts", "leaves", "embers", "clovers", "spooky", "festive" };
 
-enum { FXK_SQUARE, FXK_CIRCLE, FXK_DOT, FXK_BUBBLE, FXK_LINE, FXK_FIREFLY, FXK_GLYPH, FXK_HEART, FXK_LEAF };
+enum { FXK_SQUARE, FXK_CIRCLE, FXK_DOT, FXK_BUBBLE, FXK_LINE, FXK_FIREFLY, FXK_GLYPH, FXK_HEART, FXK_LEAF, FXK_MASK };
+
+// Shapes for the holidays (clovers, bats, jack-o'-lanterns), drawn once into small alpha masks
+// the first time they're needed, then stretched into place each frame (x2 says which mask).
+// The same shapes as the hub page and the Thor, in a 2 x 2 box centred on 0, 0.
+#define MK 56
+enum { MK_CLOVER = 0, MK_BAT = 32, MK_PBODY = 40, MK_PFACE, MK_PSTEM, MK_COUNT };
+static uint8_t g_mask[MK_COUNT][MK * MK];
+static int g_mask_ready;
+
+static int in_poly(const float *p, int n, float x, float y) {
+    int in = 0;
+    for (int i = 0, j = n - 1; i < n; j = i++) {
+        float xi = p[2 * i], yi = p[2 * i + 1], xj = p[2 * j], yj = p[2 * j + 1];
+        if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) in = !in;
+    }
+    return in;
+}
+
+static int in_ell(float x, float y, float cx, float cy, float rx, float ry) {
+    float dx = (x - cx) / rx, dy = (y - cy) / ry;
+    return dx * dx + dy * dy <= 1;
+}
+
+static int in_shape(int m, float x, float y) {
+    if (m < MK_BAT) {                       // a four-leaf clover with a stem, turned m/32 of the way round
+        float rt = m * (6.2831853f / 32), cr = cosf(rt), sr = sinf(rt);
+        float cu = x * cr + y * sr, cv = -x * sr + y * cr;
+        static const float stem[] = { -.04f, 0, .04f, 0, .3f, .95f, .22f, .97f };
+        if (in_poly(stem, 4, cu, cv)) return 1;
+        for (int k = 0; k < 4; k++) {
+            float a = k * 1.5707963f, c = cosf(a), s = sinf(a), u = cu * c + cv * s, v = -cu * s + cv * c;
+            if (in_ell(u, v, .52f, .21f, .25f, .25f) || in_ell(u, v, .52f, -.21f, .25f, .25f)) return 1;
+            if (u >= 0 && u <= .5f && fabsf(v) <= u * .92f) return 1;
+        }
+        return 0;
+    }
+    if (m < MK_PBODY) {                     // a bat, wings at one point of their flap
+        float f = sinf((m - MK_BAT + .5f) / 8 * 6.2831853f);
+        float w[14] = { .1f, -.12f, .98f, -.3f, .8f, .12f, .62f, 0, .45f, .16f, .28f, .04f, .12f, .18f };
+        for (int k = 0; k < 7; k++) w[2 * k + 1] += f * .55f * w[2 * k];
+        if (in_poly(w, 7, fabsf(x), y)) return 1;
+        static const float ear[] = { .02f, -.3f, .07f, -.46f, .11f, -.28f };
+        return in_ell(x, y, 0, .05f, .16f, .26f) || in_ell(x, y, 0, -.22f, .12f, .12f) || in_poly(ear, 3, fabsf(x), y);
+    }
+    if (m == MK_PBODY)
+        return in_ell(x, y, -.42f, 0, .52f, .8f) || in_ell(x, y, .42f, 0, .52f, .8f) || in_ell(x, y, 0, 0, .56f, .85f);
+    if (m == MK_PSTEM) return x > -.08f && x < .08f && y > -1.02f && y < -.72f;
+    static const float eye[] = { .15f, -.12f, .3f, -.4f, .45f, -.12f }, nose[] = { -.08f, .06f, 0, -.08f, .08f, .06f },
+                       mouth[] = { -.55f, .2f, .55f, .2f, .4f, .5f, .2f, .38f, 0, .55f, -.2f, .38f, -.4f, .5f };
+    return in_poly(eye, 3, fabsf(x), y) || in_poly(nose, 3, x, y) || in_poly(mouth, 7, x, y);
+}
+
+// groups: 1 clovers, 2 bats, 4 pumpkin
+static void masks_make(int groups) {
+    for (int m = 0; m < MK_COUNT; m++) {
+        int grp = m < MK_BAT ? 1 : m < MK_PBODY ? 2 : 4;
+        if (!(groups & grp) || (g_mask_ready & grp)) continue;
+        for (int py = 0; py < MK; py++)
+            for (int px = 0; px < MK; px++) {
+                int hit = 0;
+                for (int sy = 0; sy < 4; sy++)
+                    for (int sx = 0; sx < 4; sx++)
+                        hit += in_shape(m, (px + (sx + .5f) / 4) / MK * 2 - 1, (py + (sy + .5f) / 4) / MK * 2 - 1);
+                g_mask[m][py * MK + px] = (uint8_t)(hit * 255 / 16);
+            }
+    }
+    g_mask_ready |= groups;
+}
+
+static void fx_mask(int m, float x, float y, float r, uint32_t col, float alpha);
 typedef struct { float x, y, r, x2, y2; uint32_t col; int a; int kind; } FxPart;
 #define FX_MAX 1200
 #define AUR_N 161                       // aurora samples across the screen (every 8 pixels)
@@ -625,6 +695,12 @@ static void fx_add(int kind, float x, float y, float r, uint32_t col, float alph
     FxPart *p = &g_fx[g_fx_n++];
     p->kind = kind; p->x = x; p->y = y; p->r = r; p->col = col;
     p->a = (int)(alpha > 1 ? 255 : alpha * 255);
+}
+
+static void fx_mask(int m, float x, float y, float r, uint32_t col, float alpha) {
+    if (g_fx_n >= FX_MAX || alpha <= 0.004f) return;
+    fx_add(FXK_MASK, x, y, r, col, alpha);
+    g_fx[g_fx_n - 1].x2 = (float)m;
 }
 
 static void fx_prepare(App *a) {
@@ -660,6 +736,26 @@ static void fx_prepare(App *a) {
             }
             break;
         }
+        case FX_FESTIVE: {
+            // a string of twinkling lights along the top (then the snow, below)
+            static const uint32_t more[2] = { 0x4DABFF, 0x3DDC84 };
+            const float P = 220, sag = 26, top = 14, PI = 3.14159265f;
+            for (int j = 0; j * P < W; j++)
+                for (int s = 0; s < 16 && g_fx_n < FX_MAX; s++) {
+                    float u0 = s / 16.0f, u1 = (s + 1) / 16.0f;
+                    fx_add(FXK_LINE, j * P + u0 * P, top + sag * sinf(PI * u0), 1.5f, c2, .22f);
+                    g_fx[g_fx_n - 1].x2 = j * P + u1 * P; g_fx[g_fx_n - 1].y2 = top + sag * sinf(PI * u1);
+                }
+            for (int k = 0, nb = (int)ceilf(W / 40); k < nb; k++) {
+                float x = k * 40 + 20, y = top + sag * sinf(PI * fx_wrap(x, P) / P) + 7;
+                float tw = .55f + .45f * sinf(t * 2.2f + k * 1.9f) * sinf(t * .7f + k * .3f);
+                uint32_t c = k % 4 == 0 ? c0 : k % 4 == 1 ? c1 : more[k % 4 - 2];
+                fx_add(FXK_DOT, x, y, 16, c, .5f * tw);
+                fx_add(FXK_CIRCLE, x, y, 4.6f, c, .65f + .35f * tw);
+                fx_add(FXK_SQUARE, x, y - 6.5f, 2, c2, .35f);
+            }
+        }
+        // fall through: and snow
         case FX_SNOW:
             for (int i = 0, n = FXN(4200); i < n; i++) {
                 float z = .25f + fx_rnd(i) * .75f;
@@ -774,6 +870,47 @@ static void fx_prepare(App *a) {
                 fx_add(FXK_SQUARE, x, y, 1.5f + 1.5f * z, c2, .9f * al);
             }
             break;
+        case FX_CLOVERS:
+            if (!(g_mask_ready & 1)) masks_make(1);
+            for (int i = 0, n = FXN(11000); i < n; i++) {
+                float z = .3f + fx_rnd(i) * .7f, s = 9 + 11 * z, al = .3f + .5f * z;
+                float y = fx_wrap(fx_rnd(i + 2) * (H + 60) + t * (16 + 26 * z), H + 60) - 30;
+                float x = fx_wrap(fx_rnd(i + 1) * W + sinf(t * (.4f + .5f * fx_rnd(i + 3)) + i) * 30 * z + t * 6, W);
+                if (i % 6 == 0) {               // a lucky gold coin, glinting now and then
+                    float tw = .5f + .5f * sinf(t * 3 + i);
+                    fx_add(FXK_DOT, x, y, s * 1.6f, c1, .3f * tw);
+                    fx_add(FXK_CIRCLE, x, y, s * .5f, c1, al + .15f);
+                    if (tw > .85f) fx_add(FXK_SQUARE, x - s * .28f, y - s * .62f, 2, 0xFFFFFF, (tw - .85f) * 5);
+                    continue;
+                }
+                float rt = t * (.5f + .8f * fx_rnd(i + 4)) * (i % 2 ? 1 : -1) + i;
+                fx_mask(MK_CLOVER + ((int)(fx_wrap(rt, 6.2831853f) / 6.2831853f * 32) & 31), x, y, s, c0, al);
+            }
+            break;
+        case FX_SPOOKY: {
+            if ((g_mask_ready & 6) != 6) masks_make(6);
+            fx_add(FXK_DOT, W * .84f, H * .2f, 150, c2, .1f);        // the moon
+            fx_add(FXK_CIRCLE, W * .84f, H * .2f, 46, c2, .16f);
+            int np = (int)(area / 150000 + .5f), nbat = (int)(area / 60000 + .5f);
+            for (int i = 0; i < (np < 3 ? 3 : np); i++) {             // jack-o'-lanterns floating up
+                float z = .4f + fx_rnd(i + 50) * .6f, r = 16 + 14 * z;
+                float y = H + 2 * r - fx_wrap(fx_rnd(i + 52) * (H + 4 * r) + t * (8 + 8 * z), H + 4 * r);
+                float x = fx_rnd(i + 51) * W + sinf(t * .5f + i * 2.1f) * 20;
+                float fk = .75f + .25f * sinf(t * 9 + i * 3) * sinf(t * 5.3f + i);
+                fx_add(FXK_DOT, x, y, r * 3, c0, .22f * fk);
+                fx_mask(MK_PBODY, x, y, r, c0, .75f + .2f * z);
+                fx_mask(MK_PSTEM, x, y, r, 0x4C8C3C, .9f);
+                fx_mask(MK_PFACE, x, y, r, 0xFFD54A, .85f * fk);
+            }
+            for (int i = 0; i < (nbat < 4 ? 4 : nbat); i++) {          // bats, flapping
+                float z = .35f + fx_rnd(i + 60) * .65f, bw = 18 + 22 * z, dir = i % 2 ? 1 : -1;
+                float x = fx_wrap(fx_rnd(i + 61) * (W + 200) + dir * t * (40 + 50 * z), W + 200) - 100;
+                float y = (.08f + .5f * fx_rnd(i + 62)) * H + sinf(t * (.7f + .5f * fx_rnd(i + 63)) + i) * 25;
+                float ph = fx_wrap(t * (7 + 4 * fx_rnd(i + 64)) + i, 6.2831853f);
+                fx_mask(MK_BAT + ((int)(ph / 6.2831853f * 8) & 7), x, y, bw, c1, .5f + .35f * z);
+            }
+            break;
+        }
         case FX_AURORA:
             for (int b = 0; b < 3; b++) {
                 g_aur_len[b] = H * (.28f + .08f * b);
@@ -917,6 +1054,13 @@ static void fx_draw(Canvas *c) {
                     }
                     if (found) gfx_rect(c, first, yy, last - first + 1, 1, p->col, p->a);
                 }
+                break;
+            }
+            case FXK_MASK: {
+                Canvas cc = *c;                                      // the button hints along the bottom stay clean
+                if (cc.h > FOOTER_Y - 4) cc.h = FOOTER_Y - 4;
+                if (cc.top < cc.h)
+                    gfx_mask(&cc, g_mask[(int)p->x2], MK, MK, p->x - p->r, p->y - p->r, 2 * p->r, 2 * p->r, p->col, p->a);
                 break;
             }
             case FXK_FIREFLY:

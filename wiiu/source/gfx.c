@@ -32,6 +32,27 @@ static inline void span(uint32_t *row, int x0, int x1, uint32_t color, int a) {
     }
 }
 
+void gfx_mask(Canvas *c, const uint8_t *mask, int mw, int mh, float x, float y, float w, float h, uint32_t color, int alpha) {
+    if (w < 1 || h < 1 || alpha <= 0) return;
+    int x0 = (int)x, y0 = (int)y, x1 = (int)(x + w) + 1, y1 = (int)(y + h) + 1;
+    if (x0 < 0) x0 = 0;
+    if (y0 < c->top) y0 = c->top;
+    if (x1 > c->w) x1 = c->w;
+    if (y1 > c->h) y1 = c->h;
+    float sx = mw / w, sy = mh / h;
+    for (int j = y0; j < y1; j++) {
+        int my = (int)((j + .5f - y) * sy);
+        if (my < 0 || my >= mh) continue;
+        const uint8_t *mr = mask + my * mw;
+        uint32_t *row = &c->px[j * c->w];
+        for (int i = x0; i < x1; i++) {
+            int mx = (int)((i + .5f - x) * sx);
+            if (mx < 0 || mx >= mw || !mr[mx]) continue;
+            row[i] = blend(row[i], color, mr[mx] * alpha / 255);
+        }
+    }
+}
+
 static inline void plot(Canvas *c, int x, int y, uint32_t color, int a) {
     if ((unsigned)x >= (unsigned)c->w || y < c->top || y >= c->h) return;
     uint32_t *p = &c->px[y * c->w + x];

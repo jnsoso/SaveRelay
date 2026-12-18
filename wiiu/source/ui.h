@@ -12,7 +12,7 @@ typedef enum { VIEW_LIST, VIEW_CONFIRM, VIEW_BUSY, VIEW_MESSAGE, VIEW_SETTINGS, 
 enum { PAT_NONE, PAT_DOTS, PAT_GRID, PAT_SCANLINES, PAT_STARS, PAT_DIAGONAL };
 // Animated backgrounds (the same as the hub page's srFx and the Thor's ThemeEffect).
 enum { FX_NONE, FX_STARS, FX_SNOW, FX_BUBBLES, FX_FIREFLIES, FX_RAIN, FX_AURORA, FX_CODE,
-       FX_FIREWORKS, FX_HEARTS, FX_LEAVES, FX_EMBERS, FX_COUNT };
+       FX_FIREWORKS, FX_HEARTS, FX_LEAVES, FX_EMBERS, FX_CLOVERS, FX_SPOOKY, FX_FESTIVE, FX_COUNT };
 extern const char *const UI_EFFECTS[FX_COUNT];
 typedef struct {
     uint32_t bg, surface, surface2, border, text, muted, faint, accent, accent2;

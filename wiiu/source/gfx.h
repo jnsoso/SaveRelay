@@ -51,6 +51,8 @@ void gfx_soft_dot(Canvas *c, float cx, float cy, float r, uint32_t color, int al
 // Add colour (0xRRGGBB, scaled by k/256) onto row[x0..x1): light adding up, like a glow.
 void gfx_add_span(uint32_t *row, int x0, int x1, uint32_t color, int k);
 void gfx_line(Canvas *c, float x0, float y0, float x1, float y1, float thick, uint32_t color, int alpha);
+// An alpha mask (mw x mh, 0..255) stretched over the box at (x, y), size w x h, in one colour.
+void gfx_mask(Canvas *c, const uint8_t *mask, int mw, int mh, float x, float y, float w, float h, uint32_t color, int alpha);
 // Anti-aliased ring stroke from angle a0 sweeping `sweep` radians clockwise (0 = 3 o'clock).
 // fade > 0 makes the start of the arc fade out over that fraction of it (a spinner's tail).
 void gfx_arc(Canvas *c, float cx, float cy, float r, float thick, float a0, float sweep,
