@@ -158,6 +158,44 @@ fun ThemeEffect(effect: String = C.Effect, accent: Color = C.Accent, accent2: Co
         fun dot(x: Float, y: Float, r: Float, c: Color, al: Float) = drawCircle(
             Brush.radialGradient(0f to a(c, al), .35f to a(c, al * .45f), 1f to Color.Transparent, center = Offset(x, y), radius = r),
             r, Offset(x, y))
+        // shapes for the holidays, all drawn the same way round so overlapping parts fill as one
+        fun poly(p: androidx.compose.ui.graphics.Path, vararg xy: Float) {
+            p.moveTo(xy[0], xy[1])
+            var k = 2
+            while (k < xy.size) { p.lineTo(xy[k], xy[k + 1]); k += 2 }
+            p.close()
+        }
+        fun ell(p: androidx.compose.ui.graphics.Path, cx: Float, cy: Float, rx: Float, ry: Float) {
+            p.moveTo(cx + rx, cy)
+            for (k in 1..23) { val an = k * 6.2831853f / 24; p.lineTo(cx + rx * kotlin.math.cos(an), cy + ry * sin(an)) }
+            p.close()
+        }
+        fun lights() {
+            // a string of twinkling Christmas lights along the top
+            val per = 220 * d
+            val sag = 26 * d
+            val y0 = 14 * d
+            val cols = listOf(accent, accent2, Color(0xFF4DABFF), Color(0xFF3DDC84))
+            var j = 0
+            while (j * per < w) {
+                for (s in 0 until 16) {
+                    val u0 = s / 16f
+                    val u1 = (s + 1) / 16f
+                    drawLine(a(text, .22f), Offset(j * per + u0 * per, y0 + sag * sin(3.1415927f * u0)),
+                        Offset(j * per + u1 * per, y0 + sag * sin(3.1415927f * u1)), 1.5f * d)
+                }
+                j++
+            }
+            for (k in 0 until kotlin.math.ceil(w / (40 * d)).toInt()) {
+                val x = k * 40 * d + 20 * d
+                val y = y0 + sag * sin(3.1415927f * ((x % per) / per)) + 7 * d
+                val tw = .55f + .45f * sin(t * 2.2f + k * 1.9f) * sin(t * .7f + k * .3f)
+                val c = cols[k % 4]
+                dot(x, y, 16 * d, c, .5f * tw)
+                drawOval(a(c, .65f + .35f * tw), Offset(x - 4 * d, y - 5.6f * d), Size(8 * d, 11.2f * d))
+                drawRect(a(text, .35f), Offset(x - 1.5f * d, y - 7.5f * d), Size(3 * d, 3 * d))
+            }
+        }
         when (effect) {
             "stars" -> {
                 for (i in 0 until n(3200f)) {
@@ -182,12 +220,15 @@ fun ThemeEffect(effect: String = C.Effect, accent: Color = C.Accent, accent2: Co
                         Offset(x, y), Offset(x - len, y - len * .46f), 1.6f * d)
                 }
             }
-            "snow" -> for (i in 0 until n(4200f)) {
+            "snow", "festive" -> {
+            if (effect == "festive") lights()
+            for (i in 0 until n(4200f)) {
                 val z = .25f + rnd(i) * .75f
                 val y = wrap(rnd(i + 2) * (h + 30) + t * (14 + 34 * z) * d, h + 30) - 15
                 val x = wrap(rnd(i + 1) * w + sin(t * (.4f + .6f * rnd(i + 3)) + i) * 22 * d * z + t * 6 * d, w)
                 val r = (.8f + 2.6f * z) * d
                 if (z > .8f) dot(x, y, r * 2.4f, text, .55f * z) else drawCircle(a(text, .2f + .55f * z), r, Offset(x, y))
+            }
             }
             "bubbles" -> for (i in 0 until n(15000f)) {
                 val z = .3f + rnd(i) * .7f
@@ -241,6 +282,77 @@ fun ThemeEffect(effect: String = C.Effect, accent: Color = C.Accent, accent2: Co
                             else a(accent, .75f * Math.pow((1.0 - k.toDouble() / len), 1.4).toFloat()).toArgb()
                         canvas.drawText(glyphs[((q ushr 3) % glyphs.length)].toString(), x, y + paint.textSize * .35f, paint)
                     }
+                }
+            }
+            "clovers" -> for (i in 0 until n(11000f)) {
+                val z = .3f + rnd(i) * .7f
+                val s = (9 + 11 * z) * d
+                val y = wrap(rnd(i + 2) * (h + 60 * d) + t * (16 + 26 * z) * d, h + 60 * d) - 30 * d
+                val x = wrap(rnd(i + 1) * w + sin(t * (.4f + .5f * rnd(i + 3)) + i) * 30 * d * z + t * 6 * d, w)
+                val al = .3f + .5f * z
+                if (i % 6 == 0) {   // a lucky gold coin, glinting now and then
+                    val tw = .5f + .5f * sin(t * 3 + i)
+                    dot(x, y, s * 1.6f, accent2, .3f * tw)
+                    drawCircle(a(accent2, al + .15f), s * .5f, Offset(x, y))
+                    drawCircle(a(text, .35f * al), s * .34f, Offset(x, y), style = Stroke(1.2f * d))
+                    if (tw > .85f) {
+                        drawRect(a(Color.White, (tw - .85f) * 5), Offset(x - s * .5f, y - s * .62f - .6f * d), Size(s * .45f, 1.2f * d))
+                        drawRect(a(Color.White, (tw - .85f) * 5), Offset(x - s * .28f - .6f * d, y - s * .85f), Size(1.2f * d, s * .45f))
+                    }
+                    continue
+                }
+                val rt = t * (.5f + .8f * rnd(i + 4)) * (if (i % 2 != 0) 1 else -1) + i
+                val p = androidx.compose.ui.graphics.Path()
+                for (k in 0 until 4) {
+                    val c = kotlin.math.cos(k * 1.5707964f)
+                    val sn = sin(k * 1.5707964f)
+                    ell(p, .52f * c - .21f * sn, .52f * sn + .21f * c, .25f, .25f)
+                    ell(p, .52f * c + .21f * sn, .52f * sn - .21f * c, .25f, .25f)
+                    poly(p, 0f, 0f, .5f * c + .46f * sn, .5f * sn - .46f * c, .5f * c - .46f * sn, .5f * sn + .46f * c)
+                }
+                poly(p, -.04f, 0f, .04f, 0f, .3f, .95f, .22f, .97f)
+                withTransform({ translate(x, y); rotate(rt * 57.29578f, Offset.Zero); scale(s, s, Offset.Zero) }) { drawPath(p, a(accent, al)) }
+            }
+            "spooky" -> {
+                // a pale moon, jack-o'-lanterns floating up, and bats flapping across
+                dot(w * .84f, h * .2f, 150 * d, text, .1f)
+                drawCircle(a(text, .16f), 46 * d, Offset(w * .84f, h * .2f))
+                for (i in 0 until kotlin.math.max(3, (area / 150000f).roundToInt())) {
+                    val z = .4f + rnd(i + 50) * .6f
+                    val r = (16 + 14 * z) * d
+                    val y = h + 2 * r - wrap(rnd(i + 52) * (h + 4 * r) + t * (8 + 8 * z) * d, h + 4 * r)
+                    val x = rnd(i + 51) * w + sin(t * .5f + i * 2.1f) * 20 * d
+                    val fk = .75f + .25f * sin(t * 9 + i * 3) * sin(t * 5.3f + i)
+                    dot(x, y, r * 3, accent, .22f * fk)
+                    val body = androidx.compose.ui.graphics.Path()
+                    ell(body, -.42f, 0f, .52f, .8f); ell(body, .42f, 0f, .52f, .8f); ell(body, 0f, 0f, .56f, .85f)
+                    val face = androidx.compose.ui.graphics.Path()
+                    poly(face, -.45f, -.12f, -.3f, -.4f, -.15f, -.12f)
+                    poly(face, .15f, -.12f, .3f, -.4f, .45f, -.12f)
+                    poly(face, -.08f, .06f, 0f, -.08f, .08f, .06f)
+                    poly(face, -.55f, .2f, .55f, .2f, .4f, .5f, .2f, .38f, 0f, .55f, -.2f, .38f, -.4f, .5f)
+                    withTransform({ translate(x, y); scale(r, r, Offset.Zero) }) {
+                        drawPath(body, a(accent, .75f + .2f * z))
+                        drawRect(Color(0xE64C8C3C), Offset(-.08f, -1.02f), Size(.16f, .3f))
+                        drawPath(face, a(Color(0xFFFFD54A), .85f * fk))
+                    }
+                }
+                for (i in 0 until kotlin.math.max(4, (area / 60000f).roundToInt())) {
+                    val z = .35f + rnd(i + 60) * .65f
+                    val bw = (18 + 22 * z) * d
+                    val dir = if (i % 2 != 0) 1f else -1f
+                    val x = wrap(rnd(i + 61) * (w + 200 * d) + dir * t * (40 + 50 * z) * d, w + 200 * d) - 100 * d
+                    val y = (.08f + .5f * rnd(i + 62)) * h + sin(t * (.7f + .5f * rnd(i + 63)) + i) * 25 * d
+                    val f = sin(t * (7 + 4 * rnd(i + 64)) + i)
+                    val wing = floatArrayOf(.1f, -.12f, .98f, -.3f, .8f, .12f, .62f, 0f, .45f, .16f, .28f, .04f, .12f, .18f)
+                    for (k in wing.indices step 2) wing[k + 1] += f * .55f * wing[k]
+                    val left = FloatArray(wing.size)
+                    for (k in 0 until 7) { left[2 * k] = -wing[2 * (6 - k)]; left[2 * k + 1] = wing[2 * (6 - k) + 1] }
+                    val bat = androidx.compose.ui.graphics.Path()
+                    poly(bat, *wing); poly(bat, *left)
+                    ell(bat, 0f, .05f, .16f, .26f); ell(bat, 0f, -.22f, .12f, .12f)
+                    poly(bat, -.11f, -.28f, -.07f, -.46f, -.02f, -.3f); poly(bat, .02f, -.3f, .07f, -.46f, .11f, -.28f)
+                    withTransform({ translate(x, y); scale(bw, bw, Offset.Zero) }) { drawPath(bat, a(accent2, .5f + .35f * z)) }
                 }
             }
             "fireworks" -> {
