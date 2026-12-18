@@ -332,8 +332,9 @@ static void present(void) {
     g_tv_dst = NULL;
     if (g_tv_img_pitch == UI_W) g_draw.px = g_tv_img;
     else { g_tv_dst = g_tv_img; g_tv_pitch = g_tv_img_pitch; }
-    g_pad_dst = g_drc_img;
-    g_pad_pitch = g_drc_img_pitch;
+    // The GamePad gets the TV picture, shrunk by the GPU as it copies it out: free, instead of
+    // the processor shrinking 1280x720 to 854x480 every frame.
+    g_pad_dst = NULL;
     g_band_next = 0;
     int n = g_workers;
     for (int i = 0; i < WORKERS + 1; i++) g_t_render[i] = g_t_out[i] = 0;
@@ -348,7 +349,7 @@ static void present(void) {
     WHBGfxBeginRenderTV();
     GX2CopyColorBufferToScanBuffer(&g_tv_cb, GX2_SCAN_TARGET_TV);
     WHBGfxBeginRenderDRC();
-    GX2CopyColorBufferToScanBuffer(&g_drc_cb, GX2_SCAN_TARGET_DRC);
+    GX2CopyColorBufferToScanBuffer(&g_tv_cb, GX2_SCAN_TARGET_DRC);
     WHBGfxFinishRender();
     g_app.frame++;
     float tr = 0, to = 0;
