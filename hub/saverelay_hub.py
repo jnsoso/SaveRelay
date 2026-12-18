@@ -38,7 +38,7 @@ KEEP_VERSIONS = 30
 
 ID_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 def device_id(name):
-    """'Nick's Thor' -> 'Nicks-Thor'. Device names are typed by people, so tidy them up
+    """'Alex's Thor' -> 'Alexs-Thor'. Device names are typed by people, so tidy them up
     instead of rejecting them. Names that are already fine stay exactly the same."""
     if not name:
         return name
