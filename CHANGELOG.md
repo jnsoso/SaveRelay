@@ -7,6 +7,13 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.23 - Special days
+
+### Improved
+- **Holidays are special again.** Each holiday theme now shows for just two days, the day before
+  and the day itself (Christmas Eve and Christmas Day, for example). The rest of the year it's the
+  season.
+
 ## 1.0.0-beta.22 - Seasons & holidays
 
 ### New
