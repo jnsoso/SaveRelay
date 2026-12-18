@@ -7,6 +7,13 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.25 - A tidier Themes page
+
+### Improved
+- **A tidier Themes page.** Themes are now in tabs (Built in, Seasons & holidays, Community, My themes
+  and Picture), so you see one set at a time. Click a theme to use it. Remix and Copy code show up
+  as small buttons when you point at a theme, instead of three big buttons on every card.
+
 ## 1.0.0-beta.24 - Holiday magic
 
 ### New
