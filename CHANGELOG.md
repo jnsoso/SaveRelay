@@ -7,14 +7,19 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
-## 1.0.0-beta.24 - Special days
+## 1.0.0-beta.24 - Holiday magic
+
+### New
+- **Every holiday gets its own animation.** St. Patrick's Day: four-leaf clovers spinning down
+  with glinting gold coins. Halloween: bats flapping across a pale moon and jack-o'-lanterns
+  floating up with flickering faces. Christmas: a string of twinkling coloured lights along the
+  top, with snow falling. On the PC, the Thor and the Wii U.
 
 ### Improved
+- **Holidays are special.** Each holiday theme shows for just two days: the day before and the
+  day itself (Christmas Eve and Christmas Day, for example). The rest of the year it's the season.
 - **Wii U GPU test: faster.** The GPU now shrinks the picture for the GamePad as it copies it to
   the screen, so the Wii U's processor has less to do every frame (testing the road to 60 fps).
-- **Holidays are special again.** Each holiday theme now shows for just two days, the day before
-  and the day itself (Christmas Eve and Christmas Day, for example). The rest of the year it's the
-  season.
 
 ## 1.0.0-beta.22 - Seasons & holidays
 
