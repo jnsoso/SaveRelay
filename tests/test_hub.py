@@ -263,6 +263,42 @@ class HubTest(unittest.TestCase):
         finally:
             hub.KEEP_VERSIONS = old
 
+    def test_pinned_versions_are_kept_forever(self):
+        game = "000500001012be01"
+        old = hub.KEEP_VERSIONS
+        hub.KEEP_VERSIONS = 3
+        try:
+            self.upload("wiiu", game, [("user/80000001/s", b"v1")])
+            self.assertEqual(self.get(f"/api/pin/wiiu/{game}/1?on=1"), b"OK\n")
+            for i in range(2, 8):
+                self.upload("wiiu", game, [("user/80000001/s", f"v{i}".encode())])
+            ids = [int(h[0]) for h in self.lines(f"/api/history/wiiu/{game}")]
+            self.assertEqual(ids, [7, 6, 5, 1])       # 3 newest + the pinned one
+            self.assertIn("pinned", self.get(f"/game/wiiu/{game}").decode())
+            # unpinning from the page lets it be cleared out next time
+            self.post(f"/pin/wiiu/{game}/1", b"on=0")
+            self.upload("wiiu", game, [("user/80000001/s", b"v8")])
+            self.assertNotIn(1, [int(h[0]) for h in self.lines(f"/api/history/wiiu/{game}")])
+            self.assertEqual(self.get_err(f"/api/pin/wiiu/{game}/99")[0], 404)
+        finally:
+            hub.KEEP_VERSIONS = old
+
+    def test_restore_preview(self):
+        game = "000500001012be02"
+        self.upload("wiiu", game, [("user/80000001/a", b"old"), ("user/80000001/b", b"same"),
+                                   ("user/80000001/c", b"only then")])
+        self.upload("wiiu", game, [("user/80000002/a", b"newer!"), ("user/80000002/b", b"same"),
+                                   ("user/80000002/d", b"only now")])
+        rows = self.lines(f"/api/compare/wiiu/{game}/1")
+        self.assertEqual(rows[0], ["2", "1"])
+        self.assertEqual(rows[1:], [["changed", "user/*/a", "6", "3"], ["new", "user/*/c", "-1", "9"],
+                                    ["gone", "user/*/d", "8", "-1"], ["same", "user/*/b", "4", "4"]])
+        page = self.get(f"/compare/wiiu/{game}/1").decode()
+        self.assertIn("Restore v1", page)
+        self.assertIn("1 file go back", page)
+        self.assertIn(f"/compare/wiiu/{game}/1", self.get(f"/game/wiiu/{game}").decode())
+        self.assertEqual(self.get_err(f"/compare/wiiu/{game}/9")[0], 404)
+
     def test_icon_from_wii_u_save(self):
         game = "0005000010176900"
         self.upload("wiiu", game, [("user/80000001/s", b"1"), ("meta/iconTex.tga", tga())])
