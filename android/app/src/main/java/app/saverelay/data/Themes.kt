@@ -13,7 +13,7 @@ object Themes {
     val CORNERS = listOf("sharp", "normal", "round")
     /** Animated backgrounds, drawn in the theme's colours (see ThemeEffect, and srFx on the hub). */
     val EFFECTS = listOf("none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora", "code",
-        "fireworks", "hearts", "leaves", "embers", "clovers", "spooky", "festive")
+        "fireworks", "hearts", "leaves", "embers", "clovers", "spooky", "festive", "harvest")
     /** The hub's theme that follows the calendar (Christmas, Halloween, the seasons...): refreshed from the hub. */
     const val AUTO = "Seasons & holidays"
 
