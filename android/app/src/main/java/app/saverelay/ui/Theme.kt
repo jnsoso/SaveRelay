@@ -315,8 +315,8 @@ fun ThemeEffect(effect: String = C.Effect, accent: Color = C.Accent, accent2: Co
             }
             "spooky" -> {
                 // a pale moon, jack-o'-lanterns floating up, and bats flapping across
-                dot(w * .84f, h * .2f, 150 * d, text, .1f)
-                drawCircle(a(text, .16f), 46 * d, Offset(w * .84f, h * .2f))
+                dot(w * .84f, h * .2f, 170 * d, text, .14f)
+                drawCircle(a(text, .28f), 50 * d, Offset(w * .84f, h * .2f))
                 for (i in 0 until kotlin.math.max(3, (area / 150000f).roundToInt())) {
                     val z = .4f + rnd(i + 50) * .6f
                     val r = (16 + 14 * z) * d
@@ -344,15 +344,75 @@ fun ThemeEffect(effect: String = C.Effect, accent: Color = C.Accent, accent2: Co
                     val x = wrap(rnd(i + 61) * (w + 200 * d) + dir * t * (40 + 50 * z) * d, w + 200 * d) - 100 * d
                     val y = (.08f + .5f * rnd(i + 62)) * h + sin(t * (.7f + .5f * rnd(i + 63)) + i) * 25 * d
                     val f = sin(t * (7 + 4 * rnd(i + 64)) + i)
-                    val wing = floatArrayOf(.1f, -.12f, .98f, -.3f, .8f, .12f, .62f, 0f, .45f, .16f, .28f, .04f, .12f, .18f)
+                    // a black bat with pointed ears and scalloped wings, and a faint rim of light
+                    val wing = floatArrayOf(.08f, -.12f, .3f, -.3f, .6f, -.4f, 1f, -.22f, .82f, -.02f, .74f, .14f, .58f, 0f,
+                        .48f, .2f, .32f, .04f, .2f, .18f, .08f, .1f)
                     for (k in wing.indices step 2) wing[k + 1] += f * .55f * wing[k]
+                    val nw = wing.size / 2
                     val left = FloatArray(wing.size)
-                    for (k in 0 until 7) { left[2 * k] = -wing[2 * (6 - k)]; left[2 * k + 1] = wing[2 * (6 - k) + 1] }
+                    for (k in 0 until nw) { left[2 * k] = -wing[2 * (nw - 1 - k)]; left[2 * k + 1] = wing[2 * (nw - 1 - k) + 1] }
                     val bat = androidx.compose.ui.graphics.Path()
                     poly(bat, *wing); poly(bat, *left)
-                    ell(bat, 0f, .05f, .16f, .26f); ell(bat, 0f, -.22f, .12f, .12f)
-                    poly(bat, -.11f, -.28f, -.07f, -.46f, -.02f, -.3f); poly(bat, .02f, -.3f, .07f, -.46f, .11f, -.28f)
-                    withTransform({ translate(x, y); scale(bw, bw, Offset.Zero) }) { drawPath(bat, a(accent2, .5f + .35f * z)) }
+                    ell(bat, 0f, .04f, .13f, .24f); ell(bat, 0f, -.2f, .1f, .1f)
+                    poly(bat, -.11f, -.24f, -.08f, -.42f, -.03f, -.26f); poly(bat, .03f, -.26f, .08f, -.42f, .11f, -.24f)
+                    withTransform({ translate(x, y); scale(bw, bw, Offset.Zero) }) {
+                        drawPath(bat, a(text, .22f), style = Stroke(.06f, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+                        drawPath(bat, Color(0xF008060A))
+                    }
+                }
+            }
+            "harvest" -> {
+                // maple leaves and acorns tumbling down, and a turkey in the corner
+                val half = floatArrayOf(0f, -1f, .15f, -.6f, .4f, -.75f, .33f, -.35f, .8f, -.45f, .58f, -.1f, .95f, .15f,
+                    .48f, .2f, .55f, .5f, .12f, .32f, .05f, .35f, .05f, .95f)
+                val nh = half.size / 2
+                val leafPts = FloatArray(half.size * 2 - 2)
+                for (k in 0 until nh) { leafPts[2 * k] = half[2 * k]; leafPts[2 * k + 1] = half[2 * k + 1] }
+                for (k in 1 until nh) { val src = nh - k; leafPts[2 * (nh + k - 1)] = -half[2 * src]; leafPts[2 * (nh + k - 1) + 1] = half[2 * src + 1] }
+                val maple = androidx.compose.ui.graphics.Path().also { poly(it, *leafPts) }
+                val nut = androidx.compose.ui.graphics.Path().also { ell(it, 0f, .15f, .42f, .55f) }
+                val cap = androidx.compose.ui.graphics.Path().also {
+                    ell(it, 0f, -.25f, .52f, .32f); poly(it, -.06f, -.62f, .06f, -.62f, .06f, -.42f, -.06f, -.42f)
+                }
+                for (i in 0 until n(9000f)) {
+                    val z = .3f + rnd(i) * .7f
+                    val s = (8 + 10 * z) * d
+                    val y = wrap(rnd(i + 2) * (h + 60 * d) + t * (18 + 28 * z) * d, h + 60 * d) - 30 * d
+                    val x = wrap(rnd(i + 1) * w + sin(t * (.5f + .6f * rnd(i + 3)) + i) * 40 * d * z + t * 8 * d, w)
+                    val al = .35f + .5f * z
+                    val rt = t * (.7f + 1.1f * rnd(i + 4)) * (if (i % 2 != 0) 1 else -1) + i
+                    withTransform({ translate(x, y); rotate(rt * 57.29578f, Offset.Zero); scale(s, s, Offset.Zero) }) {
+                        if (i % 4 == 3) {
+                            drawPath(nut, a(Color(0xFFC8894A), al + .1f))
+                            drawPath(cap, a(Color(0xFF6B4226), al + .15f))
+                        } else drawPath(maple, a(if (i % 3 != 0) accent else accent2, al))
+                    }
+                }
+                val r = 46 * d
+                val sp = 1 + .06f * sin(t * 2.2f)
+                withTransform({ translate(90 * d, h - 100 * d + sin(t * 1.6f) * 3 * d); scale(r, r, Offset.Zero) }) {
+                    for (k in 0 until 7) {
+                        val an = -1.5707964f + (k - 3) * .38f * sp
+                        val cx = kotlin.math.cos(an) * .9f
+                        val cy = -.1f + sin(an) * .9f
+                        val ca = kotlin.math.cos(an + 1.5707964f)
+                        val sa = sin(an + 1.5707964f)
+                        val fp = androidx.compose.ui.graphics.Path()
+                        fp.moveTo(cx + .26f * ca, cy + .26f * sa)
+                        for (q in 1..23) {
+                            val u = q * 6.2831853f / 24
+                            val ex = .26f * kotlin.math.cos(u)
+                            val ey = .6f * sin(u)
+                            fp.lineTo(cx + ex * ca - ey * sa, cy + ex * sa + ey * ca)
+                        }
+                        fp.close()
+                        drawPath(fp, a(if (k % 2 != 0) accent2 else accent, .95f))
+                    }
+                    drawPath(androidx.compose.ui.graphics.Path().also { ell(it, 0f, .15f, .55f, .6f) }, Color(0xFF7A4A2A))
+                    drawPath(androidx.compose.ui.graphics.Path().also { ell(it, 0f, -.45f, .25f, .25f) }, Color(0xFF9A6238))
+                    drawPath(androidx.compose.ui.graphics.Path().also { ell(it, -.09f, -.5f, .05f, .05f); ell(it, .09f, -.5f, .05f, .05f) }, Color(0xFF1A1A1A))
+                    drawPath(androidx.compose.ui.graphics.Path().also { poly(it, -.07f, -.38f, .07f, -.38f, 0f, -.24f) }, Color(0xFFF5A623))
+                    drawPath(androidx.compose.ui.graphics.Path().also { ell(it, .07f, -.22f, .06f, .12f) }, Color(0xFFD7263D))
                 }
             }
             "fireworks" -> {
