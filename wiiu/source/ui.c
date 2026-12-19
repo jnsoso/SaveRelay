@@ -605,7 +605,7 @@ static void backdrop_rows(Canvas *c, int y0, int y1, int skip) {
 // hub page (srFx) and the Thor. Everything that moves is worked out once a frame in ui_prepare
 // (fx_prepare), so the cores drawing bands of the frame only draw.
 const char *const UI_EFFECTS[FX_COUNT] = { "none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora", "code",
-                                           "fireworks", "hearts", "leaves", "embers", "clovers", "spooky", "festive" };
+                                           "fireworks", "hearts", "leaves", "embers", "clovers", "spooky", "festive", "harvest" };
 
 enum { FXK_SQUARE, FXK_CIRCLE, FXK_DOT, FXK_BUBBLE, FXK_LINE, FXK_FIREFLY, FXK_GLYPH, FXK_HEART, FXK_LEAF, FXK_MASK };
 
@@ -613,7 +613,8 @@ enum { FXK_SQUARE, FXK_CIRCLE, FXK_DOT, FXK_BUBBLE, FXK_LINE, FXK_FIREFLY, FXK_G
 // the first time they're needed, then stretched into place each frame (x2 says which mask).
 // The same shapes as the hub page and the Thor, in a 2 x 2 box centred on 0, 0.
 #define MK 56
-enum { MK_CLOVER = 0, MK_BAT = 32, MK_PBODY = 40, MK_PFACE, MK_PSTEM, MK_COUNT };
+enum { MK_CLOVER = 0, MK_BAT = 32, MK_BATRIM = 40, MK_PBODY = 48, MK_PFACE, MK_PSTEM,
+       MK_MAPLE = 51, MK_ACORN = 83, MK_ACAP = 99, MK_TFA = 115, MK_TFB, MK_TBODY, MK_THEAD, MK_TEYE, MK_TBEAK, MK_TWAT, MK_COUNT };
 static uint8_t g_mask[MK_COUNT][MK * MK];
 static int g_mask_ready;
 
@@ -631,39 +632,86 @@ static int in_ell(float x, float y, float cx, float cy, float rx, float ry) {
     return dx * dx + dy * dy <= 1;
 }
 
+// an ellipse turned by rot (rx along the turned x axis)
+static int in_rell(float x, float y, float cx, float cy, float rx, float ry, float rot) {
+    float dx = x - cx, dy = y - cy, c = cosf(rot), s = sinf(rot), u = (dx * c + dy * s) / rx, v = (-dx * s + dy * c) / ry;
+    return u * u + v * v <= 1;
+}
+
+static void unturn(float *x, float *y, float rt) {
+    float c = cosf(rt), s = sinf(rt), u = *x * c + *y * s, v = -*x * s + *y * c;
+    *x = u; *y = v;
+}
+
+static int mask_group(int m) {   // 1 clovers, 2 bats, 4 pumpkin, 8 maple leaves, 16 acorns, 32 turkey
+    return m < MK_BAT ? 1 : m < MK_PBODY ? 2 : m < MK_MAPLE ? 4 : m < MK_ACORN ? 8 : m < MK_TFA ? 16 : 32;
+}
+
+static int in_bat(int fr, float x, float y) {
+    float f = sinf((fr + .5f) / 8 * 6.2831853f);
+    float w[22] = { .08f, -.12f, .3f, -.3f, .6f, -.4f, 1, -.22f, .82f, -.02f, .74f, .14f, .58f, 0, .48f, .2f, .32f, .04f, .2f, .18f, .08f, .1f };
+    for (int k = 0; k < 11; k++) w[2 * k + 1] += f * .55f * w[2 * k];
+    static const float ear[] = { .03f, -.26f, .08f, -.42f, .11f, -.24f };
+    float ax = fabsf(x);
+    return in_poly(w, 11, ax, y) || in_ell(x, y, 0, .04f, .13f, .24f) || in_ell(x, y, 0, -.2f, .1f, .1f) || in_poly(ear, 3, ax, y);
+}
+
 static int in_shape(int m, float x, float y) {
     if (m < MK_BAT) {                       // a four-leaf clover with a stem, turned m/32 of the way round
-        float rt = m * (6.2831853f / 32), cr = cosf(rt), sr = sinf(rt);
-        float cu = x * cr + y * sr, cv = -x * sr + y * cr;
+        unturn(&x, &y, m * (6.2831853f / 32));
         static const float stem[] = { -.04f, 0, .04f, 0, .3f, .95f, .22f, .97f };
-        if (in_poly(stem, 4, cu, cv)) return 1;
+        if (in_poly(stem, 4, x, y)) return 1;
         for (int k = 0; k < 4; k++) {
-            float a = k * 1.5707963f, c = cosf(a), s = sinf(a), u = cu * c + cv * s, v = -cu * s + cv * c;
+            float u = x, v = y;
+            unturn(&u, &v, k * 1.5707963f);
             if (in_ell(u, v, .52f, .21f, .25f, .25f) || in_ell(u, v, .52f, -.21f, .25f, .25f)) return 1;
             if (u >= 0 && u <= .5f && fabsf(v) <= u * .92f) return 1;
         }
         return 0;
     }
-    if (m < MK_PBODY) {                     // a bat, wings at one point of their flap
-        float f = sinf((m - MK_BAT + .5f) / 8 * 6.2831853f);
-        float w[14] = { .1f, -.12f, .98f, -.3f, .8f, .12f, .62f, 0, .45f, .16f, .28f, .04f, .12f, .18f };
-        for (int k = 0; k < 7; k++) w[2 * k + 1] += f * .55f * w[2 * k];
-        if (in_poly(w, 7, fabsf(x), y)) return 1;
-        static const float ear[] = { .02f, -.3f, .07f, -.46f, .11f, -.28f };
-        return in_ell(x, y, 0, .05f, .16f, .26f) || in_ell(x, y, 0, -.22f, .12f, .12f) || in_poly(ear, 3, fabsf(x), y);
-    }
+    if (m < MK_BATRIM) return in_bat(m - MK_BAT, x, y);                  // a bat, at one point of its flap
+    if (m < MK_PBODY) return in_bat(m - MK_BATRIM, x / 1.08f, y / 1.08f);   // a faint rim, drawn behind it
     if (m == MK_PBODY)
         return in_ell(x, y, -.42f, 0, .52f, .8f) || in_ell(x, y, .42f, 0, .52f, .8f) || in_ell(x, y, 0, 0, .56f, .85f);
     if (m == MK_PSTEM) return x > -.08f && x < .08f && y > -1.02f && y < -.72f;
-    static const float eye[] = { .15f, -.12f, .3f, -.4f, .45f, -.12f }, nose[] = { -.08f, .06f, 0, -.08f, .08f, .06f },
-                       mouth[] = { -.55f, .2f, .55f, .2f, .4f, .5f, .2f, .38f, 0, .55f, -.2f, .38f, -.4f, .5f };
-    return in_poly(eye, 3, fabsf(x), y) || in_poly(nose, 3, x, y) || in_poly(mouth, 7, x, y);
+    if (m == MK_PFACE) {
+        static const float eye[] = { .15f, -.12f, .3f, -.4f, .45f, -.12f }, nose[] = { -.08f, .06f, 0, -.08f, .08f, .06f },
+                           mouth[] = { -.55f, .2f, .55f, .2f, .4f, .5f, .2f, .38f, 0, .55f, -.2f, .38f, -.4f, .5f };
+        return in_poly(eye, 3, fabsf(x), y) || in_poly(nose, 3, x, y) || in_poly(mouth, 7, x, y);
+    }
+    if (m < MK_ACORN) {                     // a maple leaf (half of it, mirrored), turned m/32 of the way
+        unturn(&x, &y, (m - MK_MAPLE) * (6.2831853f / 32));
+        static const float leaf[] = { 0, -1, .15f, -.6f, .4f, -.75f, .33f, -.35f, .8f, -.45f, .58f, -.1f, .95f, .15f,
+                                      .48f, .2f, .55f, .5f, .12f, .32f, .05f, .35f, .05f, .95f, 0, .95f };
+        return in_poly(leaf, 13, fabsf(x), y);
+    }
+    if (m < MK_ACAP) {                      // an acorn: the nut...
+        unturn(&x, &y, (m - MK_ACORN) * (6.2831853f / 16));
+        return in_ell(x, y, 0, .15f, .42f, .55f);
+    }
+    if (m < MK_TFA) {                       // ...and its cap and stalk
+        unturn(&x, &y, (m - MK_ACAP) * (6.2831853f / 16));
+        return in_ell(x, y, 0, -.25f, .52f, .32f) || (fabsf(x) < .06f && y > -.62f && y < -.42f);
+    }
+    x *= 1.6f;                              // the turkey, in a box 1.6 times bigger (its tail fans out wide)
+    y *= 1.6f;
+    if (m == MK_TFA || m == MK_TFB) {
+        for (int k = m - MK_TFA; k < 7; k += 2) {
+            float an = -1.5707963f + (k - 3) * .38f;
+            if (in_rell(x, y, cosf(an) * .9f, -.1f + sinf(an) * .9f, .26f, .6f, an + 1.5707963f)) return 1;
+        }
+        return 0;
+    }
+    if (m == MK_TBODY) return in_ell(x, y, 0, .15f, .55f, .6f);
+    if (m == MK_THEAD) return in_ell(x, y, 0, -.45f, .25f, .25f);
+    if (m == MK_TEYE) return in_ell(fabsf(x), y, .09f, -.5f, .05f, .05f);
+    if (m == MK_TBEAK) { static const float b[] = { -.07f, -.38f, .07f, -.38f, 0, -.24f }; return in_poly(b, 3, x, y); }
+    return in_ell(x, y, .07f, -.22f, .06f, .12f);   // the wattle
 }
 
-// groups: 1 clovers, 2 bats, 4 pumpkin
 static void masks_make(int groups) {
     for (int m = 0; m < MK_COUNT; m++) {
-        int grp = m < MK_BAT ? 1 : m < MK_PBODY ? 2 : 4;
+        int grp = mask_group(m);
         if (!(groups & grp) || (g_mask_ready & grp)) continue;
         for (int py = 0; py < MK; py++)
             for (int px = 0; px < MK; px++) {
@@ -889,8 +937,8 @@ static void fx_prepare(App *a) {
             break;
         case FX_SPOOKY: {
             if ((g_mask_ready & 6) != 6) masks_make(6);
-            fx_add(FXK_DOT, W * .84f, H * .2f, 150, c2, .1f);        // the moon
-            fx_add(FXK_CIRCLE, W * .84f, H * .2f, 46, c2, .16f);
+            fx_add(FXK_DOT, W * .84f, H * .2f, 170, c2, .14f);       // the moon
+            fx_add(FXK_CIRCLE, W * .84f, H * .2f, 50, c2, .28f);
             int np = (int)(area / 150000 + .5f), nbat = (int)(area / 60000 + .5f);
             for (int i = 0; i < (np < 3 ? 3 : np); i++) {             // jack-o'-lanterns floating up
                 float z = .4f + fx_rnd(i + 50) * .6f, r = 16 + 14 * z;
@@ -907,8 +955,37 @@ static void fx_prepare(App *a) {
                 float x = fx_wrap(fx_rnd(i + 61) * (W + 200) + dir * t * (40 + 50 * z), W + 200) - 100;
                 float y = (.08f + .5f * fx_rnd(i + 62)) * H + sinf(t * (.7f + .5f * fx_rnd(i + 63)) + i) * 25;
                 float ph = fx_wrap(t * (7 + 4 * fx_rnd(i + 64)) + i, 6.2831853f);
-                fx_mask(MK_BAT + ((int)(ph / 6.2831853f * 8) & 7), x, y, bw, c1, .5f + .35f * z);
+                int fr = (int)(ph / 6.2831853f * 8) & 7;
+                fx_mask(MK_BATRIM + fr, x, y, bw, c2, .22f);              // black, with a faint rim of light
+                fx_mask(MK_BAT + fr, x, y, bw, 0x08060A, .94f);
+                (void)z;
             }
+            break;
+        }
+        case FX_HARVEST: {
+            // maple leaves and acorns tumbling down, and a turkey in the corner
+            if ((g_mask_ready & 56) != 56) masks_make(56);
+            for (int i = 0, n = FXN(9000); i < n; i++) {
+                float z = .3f + fx_rnd(i) * .7f, s = 8 + 10 * z, al = .35f + .5f * z;
+                float y = fx_wrap(fx_rnd(i + 2) * (H + 60) + t * (18 + 28 * z), H + 60) - 30;
+                float x = fx_wrap(fx_rnd(i + 1) * W + sinf(t * (.5f + .6f * fx_rnd(i + 3)) + i) * 40 * z + t * 8, W);
+                float rt = fx_wrap(t * (.7f + 1.1f * fx_rnd(i + 4)) * (i % 2 ? 1 : -1) + i, 6.2831853f) / 6.2831853f;
+                if (i % 4 == 3) {
+                    int fr = (int)(rt * 16) & 15;
+                    fx_mask(MK_ACORN + fr, x, y, s, 0xC8894A, al + .1f);
+                    fx_mask(MK_ACAP + fr, x, y, s, 0x6B4226, al + .15f);
+                } else
+                    fx_mask(MK_MAPLE + ((int)(rt * 32) & 31), x, y, s, i % 3 ? c0 : c1, al);
+            }
+            // (on the Wii U the lists cover the corners, so it peeks over the top bar)
+            float tx = W * .5f, ty = 58 + sinf(t * 1.6f) * 3, tr = 28 * 1.6f;
+            fx_mask(MK_TFA, tx, ty, tr, c0, .95f);
+            fx_mask(MK_TFB, tx, ty, tr, c1, .95f);
+            fx_mask(MK_TBODY, tx, ty, tr, 0x7A4A2A, 1);
+            fx_mask(MK_THEAD, tx, ty, tr, 0x9A6238, 1);
+            fx_mask(MK_TEYE, tx, ty, tr, 0x1A1A1A, 1);
+            fx_mask(MK_TBEAK, tx, ty, tr, 0xF5A623, 1);
+            fx_mask(MK_TWAT, tx, ty, tr, 0xD7263D, 1);
             break;
         }
         case FX_AURORA:
