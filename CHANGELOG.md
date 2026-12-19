@@ -7,6 +7,16 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.26 - Thanksgiving and spookier bats
+
+### New
+- **Thanksgiving has its own look.** Maple leaves and acorns tumble down, and a turkey bobs in the
+  corner fanning its tail (on the Wii U it peeks over the top bar). Autumn keeps its plain leaves.
+
+### Improved
+- **Spookier Halloween bats.** Black silhouettes with pointed ears and scalloped wings, with a faint
+  rim of light so they stand out, and a brighter moon behind them.
+
 ## 1.0.0-beta.25 - A tidier Themes page
 
 ### Improved
