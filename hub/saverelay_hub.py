@@ -81,6 +81,17 @@ def content_hash(tar_bytes, platform):
     Xbox 360 saves: the files inside each save package, as <package name>/<file>, so a 360
     save and the same save unpacked by an emulator (XenDroid+, Xenia) match.
     Other systems: every file."""
+    entries = save_entries(tar_bytes, platform)
+    h = hashlib.sha1()
+    for name, data in entries:
+        h.update(name + b"\0")
+        h.update(data)
+        h.update(b"\0")
+    return h.hexdigest(), len(entries)
+
+
+def save_entries(tar_bytes, platform):
+    """The save's files as a sorted [(name bytes, data)], named the way content_hash sees them."""
     entries = []
     with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as t:
         for m in t.getmembers():
@@ -101,12 +112,7 @@ def content_hash(tar_bytes, platform):
                     continue
             entries.append((name.encode("utf-8"), data))
     entries.sort(key=lambda e: e[0])
-    h = hashlib.sha1()
-    for name, data in entries:
-        h.update(name + b"\0")
-        h.update(data)
-        h.update(b"\0")
-    return h.hexdigest(), len(entries)
+    return entries
 
 
 def x360_inner_files(path, data):
@@ -669,9 +675,9 @@ def store_save(platform, game, data, name="", device="", extra=None, target="", 
         mark_synced(meta, device, entry)
         if target:
             meta.setdefault("inbox", {})[target] = vid
-        # Keep the newest KEEP_VERSIONS plus every version you gave a name ("before final boss").
-        unnamed = [v for v in meta["versions"][:-1] if not v.get("label")]
-        while len(meta["versions"]) - sum(1 for v in meta["versions"] if v.get("label")) > KEEP_VERSIONS and unnamed:
+        # Keep the newest KEEP_VERSIONS plus every version you pinned or gave a name ("before final boss").
+        unnamed = [v for v in meta["versions"][:-1] if not kept_forever(v)]
+        while len(meta["versions"]) - sum(1 for v in meta["versions"] if kept_forever(v)) > KEEP_VERSIONS and unnamed:
             old = unnamed.pop(0)
             meta["versions"].remove(old)
             try:
@@ -684,6 +690,47 @@ def store_save(platform, game, data, name="", device="", extra=None, target="", 
             with open(icon_path(platform, game), "wb") as f:
                 f.write(icon)
         return vid, True
+
+
+def kept_forever(v):
+    """Pinned and named versions are never cleared out."""
+    return bool(v.get("pinned") or v.get("label"))
+
+
+def set_pinned(platform, game, vid, on):
+    with lock:
+        meta = load_meta(platform, game)
+        v = next((v for v in meta["versions"] if v["id"] == vid), None)
+        if not v:
+            return False
+        if on:
+            v["pinned"] = True
+        else:
+            v.pop("pinned", None)
+        save_meta(platform, game, meta)
+    return True
+
+
+def compare_versions(platform, game, vid):
+    """What restoring version vid would change, compared with the latest version.
+    (latest, old, rows) with rows = [(status, name, size now, size in vid)], status is
+    "changed", "new" (only in vid, restoring brings it back), "gone" (only now, restoring
+    removes it) or "same". None if either version is missing."""
+    cur, cur_data = read_version(platform, game)
+    old, old_data = read_version(platform, game, vid)
+    if not cur or not old:
+        return None
+    now = dict(save_entries(cur_data, platform))
+    then = dict(save_entries(old_data, platform))
+    rows = []
+    for name in sorted(set(now) | set(then)):
+        a, b = now.get(name), then.get(name)
+        status = "new" if a is None else "gone" if b is None else "same" if a == b else "changed"
+        rows.append((status, name.decode("utf-8", "replace"), len(a) if a is not None else -1,
+                     len(b) if b is not None else -1))
+    order = {"changed": 0, "new": 1, "gone": 2, "same": 3}
+    rows.sort(key=lambda r: (order[r[0]], r[1]))
+    return cur, old, rows
 
 
 def list_platform(platform):
@@ -1387,12 +1434,21 @@ def render_game(platform, game, addr, notice=""):
                      f"style='background:transparent;border:1px dashed var(--b);border-radius:8px;padding:4px 8px;color:"
                      f"{'#fbbf24' if lab else 'var(--m)'};font:inherit;font-size:13px;width:180px'></form>")
         share = f"/api/share/{quote(platform)}/{quote(game)}/{v['id']}"
-        rows.append(f"<tr><td><b>v{v['id']}</b>{latest}{name_form}</td><td>{when}<div class='meta'>{ago(v['time'])}</div></td>"
+        pinned = bool(v.get("pinned"))
+        pin = (f"<form method='post' action='/pin/{quote(platform)}/{quote(game)}/{v['id']}' style='display:inline'>"
+               f"<input type='hidden' name='on' value='{0 if pinned else 1}'>"
+               f"<button class='btn pin{' on' if pinned else ''}' title='{'Unpin' if pinned else 'Pin: never clear this version out'}'"
+               f" aria-label='{'Unpin' if pinned else 'Pin'} v{v['id']}' style='cursor:pointer'>&#128204;</button></form>")
+        pin_badge = ' <span class="badge" style="--c:#fbbf24">pinned</span>' if pinned else ""
+        compare = ("" if v is meta["versions"][-1] else
+                   f" <a class='btn' href='/compare/{quote(platform)}/{quote(game)}/{v['id']}' "
+                   f"title='See what restoring this version would change'>Compare</a>")
+        rows.append(f"<tr><td><b>v{v['id']}</b>{latest}{pin_badge}{name_form}</td><td>{when}<div class='meta'>{ago(v['time'])}</div></td>"
                     f"<td class='hide-sm'>{html.escape(device_label(v['device']))}</td><td class='hide-sm'>{v.get('files', '?')} file{'' if v.get('files') == 1 else 's'}, "
                     f"{v['size'] / 1024:.0f} KB</td><td style='white-space:nowrap'>"
                     f"<form method='post' action='/send/{quote(platform)}/{quote(game)}/{v['id']}' style='display:inline-flex;gap:6px'>"
                     f"<select name='target' class='btn' style='color:var(--t)'>{opts}</select>"
-                    f"<button class='btn p' style='cursor:pointer'>Send</button></form> "
+                    f"<button class='btn p' style='cursor:pointer'>Send</button></form>{compare} {pin} "
                     f"<a class='btn' href='{dl}' title='Download .tar'>&darr;</a> "
                     f"<a class='btn' href='{share}' title='Share file for a friend'>Share</a>"
                     + (f" <a class='btn' href='/x360/{quote(game)}/{v['id']}' title='Look inside, make it yours'>Inside</a>"
@@ -1406,9 +1462,72 @@ def render_game(platform, game, addr, notice=""):
 <table><tr><th>VERSION</th><th>UPLOADED</th><th class="hide-sm">FROM</th><th class="hide-sm">SIZE</th><th></th></tr>
 {''.join(rows) or '<tr><td colspan=5>No versions.</td></tr>'}</table>
 <p class="meta" style="margin-top:16px"><b>Name a save</b> (like "before final boss") by typing under its version and pressing Enter.
-Named saves are kept forever. <b>Share</b> makes a file a friend can import into their own hub.<br><b>Roll back or send:</b> pick where a version should go and press Send.
+<b>Pin</b> (&#128204;) a version to keep it without naming it. Named and pinned saves are kept forever.
+<b>Compare</b> shows what going back to an older version would change before you do it. <b>Share</b> makes a file a friend can import into their own hub.<br><b>Roll back or send:</b> pick where a version should go and press Send.
 It becomes the latest version and that device sees it as "Sent to you". The hub keeps the last {KEEP_VERSIONS} versions.</p></div>"""
-    return page(f"{meta['name']} - SaveRelay Hub", body, addr)
+    style = "<style>.btn.pin{opacity:.45;filter:grayscale(1)}.btn.pin.on{opacity:1;filter:none;border-color:#fbbf24}</style>"
+    return page(f"{meta['name']} - SaveRelay Hub", style + body, addr)
+
+
+def render_compare(platform, game, vid, addr):
+    res = compare_versions(platform, game, vid)
+    if not res:
+        return None
+    cur, old, rows = res
+    meta = load_meta(platform, game)
+    name = meta["name"]
+    looks = {"changed": ("Changed", "#fbbf24"), "new": ("Comes back", "#34d399"),
+             "gone": ("Removed", "#f87171"), "same": ("Same", "#94a3b8")}
+    count = {k: sum(1 for r in rows if r[0] == k) for k in looks}
+
+    def size(n):
+        return "&mdash;" if n < 0 else (f"{n} B" if n < 1024 else f"{n / 1024:.1f} KB")
+
+    def side(v, title):
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(v["time"]))
+        lab = f'<div style="color:#fbbf24;margin-top:4px">&ldquo;{html.escape(v["label"])}&rdquo;</div>' if v.get("label") else ""
+        return (f'<div class="card" style="flex:1;min-width:220px"><div class="meta">{title}</div>'
+                f'<div class="name" style="font-size:20px;margin:4px 0">v{v["id"]}</div>'
+                f'<div>{when} <span class="meta">({ago(v["time"])})</span></div>'
+                f'<div class="meta">From {html.escape(device_label(v["device"]))} &middot; {v.get("files", "?")} files, '
+                f'{v["size"] / 1024:.0f} KB</div>{lab}</div>')
+
+    if cur["id"] == old["id"] or not any(r[0] != "same" for r in rows):
+        summary = "This version is the same as your current save. Restoring it wouldn't change anything."
+    else:
+        bits = []
+        if count["changed"]:
+            bits.append(f'{count["changed"]} file{"s" * (count["changed"] != 1)} go back to how they were')
+        if count["new"]:
+            bits.append(f'{count["new"]} file{"s" * (count["new"] != 1)} come back')
+        if count["gone"]:
+            bits.append(f'{count["gone"]} file{"s" * (count["gone"] != 1)} that only your current save has are removed')
+        summary = "Restoring v%d: %s. Your current save (v%d) stays in the history, so you can always come back to it." % (
+            old["id"], "; ".join(bits), cur["id"])
+    trs = []
+    for status, fname, a, b in rows:
+        label, col = looks[status]
+        delta = ""
+        if status == "changed" and a != b:
+            delta = f' <span class="meta">({"+" if b > a else ""}{(b - a) / 1024:.1f} KB)</span>'
+        trs.append(f'<tr{" class=same" if status == "same" else ""}><td><span class="badge" style="--c:{col}">{label}</span></td>'
+                   f'<td style="word-break:break-all">{html.escape(fname)}</td><td>{size(a)}</td><td>{size(b)}{delta}</td></tr>')
+    dests = [("", "Just make it the latest")] + [(n, l) for n, l, _, _ in destinations(platform)]
+    opts = "".join(f'<option value="{html.escape(n)}">{html.escape(l)}</option>' for n, l in dests)
+    same_toggle = (f'<label class="meta" style="display:block;margin-top:10px;cursor:pointer"><input type="checkbox" '
+                   f'onchange="document.querySelectorAll(\'tr.same\').forEach(r=>r.style.display=this.checked?\'\':\'none\')"> '
+                   f'Show the {count["same"]} unchanged file{"s" * (count["same"] != 1)}</label>') if count["same"] else ""
+    body = f"""<a class="back" href="/game/{quote(platform)}/{quote(game)}">&larr; {html.escape(name)}</a>
+<h2 style="font-size:22px;margin:4px 0 16px">Before you go back</h2>
+<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px">{side(cur, "YOUR SAVE NOW")}{side(old, "GOING BACK TO")}</div>
+<div class="card"><p style="margin:0 0 14px">{html.escape(summary)}</p>
+<table><tr><th></th><th>FILE</th><th>NOW</th><th>IN v{old['id']}</th></tr>{''.join(trs)}</table>{same_toggle}
+<form method="post" action="/send/{quote(platform)}/{quote(game)}/{old['id']}" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:18px">
+<select name="target" class="btn" style="color:var(--t)">{opts}</select>
+<button class="btn p" style="cursor:pointer">Restore v{old['id']}</button>
+<a class="btn" href="/game/{quote(platform)}/{quote(game)}">Cancel</a></form></div>
+<style>tr.same{{display:none}}</style>"""
+    return page(f"Compare - {name} - SaveRelay Hub", body, addr)
 
 
 # ============================================================ Xbox 360 save tools
@@ -3285,6 +3404,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, f.read(), BG_MIME[ext], {"Cache-Control": "max-age=31536000, immutable"})
         if p[0] == "game" and len(p) == 3 and self.ids_ok(p[1], p[2]):
             return self.send(200, render_game(p[1], p[2], self.addr), "text/html; charset=utf-8")
+        if p[0] == "compare" and len(p) == 4 and self.ids_ok(p[1], p[2]) and p[3].isdigit():
+            body = render_compare(p[1], p[2], int(p[3]), self.addr)
+            if not body:
+                return self.err(404, "no such version")
+            return self.send(200, body, "text/html; charset=utf-8")
         if p[0] == "x360" and len(p) == 3 and self.ids_ok("x360", p[1]) and p[2].isdigit():
             body = render_x360(p[1], int(p[2]), self.addr, qv("done"))
             return self.send(200, body, "text/html; charset=utf-8") if body else self.err(404, "no such version")
@@ -3427,6 +3551,23 @@ class Handler(BaseHTTPRequestHandler):
                     v.pop("label", None)
                 save_meta(p[1], p[2], meta)
             return self.send(200, "OK\n")
+
+        # pin a version so it's never cleared out:  /api/pin/wiiu/<game>/<version>?on=1   (on=0 unpins)
+        if len(p) == 4 and p[0] == "pin" and self.ids_ok(p[1], p[2]) and p[3].isdigit():
+            if not set_pinned(p[1], p[2], int(p[3]), qv("on") != "0"):
+                return self.err(404, "no such version")
+            return self.send(200, "OK\n")
+
+        # restore preview:  /api/compare/wiiu/<game>/<version>
+        # first line: current id|old id, then one line per file: status|name|size now|size then
+        # (status changed/new/gone/same; size -1 = not there)
+        if len(p) == 4 and p[0] == "compare" and self.ids_ok(p[1], p[2]) and p[3].isdigit():
+            res = compare_versions(p[1], p[2], int(p[3]))
+            if not res:
+                return self.err(404, "no such version")
+            cur, old, rows = res
+            return self.send(200, f"{cur['id']}|{old['id']}\n" + "".join(
+                f"{st}|{n.replace('|', '/')}|{a}|{b}\n" for st, n, a, b in rows))
 
         # now playing:  /api/nowplaying?device=wiiu&platform=wiiu&game=<id>&start=<unix>   (&stop=1 to clear)
         # with no device: list of what's playing,  device|label|platform|game|name|start
@@ -3665,6 +3806,14 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         v.pop("label", None)
                     save_meta(p[1], p[2], meta)
+            self.send_response(303)
+            self.send_header("Location", f"/game/{quote(p[1])}/{quote(p[2])}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if len(p) == 4 and p[0] == "pin" and self.ids_ok(p[1], p[2]) and p[3].isdigit():
+            form = parse_qs((self.read_body(4096) or b"").decode("utf-8", "ignore"))
+            set_pinned(p[1], p[2], int(p[3]), form.get("on", ["1"])[0] != "0")
             self.send_response(303)
             self.send_header("Location", f"/game/{quote(p[1])}/{quote(p[2])}")
             self.send_header("Content-Length", "0")
