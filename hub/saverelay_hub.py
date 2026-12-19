@@ -1716,7 +1716,7 @@ THEME_PATTERNS = ["none", "dots", "grid", "scanlines", "stars", "diagonal"]
 THEME_CORNERS = ["sharp", "normal", "round"]
 # Animated backgrounds ("live wallpapers"). Built-in effects drawn in the theme's own colours, the
 # same on the PC, Thor and Wii U, so a theme code stays short and can't carry anything harmful.
-THEME_EFFECTS = ["none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora", "code", "fireworks", "hearts", "leaves", "embers", "clovers", "spooky", "festive"]
+THEME_EFFECTS = ["none", "stars", "snow", "bubbles", "fireflies", "rain", "aurora", "code", "fireworks", "hearts", "leaves", "embers", "clovers", "spooky", "festive", "harvest"]
 HEX_RE = re.compile(r"^#?([0-9a-fA-F]{6})$")
 
 
@@ -1751,7 +1751,7 @@ SEASON_THEMES = [
     _t("St. Patrick's Day", "SaveRelay", "06120a 0c1d12 12281a 1c3a26 ecfff1 95c4a2 587a62 3ddc84 ffd166", "dots", "round", "clovers"),
     _t("Fourth of July", "SaveRelay", "070b18 0d1426 141d35 1f2a4a f3f6ff 9ba7c9 5d6889 ff4d5a 4d8dff", "none", "normal", "fireworks"),
     _t("Halloween", "SaveRelay", "0d0710 180d1c 221327 331c3a fff1e6 c9a9b8 7d6378 ff7a1a a259ff", "none", "sharp", "spooky"),
-    _t("Thanksgiving", "SaveRelay", "140c06 20140b 2b1b10 3d2717 fff5e8 d3b08e 8c6f55 e07a2e f2b134", "none", "round", "leaves"),
+    _t("Thanksgiving", "SaveRelay", "140c06 20140b 2b1b10 3d2717 fff5e8 d3b08e 8c6f55 e07a2e f2b134", "none", "round", "harvest"),
     _t("Spring", "SaveRelay", "0f0b10 1a1420 241b2b 33273c fdf3fa cfb4c8 86708a ff8fc7 9be89b", "none", "round", "leaves"),
     _t("Summer", "SaveRelay", "120b10 1f121a 2a1824 3d2333 fff4ea d9b2a4 8e6b66 ff9f45 ff5e7a", "none", "round", "fireflies"),
     _t("Autumn", "SaveRelay", "120d08 1d150d 271c12 38291b fbf1e4 cbb193 85705a e8743b d9a441", "none", "normal", "leaves"),
@@ -2029,7 +2029,7 @@ function draw(){if(!on){g.clearRect(0,0,W,H);return}fit();const t=(performance.n
     for(const v of [.21,-.21]){const q=P(.52,v);E(q[0],q[1],.25,.25)}PG([[0,0],P(.5,-.46),P(.5,.46)])}
    PG([[-.04,0],[.04,0],[.3,.95],[.22,.97]]);
    g.fill();g.restore()}}
- else if(fx==='spooky'){dot(W*.84,H*.2,150*D,col[2],.1);g.fillStyle=rgba(col[2],.16);g.beginPath();g.arc(W*.84,H*.2,46*D,0,6.2832);g.fill();
+ else if(fx==='spooky'){dot(W*.84,H*.2,170*D,col[2],.14);g.fillStyle=rgba(col[2],.28);g.beginPath();g.arc(W*.84,H*.2,50*D,0,6.2832);g.fill();
   for(let i=0,N=Math.max(3,Math.round(area/150000));i<N;i++){const z=.4+rnd(i+50)*.6,r=(16+14*z)*D,y=H+2*r-wrap(rnd(i+52)*(H+4*r)+t*(8+8*z)*D,H+4*r),
    x=rnd(i+51)*W+Math.sin(t*.5+i*2.1)*20*D,fk=.75+.25*Math.sin(t*9+i*3)*Math.sin(t*5.3+i);
    dot(x,y,r*3,col[0],.22*fk);g.save();g.translate(x,y);g.scale(r,r);
@@ -2039,10 +2039,26 @@ function draw(){if(!on){g.clearRect(0,0,W,H);return}fit();const t=(performance.n
    PG([[-.08,.06],[0,-.08],[.08,.06]]);PG([[-.55,.2],[.55,.2],[.4,.5],[.2,.38],[0,.55],[-.2,.38],[-.4,.5]]);g.fill();g.restore()}
   for(let i=0,N=Math.max(4,Math.round(area/60000));i<N;i++){const z=.35+rnd(i+60)*.65,w=(18+22*z)*D,dir=i%2?1:-1,
    x=wrap(rnd(i+61)*(W+200*D)+dir*t*(40+50*z)*D,W+200*D)-100*D,y=(.08+.5*rnd(i+62))*H+Math.sin(t*(.7+.5*rnd(i+63))+i)*25*D,
-   f=Math.sin(t*(7+4*rnd(i+64))+i),R=[[.1,-.12],[.98,-.3],[.8,.12],[.62,0],[.45,.16],[.28,.04],[.12,.18]].map(p=>[p[0],p[1]+f*.55*p[0]]);
-   g.save();g.translate(x,y);g.scale(w,w);g.fillStyle=rgba(col[1],.5+.35*z);g.beginPath();
-   PG(R);PG(R.map(p=>[-p[0],p[1]]).reverse());E(0,.05,.16,.26);E(0,-.22,.12,.12);PG([[-.11,-.28],[-.07,-.46],[-.02,-.3]]);PG([[.02,-.3],[.07,-.46],[.11,-.28]]);
-   g.fill();g.restore()}}
+   f=Math.sin(t*(7+4*rnd(i+64))+i),R=[[.08,-.12],[.3,-.3],[.6,-.4],[1,-.22],[.82,-.02],[.74,.14],[.58,0],[.48,.2],[.32,.04],[.2,.18],[.08,.1]].map(p=>[p[0],p[1]+f*.55*p[0]]);
+   g.save();g.translate(x,y);g.scale(w,w);g.beginPath();
+   PG(R);PG(R.map(p=>[-p[0],p[1]]).reverse());E(0,.04,.13,.24);E(0,-.2,.1,.1);PG([[-.11,-.24],[-.08,-.42],[-.03,-.26]]);PG([[.03,-.26],[.08,-.42],[.11,-.24]]);
+   g.lineJoin='round';g.lineWidth=.06;g.strokeStyle=rgba(col[2],.22);g.stroke();g.fillStyle='rgba(8,6,10,.94)';g.fill();g.restore()}}
+ else if(fx==='harvest'){const M=[[0,-1],[.15,-.6],[.4,-.75],[.33,-.35],[.8,-.45],[.58,-.1],[.95,.15],[.48,.2],[.55,.5],[.12,.32],[.05,.35],[.05,.95]],
+   ML=M.concat(M.slice(1).reverse().map(p=>[-p[0],p[1]]));
+  for(let i=0,N=n(9000);i<N;i++){const z=.3+rnd(i)*.7,s=(8+10*z)*D,y=wrap(rnd(i+2)*(H+60*D)+t*(18+28*z)*D,H+60*D)-30*D,
+   x=wrap(rnd(i+1)*W+Math.sin(t*(.5+.6*rnd(i+3))+i)*40*D*z+t*8*D,W),a=.35+.5*z;
+   g.save();g.translate(x,y);g.rotate(t*(.7+1.1*rnd(i+4))*(i%2?1:-1)+i);g.scale(s,s);
+   if(i%4===3){g.fillStyle=rgba('#c8894a',a+.1);g.beginPath();E(0,.15,.42,.55);g.fill();
+    g.fillStyle=rgba('#6b4226',a+.15);g.beginPath();E(0,-.25,.52,.32);g.fill();g.fillRect(-.06,-.62,.12,.2)}
+   else{g.fillStyle=rgba(i%3?col[0]:col[1],a);g.beginPath();PG(ML);g.fill()}
+   g.restore()}
+  const R=46*D,sp=1+.06*Math.sin(t*2.2);g.save();g.translate(90*D,H-100*D+Math.sin(t*1.6)*3*D);g.scale(R,R);
+  for(let k=0;k<7;k++){const an=-Math.PI/2+(k-3)*.38*sp;g.fillStyle=rgba(k%2?col[1]:col[0],.95);g.beginPath();
+   g.ellipse(Math.cos(an)*.9,-.1+Math.sin(an)*.9,.26,.6,an+Math.PI/2,0,6.2832);g.fill()}
+  g.fillStyle='#7a4a2a';g.beginPath();E(0,.15,.55,.6);g.fill();g.fillStyle='#9a6238';g.beginPath();E(0,-.45,.25,.25);g.fill();
+  g.fillStyle='#1a1a1a';g.beginPath();E(-.09,-.5,.05,.05);E(.09,-.5,.05,.05);g.fill();
+  g.fillStyle='#f5a623';g.beginPath();PG([[-.07,-.38],[.07,-.38],[0,-.24]]);g.fill();g.fillStyle='#d7263d';g.beginPath();E(.07,-.22,.06,.12);g.fill();
+  g.restore()}
  else if(fx==='fireworks'){g.globalCompositeOperation='lighter';const P=2.6;
   for(let j=0;j<5;j++){const tt=t+j*P/5,k=Math.floor(tt/P),p=tt/P-k,s=(k%97)*13+j*7,x0=(.12+.76*rnd(s+1))*W,y0=(.1+.35*rnd(s+2))*H,c=(k+j)%2?col[0]:col[1];
    if(p<.2){const q=p/.2;dot(x0,H-(H-y0)*(1-(1-q)*(1-q)),5*D,col[2],.7);continue}
@@ -3040,7 +3056,7 @@ function applyTheme(t,save){const r=document.documentElement.style;for(const k i
  fxStop=window.srFx?srFx(cv,t.effect,[t.accent,t.accent2,t.text]):()=>{};
  $$('.th').forEach(c=>{const on=c.dataset.n===t.name;c.classList.toggle('on',on);c.setAttribute('aria-checked',on)});
  if(save)fetch('/themes/use',{method:'POST',body:new URLSearchParams({code:t.code})}).catch(()=>{})}
-const FXN={stars:'Stars',snow:'Snow',bubbles:'Bubbles',fireflies:'Fireflies',rain:'Rain',aurora:'Aurora',code:'Code rain',fireworks:'Fireworks',hearts:'Hearts',leaves:'Leaves',embers:'Embers',clovers:'Clovers',spooky:'Spooky',festive:'Festive lights'};
+const FXN={stars:'Stars',snow:'Snow',bubbles:'Bubbles',fireflies:'Fireflies',rain:'Rain',aurora:'Aurora',code:'Code rain',fireworks:'Fireworks',hearts:'Hearts',leaves:'Leaves',embers:'Embers',clovers:'Clovers',spooky:'Spooky',festive:'Festive lights',harvest:'Harvest'};
 $('#themes').innerHTML=D.themes.map((t,i)=>{const rad={sharp:3,normal:8,round:14}[t.corners];
  const row=(c,o)=>`<div class="rw" style="background:${t.surface};border:1px solid ${t.border};border-radius:${rad}px;${o?'outline:2px solid '+t.accent+';':''}"><i style="width:16px;height:16px;background:${c}"></i><i style="flex:1;height:5px;background:${t.text};opacity:.85"></i><i style="width:22px;height:4px;background:${t.muted}"></i></div>`;
  return `<div class="th" role="radio" tabindex="0" data-i="${i}" data-n="${esc(t.name)}"><div class="pv" style="background:${t.bg}">
