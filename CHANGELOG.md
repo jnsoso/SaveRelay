@@ -7,6 +7,15 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.27 - Look before you go back
+
+### New
+- **Compare before you restore.** On a game's page, press **Compare** on any older version to see
+  what going back to it would change: which files go back to how they were, which come back and
+  which are removed, side by side with your current save. Restore it from the same page, or cancel.
+- **Pin a save.** Press the pin on any version and it's never cleared out, even after 30 newer
+  ones. Naming a save still keeps it too; pinning is for when you don't want to think of a name.
+
 ## 1.0.0-beta.26 - Thanksgiving and spookier bats
 
 ### New
