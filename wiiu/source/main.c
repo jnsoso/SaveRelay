@@ -1147,9 +1147,8 @@ static void do_update(void) {
         snprintf(m, sizeof(m), "SaveRelay %s is installed. Press HOME to close SaveRelay, then open it again.%s",
                  g_update_version, plugin ? " Restart your Wii U to update the auto-backup plugin too." : "");
     else
-        snprintf(m, sizeof(m), "SaveRelay %s is downloaded. Press HOME to close SaveRelay - it finishes "
-                 "installing as you leave - then open it again. (Still the old version? Restart your Wii U once.)",
-                 g_update_version);
+        snprintf(m, sizeof(m), "SaveRelay %s is downloaded. To finish installing it, restart your Wii U "
+                 "(turn it off and on again), then open SaveRelay.", g_update_version);
     message(1, res == 0 ? "Updated!" : "Almost done", m);
 }
 
@@ -1256,6 +1255,8 @@ int main(void) {
         busy("Connecting to the hub...", -1);
         refresh_hub();
         g_app.view = VIEW_LIST;
+        if (file_exists(APP_PATH ".new"))
+            toast(0, "An update is waiting: restart your Wii U to finish installing it");
         check_for_update();
         int waiting = 0, first = -1;
         for (int i = 0; i < g_app.count; i++)

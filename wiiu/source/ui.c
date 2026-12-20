@@ -1267,29 +1267,41 @@ static void glow_render(const Game *g, int w, int h, int radius) {
                 }
             grid[gy][gx][0] = r / n; grid[gy][gx][1] = gg / n; grid[gy][gx][2] = b / n;
         }
+    // Whole-number maths, and each row's 6 column colours blended with the panel once: this
+    // used to take ~20 ms (floats for every channel of every pixel), enough to drop a frame
+    // each time the selection moved to a new game. Now it's a couple of milliseconds.
     const uint32_t base = C_SURFACE;
+    static int xs0[GLOW_MAX_W], xst[GLOW_MAX_W];
+    for (int px = 0; px < w; px++) {
+        int fx = px * (N - 1) * 256 / w;
+        int x0 = fx >> 8; if (x0 > N - 2) x0 = N - 2;
+        xs0[px] = x0; xst[px] = fx - x0 * 256;              // 0..256
+    }
     for (int py = 0; py < h; py++) {
-        float fy = (float)py / h * (N - 1);
-        int y0 = (int)fy; if (y0 > N - 2) y0 = N - 2;
-        float ty = fy - y0;
-        int alpha = 120 - py * 120 / h;                 // fades out downwards
-        for (int px = 0; px < w; px++) {
-            int dx = px < radius ? radius - px : (px >= w - radius ? px - (w - radius - 1) : 0);
-            int dy = py < radius ? radius - py : 0;
-            if (dx && dy && dx * dx + dy * dy > radius * radius) { g_glow[py * w + px] = GLOW_SKIP; continue; }
-            float fx = (float)px / w * (N - 1);
-            int x0 = (int)fx; if (x0 > N - 2) x0 = N - 2;
-            float tx = fx - x0;
-            uint32_t out = 0;
+        int fy = py * (N - 1) * 256 / h;
+        int y0 = fy >> 8; if (y0 > N - 2) y0 = N - 2;
+        int ty = fy - y0 * 256;
+        int alpha = 120 - py * 120 / h;                     // fades out downwards
+        int col[N][3];
+        for (int gx = 0; gx < N; gx++)
             for (int ch = 0; ch < 3; ch++) {
-                float top = grid[y0][x0][ch] * (1 - tx) + grid[y0][x0 + 1][ch] * tx;
-                float bot = grid[y0 + 1][x0][ch] * (1 - tx) + grid[y0 + 1][x0 + 1][ch] * tx;
-                int v = (int)(top * (1 - ty) + bot * ty);
-                int shift = 16 - ch * 8;
-                int dst = (base >> shift) & 255;
-                out |= (uint32_t)((v * alpha + dst * (255 - alpha)) / 255) << shift;
+                int v = ((int)grid[y0][gx][ch] * (256 - ty) + (int)grid[y0 + 1][gx][ch] * ty) >> 8;
+                int dst = (base >> (16 - ch * 8)) & 255;
+                col[gx][ch] = (v * alpha + dst * (255 - alpha)) / 255;
             }
-            g_glow[py * w + px] = GFX_PX(out);
+        int dy = py < radius ? radius - py : 0;
+        uint32_t *row = &g_glow[py * w];
+        for (int px = 0; px < w; px++) {
+            if (dy) {
+                int dx = px < radius ? radius - px : (px >= w - radius ? px - (w - radius - 1) : 0);
+                if (dx && dx * dx + dy * dy > radius * radius) { row[px] = GLOW_SKIP; continue; }
+            }
+            const int x0 = xs0[px], t = xst[px];
+            const int *a = col[x0], *b = col[x0 + 1];
+            uint32_t r = (uint32_t)((a[0] * (256 - t) + b[0] * t) >> 8);
+            uint32_t g2 = (uint32_t)((a[1] * (256 - t) + b[1] * t) >> 8);
+            uint32_t bl = (uint32_t)((a[2] * (256 - t) + b[2] * t) >> 8);
+            row[px] = GFX_PX((r << 16) | (g2 << 8) | bl);
         }
     }
 }
