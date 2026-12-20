@@ -7,6 +7,12 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.28 - Easier to spot pins
+
+### Fixed
+- **The pin button is easy to see.** It now says "Pin" next to the pin, and turns gold and says
+  "Pinned" once a save is pinned. Before, it was a faint grey square that was easy to miss.
+
 ## 1.0.0-beta.27 - Look before you go back
 
 ### New
