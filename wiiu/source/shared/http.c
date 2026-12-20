@@ -23,11 +23,13 @@ void (*http_tick)(void) = 0;
 // Waits in short slices and calls http_tick every time - also while data is flowing - so
 // the loading animation keeps moving smoothly (http_tick decides how often to draw).
 static int wait_ready(int s, int for_write, int seconds) {
-    for (int slice = 0; slice < seconds * 60; slice++) {
+    // Short slices (2 ms): a frame takes ~17 ms to draw and show, so with 16 ms slices the next
+    // frame could only start ~33 ms after the last one - the animation ran at 30 fps.
+    for (int slice = 0; slice < seconds * 500; slice++) {
         fd_set set;
         FD_ZERO(&set);
         FD_SET(s, &set);
-        struct timeval tv = { 0, 16000 };
+        struct timeval tv = { 0, 2000 };
         int r = select(s + 1, for_write ? NULL : &set, for_write ? &set : NULL, NULL, &tv);
         if (http_tick) http_tick();
         if (r != 0) return r;
