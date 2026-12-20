@@ -26,6 +26,7 @@ import tarfile
 import threading
 import time
 import urllib.request
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -593,6 +594,274 @@ def update_loop():
                 except Exception:
                     pass
         time.sleep(600)
+
+
+# ============================================================ nightly backup
+# Every night SaveRelay copies all your saves (every version, names, pins, themes and settings)
+# into a zip in each folder you chose: a USB drive, an external disk, or a Google Drive /
+# OneDrive folder on this PC (those sync up to the cloud by themselves).
+
+BACKUP_SUBDIR = "SaveRelay Backups"
+BACKUP_PREFIX = "SaveRelay-backup-"
+BACKUP_SKIP_DIRS = {"covers", "__pycache__"}          # downloaded again by themselves
+
+
+def backup_settings():
+    b = CONFIG.setdefault("backup", {})
+    b.setdefault("dirs", [])
+    b.setdefault("hour", 3)
+    b.setdefault("keep", 7)
+    b.setdefault("log", {})
+    return b
+
+
+def backup_files():
+    """Every file worth keeping in the data folder, as (full path, name inside the zip)."""
+    out = []
+    for root, dirs, files in os.walk(DATA_DIR):
+        dirs[:] = sorted(d for d in dirs if d not in BACKUP_SKIP_DIRS)
+        for name in sorted(files):
+            if name.endswith((".tmp", ".part")):
+                continue
+            full = os.path.join(root, name)
+            out.append((full, os.path.relpath(full, DATA_DIR).replace(os.sep, "/")))
+    return out
+
+
+BACKUP_NOT_CHANGES = {"hub_config.json", "activity.jsonl"}   # the backup itself writes to these
+
+
+def backup_fingerprint(files):
+    h = hashlib.sha1()
+    for full, rel in files:
+        if rel in BACKUP_NOT_CHANGES:
+            continue
+        try:
+            st = os.stat(full)
+        except OSError:
+            continue
+        h.update(f"{rel}|{st.st_size}|{int(st.st_mtime)}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+def backup_list(dest):
+    """Backups in a folder, newest first: [(file name, full path, size, time)]."""
+    d = os.path.join(dest, BACKUP_SUBDIR)
+    try:
+        names = [n for n in os.listdir(d) if n.startswith(BACKUP_PREFIX) and n.endswith(".zip")]
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        p = os.path.join(d, n)
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        out.append((n, p, st.st_size, int(st.st_mtime)))
+    return sorted(out, key=lambda x: x[0], reverse=True)
+
+
+BACKUP_LOCK = threading.Lock()
+
+
+def run_backup(dest, force=False):
+    """Back up into one folder. Returns (ok, message). Skips the copy when nothing changed."""
+    b = backup_settings()
+    log = b["log"].setdefault(dest, {})
+    with BACKUP_LOCK:
+        now = int(time.time())
+        if not os.path.isdir(dest):
+            log.update(at=now, ok=False, msg="Folder not found. Is the drive plugged in?")
+            save_config()
+            return False, log["msg"]
+        files = backup_files()
+        fp = backup_fingerprint(files)
+        existing = backup_list(dest)
+        if not force and existing and log.get("fp") == fp:
+            log.update(at=now, ok=True, msg="Nothing changed since the last backup", last_ok=now)
+            save_config()
+            return True, log["msg"]
+        d = os.path.join(dest, BACKUP_SUBDIR)
+        name = BACKUP_PREFIX + time.strftime("%Y-%m-%d_%H%M", time.localtime(now)) + ".zip"
+        part = os.path.join(d, name + ".part")
+        try:
+            os.makedirs(d, exist_ok=True)
+            with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
+                for full, rel in files:
+                    try:
+                        z.write(full, rel)
+                    except OSError:
+                        pass                      # a file that vanished mid-backup
+            os.replace(part, os.path.join(d, name))
+        except OSError as e:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+            log.update(at=now, ok=False, msg=f"Couldn't write the backup: {e.strerror or e}")
+            save_config()
+            log_event("error", f"Backup to {dest} failed: {e}")
+            return False, log["msg"]
+        for old in backup_list(dest)[max(1, int(b.get("keep", 7))):]:   # keep the newest few
+            try:
+                os.remove(old[1])
+            except OSError:
+                pass
+        games = sum(1 for _, rel in files if rel.endswith("/meta.json"))
+        log.update(at=now, ok=True, last_ok=now, fp=fp, file=name,
+                   msg=f"Backed up {games} game{'s' * (games != 1)}")
+        save_config()
+        log_event("info", f"Backed up your saves to {dest}")
+        return True, log["msg"]
+
+
+def backup_due(dest, now=None):
+    """Due once a day at the chosen hour, or as soon as the PC is on if a night was missed."""
+    b = backup_settings()
+    now = now or time.time()
+    last = b["log"].get(dest, {}).get("last_ok", 0)
+    age = now - last
+    hour = time.localtime(now).tm_hour
+    return age > 36 * 3600 or (age > 20 * 3600 and hour >= int(b.get("hour", 3)))
+
+
+def backup_loop():
+    time.sleep(60)
+    while True:
+        for dest in list(backup_settings()["dirs"]):
+            if backup_due(dest):
+                try:
+                    run_backup(dest)
+                except Exception as e:           # never let a backup problem stop the hub
+                    log_event("error", f"Backup to {dest} failed: {e}")
+        time.sleep(600)
+
+
+def backup_suggestions():
+    """Folders worth offering on this PC: USB/external drives, Google Drive and OneDrive."""
+    out = []
+    if os.name == "nt":
+        try:
+            import ctypes
+            sysdrive = os.environ.get("SystemDrive", "C:").upper()[:1]
+            for letter in "DEFGHIJKLMNOPQRSTUVWXYZ":
+                root = f"{letter}:\\"
+                if letter == sysdrive or not os.path.exists(root):
+                    continue
+                kind = ctypes.windll.kernel32.GetDriveTypeW(root)
+                if os.path.isdir(os.path.join(root, "My Drive")):
+                    out.append((os.path.join(root, "My Drive"), "Google Drive"))
+                elif kind == 2:
+                    out.append((root, f"USB drive ({letter}:)"))
+                elif kind == 3:
+                    out.append((root, f"Drive {letter}:"))
+        except Exception:
+            pass
+    home = os.path.expanduser("~")
+    for p, label in ((os.path.join(home, "Google Drive"), "Google Drive"),
+                     (os.path.join(home, "My Drive"), "Google Drive"),
+                     (os.environ.get("OneDrive", ""), "OneDrive")):
+        if p and os.path.isdir(p) and p not in [o[0] for o in out]:
+            out.append((p, label))
+    return out
+
+
+def restore_from_backup(zip_path):
+    """Bring back every game this PC doesn't have, with its whole history. Games already here
+    are left alone, so nothing on this PC is ever replaced. On an empty hub (a new PC) the
+    settings, themes and device names come back too. Returns the number of games restored."""
+    restored = 0
+    with zipfile.ZipFile(zip_path) as z:
+        names = z.namelist()
+        games = sorted({tuple(n.split("/")[:2]) for n in names if n.count("/") == 2 and n.endswith("/meta.json")})
+        fresh = not all_games()
+        for plat, game in games:
+            if not (ID_RE.match(plat) and ID_RE.match(game)):
+                continue
+            if os.path.exists(os.path.join(game_dir(plat, game), "meta.json")):
+                continue
+            d = game_dir(plat, game)
+            os.makedirs(d, exist_ok=True)
+            prefix = f"{plat}/{game}/"
+            for n in names:
+                if n.startswith(prefix) and not n.endswith("/"):
+                    leaf = n[len(prefix):]
+                    if "/" in leaf or leaf.startswith(".") or not leaf:
+                        continue
+                    with z.open(n) as src, open(os.path.join(d, leaf), "wb") as out:
+                        out.write(src.read())
+            restored += 1
+        if fresh and "hub_config.json" in names:
+            try:
+                old = json.loads(z.read("hub_config.json").decode("utf-8"))
+                old.pop("backup", None)                 # keep this PC's backup choices
+                for k, v in old.items():
+                    CONFIG.setdefault(k, v)
+                save_config()
+            except (ValueError, KeyError):
+                pass
+        if fresh and "devices.json" in names and not os.path.exists(os.path.join(DATA_DIR, "devices.json")):
+            with open(os.path.join(DATA_DIR, "devices.json"), "wb") as out:
+                out.write(z.read("devices.json"))
+    return restored
+
+
+def render_backup_section():
+    b = backup_settings()
+    rows = []
+    for dest in b["dirs"]:
+        log = b["log"].get(dest, {})
+        last = log.get("last_ok")
+        if log.get("at") and not log.get("ok"):
+            state = f'<span style="color:#f87171">&#9888; {html.escape(log.get("msg", ""))}</span>'
+        elif last:
+            state = f'<span style="color:#34d399">&#10003; Last backup {ago(last)}</span>'
+        else:
+            state = '<span class="meta">Not backed up yet. The first one runs tonight, or press Back up now.</span>'
+        q = quote(dest, safe="")
+        rows.append(f"""<div class="row" style="padding:12px 14px"><div class="grow"><div class="name trunc">{html.escape(dest)}</div>
+<div class="meta">{state}</div></div>
+<form method="post" action="/backup" style="display:inline"><input type="hidden" name="act" value="now"><input type="hidden" name="dir" value="{html.escape(dest, quote=True)}">
+<button class="btn p" style="cursor:pointer">Back up now</button></form>
+<a class="btn" href="/backup/restore?dir={q}">Restore</a>
+<form method="post" action="/backup" style="display:inline"><input type="hidden" name="act" value="remove"><input type="hidden" name="dir" value="{html.escape(dest, quote=True)}">
+<button class="btn" style="cursor:pointer" title="Stop backing up here (the backups already there stay)">&#10005;</button></form></div>""")
+    sugg = [(p, l) for p, l in backup_suggestions() if p not in b["dirs"]]
+    chips = "".join(f"""<form method="post" action="/backup" style="display:inline"><input type="hidden" name="act" value="add">
+<input type="hidden" name="dir" value="{html.escape(p, quote=True)}"><button class="btn" style="cursor:pointer" title="{html.escape(p, quote=True)}">+ {html.escape(l)}</button></form> """
+                    for p, l in sugg)
+    hours = "".join(f'<option value="{h}"{" selected" if h == int(b["hour"]) else ""}>{(h % 12) or 12} {"AM" if h < 12 else "PM"}</option>'
+                    for h in range(24))
+    return f"""<h2 id="backup" style="font-size:20px;margin:34px 0 12px">Nightly backup</h2>
+<div class="card"><div class="meta" style="margin-bottom:12px">Every night SaveRelay copies all your saves, with every version,
+into each folder below: a USB drive, an external disk, or your <b>Google Drive</b> or <b>OneDrive</b> folder (those upload to the
+cloud by themselves). It keeps the last {int(b["keep"])} backups and skips nights when nothing changed. If this PC is off at
+backup time, it catches up the next time it's on.</div>
+<div class="list" style="margin-bottom:12px">{''.join(rows) or '<div class="empty" style="padding:18px">No backup folder yet. Add one below.</div>'}</div>
+{('<div style="margin-bottom:10px">' + chips + '</div>') if chips else ''}
+<form method="post" action="/backup" style="display:flex;gap:10px;flex-wrap:wrap"><input type="hidden" name="act" value="add">
+<input name="dir" placeholder="Or paste a folder, like E:\\ or G:\\My Drive" style="flex:1;min-width:220px;background:var(--s2);border:1px solid var(--b);
+border-radius:12px;padding:11px 14px;color:var(--t);font:inherit"><button class="btn p" style="cursor:pointer">Add folder</button></form>
+<form method="post" action="/backup" style="margin-top:12px" class="meta"><input type="hidden" name="act" value="hour">Back up every night at
+<select name="hour" class="btn" style="color:var(--t)" onchange="this.form.submit()">{hours}</select></form></div>"""
+
+
+def render_restore(dest, addr, notice=""):
+    items = backup_list(dest)
+    rows = "".join(f"""<div class="row" style="padding:12px 14px"><div class="grow"><div class="name">{html.escape(n[len(BACKUP_PREFIX):-4].replace("_", " "))}</div>
+<div class="meta">{ago(t)} &middot; {size / 1024 / 1024:.1f} MB</div></div>
+<form method="post" action="/backup/restore" onsubmit="return confirm('Bring back the games from this backup that this PC doesn\'t have?')">
+<input type="hidden" name="file" value="{html.escape(p, quote=True)}"><input type="hidden" name="dir" value="{html.escape(dest, quote=True)}">
+<button class="btn p" style="cursor:pointer">Restore</button></form></div>""" for n, p, size, t in items)
+    note = f'<div class="card" style="border-color:#34d399;margin-bottom:14px">{html.escape(notice)}</div>' if notice else ""
+    body = note + f"""<a class="back" href="/">&larr; All saves</a>
+<h2 style="font-size:22px;margin:4px 0 6px">Restore from a backup</h2>
+<p class="meta" style="margin:0 0 16px">From <b>{html.escape(dest)}</b>. Restoring brings back every game this PC doesn't have, with its whole
+history, names and pins. Games already on this PC are left as they are, so nothing here is replaced. On a new PC, it brings back
+everything, including your themes and device names.</p>
+<div class="list">{rows or '<div class="empty">No backups in this folder yet.</div>'}</div>"""
+    return page("Restore - SaveRelay Hub", body, addr)
 
 
 # ============================================================ storage
@@ -1436,6 +1705,17 @@ def update_banner():
             f'<a href="https://github.com/{UPDATE_REPO}/releases/latest" style="color:#5b8cff">What\'s new</a></div></div>{btn}</div>')
 
 
+def backup_banner():
+    b = backup_settings()
+    stale = [d for d in b["dirs"] if time.time() - b["log"].get(d, {}).get("last_ok", 0) > 3 * 86400
+             and b["log"].get(d, {}).get("at")]
+    if not stale:
+        return ""
+    return (f'<div class="card" style="border-color:#fbbf24;margin-bottom:16px">&#9888; <b>Your saves haven\'t been backed up in a while.</b> '
+            f'<span class="meta">{html.escape(stale[0])}: {html.escape(b["log"][stale[0]].get("msg", ""))}</span> '
+            f'<a class="btn" style="margin-left:8px" href="#backup">Check it</a></div>')
+
+
 def render_index(addr):
     games = sorted(all_games(), key=lambda g: -g["latest"]["time"])
     platforms = sorted({g["platform"] for g in games})
@@ -1495,7 +1775,7 @@ if(t.startsWith('OK ')){{const p=t.slice(3).trim().split('/');location.href='/ga
 <b>Send to: Cemu on this PC</b> and the save goes straight into Cemu. Your old Cemu save is backed up first. {cemu_state}</div>
 <div style="display:flex;gap:10px"><input name="pc_cemu_mlc" value="{cemu_val}" placeholder="C:\\Users\\you\\AppData\\Roaming\\Cemu"
 style="flex:1;background:var(--s2);border:1px solid var(--b);border-radius:12px;padding:11px 14px;color:var(--t);font:inherit">
-<button class="btn p" style="cursor:pointer">Save</button></div></form>"""
+<button class="btn p" style="cursor:pointer">Save</button></div></form>""" + render_backup_section()
     script = """<script>document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
 document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
 document.querySelectorAll('.row[data-p]').forEach(r=>r.style.display=(t.dataset.p=='all'||r.dataset.p==t.dataset.p)?'':'none')});
@@ -1506,7 +1786,7 @@ const strip=h=>h.replace(/\\d+ (min|h|d|day|days|hour|hours|minutes?) ago|just n
 setInterval(async()=>{const a=document.activeElement;if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'))return;
 try{const t=strip(await (await fetch(location.href,{cache:'no-store'})).text());
 if(last!==null&&t!==last){try{sessionStorage.setItem('sr_y',scrollY)}catch(e){}location.reload()}last=t}catch(e){}},20000)})()</script>"""
-    return page("SaveRelay Hub", update_banner() + now_playing_html() + stats + tabs + listing + settings + script, addr)
+    return page("SaveRelay Hub", update_banner() + backup_banner() + now_playing_html() + stats + tabs + listing + settings + script, addr)
 
 
 def render_game(platform, game, addr, notice=""):
@@ -3590,6 +3870,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, f.read(), BG_MIME[ext], {"Cache-Control": "max-age=31536000, immutable"})
         if p[0] == "game" and len(p) == 3 and self.ids_ok(p[1], p[2]):
             return self.send(200, render_game(p[1], p[2], self.addr), "text/html; charset=utf-8")
+        if p == ["backup", "restore"]:
+            dest = qv("dir")
+            if dest not in backup_settings()["dirs"]:
+                return self.err(404, "not a backup folder")
+            return self.send(200, render_restore(dest, self.addr), "text/html; charset=utf-8")
         if p[0] == "compare" and len(p) == 5 and p[3] == "waiting" and self.ids_ok(p[1], p[2]) and ID_RE.match(p[4]):
             body = render_waiting(p[1], p[2], p[4], self.addr)
             if not body:
@@ -4113,6 +4398,49 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if p == ["backup"]:
+            form = parse_qs((self.read_body(8192) or b"").decode("utf-8", "ignore"))
+            act = form.get("act", [""])[0]
+            dest = form.get("dir", [""])[0].strip().strip('"')
+            b = backup_settings()
+            if act == "add" and dest:
+                if not os.path.isdir(dest):
+                    return self.send(200, page("Backup", '<div class="card">That folder doesn\'t exist on this PC. '
+                                     '<a class="btn" href="/#backup">Back</a></div>', self.addr), "text/html; charset=utf-8")
+                if dest not in b["dirs"]:
+                    b["dirs"].append(dest)
+                save_config()
+                threading.Thread(target=run_backup, args=(dest,), daemon=True).start()   # first backup right away
+            elif act == "remove" and dest in b["dirs"]:
+                b["dirs"].remove(dest)
+                b["log"].pop(dest, None)
+                save_config()
+            elif act == "now" and dest in b["dirs"]:
+                run_backup(dest, force=True)
+            elif act == "hour":
+                try:
+                    b["hour"] = max(0, min(23, int(form.get("hour", ["3"])[0])))
+                except ValueError:
+                    pass
+                save_config()
+            self.send_response(303)
+            self.send_header("Location", "/#backup")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if p == ["backup", "restore"]:
+            form = parse_qs((self.read_body(8192) or b"").decode("utf-8", "ignore"))
+            dest, fpath = form.get("dir", [""])[0], form.get("file", [""])[0]
+            if dest not in backup_settings()["dirs"] or fpath not in [x[1] for x in backup_list(dest)]:
+                return self.err(404, "no such backup")
+            try:
+                n = restore_from_backup(fpath)
+                notice = (f"Brought back {n} game{'s' * (n != 1)}." if n else
+                          "Every game in that backup is already on this PC, so nothing needed bringing back.")
+                log_event("info", f"Restored {n} game(s) from a backup")
+            except (OSError, zipfile.BadZipFile, ValueError) as e:
+                notice = f"Couldn't restore from that backup: {e}"
+            return self.send(200, render_restore(dest, self.addr, notice), "text/html; charset=utf-8")
         if p == ["settings"]:
             length = min(int(self.headers.get("Content-Length", "0") or 0), 8192)
             form = parse_qs(self.rfile.read(length).decode("utf-8", "ignore"))
@@ -4261,6 +4589,7 @@ def start_server(port=DEFAULT_PORT, data=None):
     threading.Thread(target=discovery_loop, args=(port,), daemon=True).start()
     threading.Thread(target=update_loop, daemon=True).start()
     threading.Thread(target=covers_loop, daemon=True).start()
+    threading.Thread(target=backup_loop, daemon=True).start()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
