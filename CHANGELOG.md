@@ -7,6 +7,23 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.30 - Wii U at 60 fps
+
+### Improved
+- **The Wii U app runs at 60 fps.** The faster version you tried as the "GPU test" app is now the
+  normal SaveRelay app: the Wii U's graphics chip shows each frame, so it's smooth on the TV and the
+  GamePad with no tearing. The separate GPU test app is gone, so you can delete
+  `saverelay-gpu-test.wuhb` from `SD:/wiiu/apps`.
+- **No more hiccup when you move to a new game.** The colour glow behind the selected game is
+  worked out about ten times faster, so scrolling stays smooth.
+- **The loading animation runs at 60 fps** while a save uploads or downloads, instead of 30.
+
+### Fixed
+- **Wii U updates install properly.** The auto-backup plugin now also finishes an update when the
+  Wii U starts up, and SaveRelay only says "Updated!" once the new version is really in place.
+  Otherwise it tells you to restart your Wii U. Each try is noted in
+  `SD:/wiiu/saverelay/update_log.txt`, and an old half-downloaded update file is cleaned up.
+
 ## 1.0.0-beta.29 - Never lose a save
 
 ### New
