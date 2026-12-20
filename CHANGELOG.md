@@ -7,6 +7,23 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.29 - Never lose a save
+
+### New
+- **Compare and choose when both changed.** If you played on two devices and one tries to upload
+  after the other already did, the hub now keeps both saves. The game shows **Both changed** on the
+  PC, and **Compare and choose** puts them side by side (who, when, and which files differ), so you can
+  keep either one with a click. The one you don't keep stays in the history. The Wii U and Thor
+  pop-ups point you there too.
+- **Save health check.** A save that's clearly broken (every file empty or blank) is turned away
+  before it can replace your good one, and the device tells you why. A save that's much smaller than
+  the one before, or is missing lots of files, is still kept but gets a warning on its version.
+
+### Fixed
+- **Compare wording.** "1 file goes back to how it was" instead of "1 file go back to how they were",
+  and "1 file" instead of "1 files". Files that changed but kept the same size now say so, and tiny
+  differences show in bytes instead of "-0.0 KB".
+
 ## 1.0.0-beta.28 - Easier to spot pins
 
 ### Fixed
