@@ -827,7 +827,8 @@ static void do_upload(Game *g, const char *target, int force) {
         snprintf(g_app.dlg_title, sizeof(g_app.dlg_title), "Both changed");
         snprintf(g_app.dlg_body, sizeof(g_app.dlg_body),
                  "%s uploaded a different %.50s save (v%d, %s) since this Wii U last synced.\n"
-                 "Keep this Wii U's save? The other one stays on the hub - you can get it back with R (History).",
+                 "Keep this Wii U's save? The other one stays on the hub - you can get it back with R (History).\n"
+                 "Not sure? Open the hub on your PC to compare both and pick one.",
                  who, g->name, ver, ago);
         snprintf(g_app.dlg_ok, sizeof(g_app.dlg_ok), "Keep this one");
         g_app.pending = ACT_FORCE_UPLOAD;
