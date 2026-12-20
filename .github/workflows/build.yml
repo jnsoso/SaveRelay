@@ -35,15 +35,13 @@ jobs:
       - name: Build in devkitPro container
         run: |
           docker build -t saverelay-wiiu wiiu
-          docker run --rm -v "$PWD/wiiu":/project saverelay-wiiu make -j4
-          docker run --rm -v "$PWD/wiiu":/project saverelay-wiiu make -j4 TARGET=saverelay-gpu-test BUILD=build-gpu "APP_NAME=SaveRelay GPU test" "APP_SHORTNAME=SaveRelay GPU" EXTRA_CFLAGS=-DSR_GPU
+          docker run --rm -v "$PWD/wiiu":/project saverelay-wiiu make -j4 EXTRA_CFLAGS=-DSR_GPU
       - uses: actions/upload-artifact@v4
         with:
           name: SaveRelay-WiiU
           path: |
             wiiu/saverelay.wuhb
             wiiu/saverelay.rpx
-            wiiu/saverelay-gpu-test.wuhb
 
   plugin:
     name: Wii U auto-backup plugin (.wps)
@@ -163,7 +161,6 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             dist/saverelay.wuhb
-            dist/saverelay-gpu-test.wuhb
             dist/SaveRelayAutoBackup.wps
             dist/SaveRelay-Android.apk
             dist/SaveRelay.exe
