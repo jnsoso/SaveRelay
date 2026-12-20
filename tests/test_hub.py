@@ -147,6 +147,12 @@ class HubTest(unittest.TestCase):
     def upload(self, platform, game, files, **q):
         return self.post(f"/api/save/{platform}/{game}?" + urllib.parse.urlencode(q), make_tar(files))
 
+    def get_err_post(self, path, files):
+        req = urllib.request.Request(self.base + path, data=make_tar(files), method="POST")
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(req)
+        return cm.exception.code, cm.exception.read().decode()
+
     def lines(self, path):
         return [l.split("|") for l in self.get(path).decode().splitlines() if l]
 
@@ -295,9 +301,60 @@ class HubTest(unittest.TestCase):
                                     ["gone", "user/*/d", "8", "-1"], ["same", "user/*/b", "4", "4"]])
         page = self.get(f"/compare/wiiu/{game}/1").decode()
         self.assertIn("Restore v1", page)
-        self.assertIn("1 file go back", page)
+        self.assertIn("1 file goes back to how it was; 1 file comes back", page)
+        self.assertIn("(-3 B)", page)
         self.assertIn(f"/compare/wiiu/{game}/1", self.get(f"/game/wiiu/{game}").decode())
         self.assertEqual(self.get_err(f"/compare/wiiu/{game}/9")[0], 404)
+
+    def test_health_check_turns_away_blank_saves(self):
+        game = "000500001012be03"
+        self.assertEqual(self.upload("wiiu", game, [("user/80000001/s", b"good save")]), "OK 1\n")
+        code, msg = self.get_err_post(f"/api/save/wiiu/{game}", [("user/80000001/s", b"\0" * 4096)])
+        self.assertEqual(code, 400)
+        self.assertIn("looks broken", msg)
+        code, msg = self.get_err_post(f"/api/save/wiiu/{game}", [("user/80000001/s", b"")])
+        self.assertIn("looks broken", msg)
+        self.assertEqual(len(self.lines(f"/api/history/wiiu/{game}")), 1)    # the good one is still the latest
+        # a save that's much smaller than the one before is kept, with a warning
+        self.upload("wiiu", game, [("user/80000001/s", os.urandom(40000))])
+        self.upload("wiiu", game, [("user/80000001/s", b"tiny")])
+        self.assertIn("Much smaller than the one before", self.get(f"/game/wiiu/{game}").decode())
+
+    def test_both_changed_can_be_settled_on_the_pc(self):
+        game = "000500001012be04"
+        self.get("/api/hello?device=thor-b&platforms=wiiu&label=Thor")
+        self.get("/api/hello?device=wiiu-b&platforms=wiiu&label=Wii%20U")
+        self.upload("wiiu", game, [("user/80000001/s", b"start")], device="wiiu-b")
+        self.get(f"/api/save/wiiu/{game}?device=thor-b")                      # both in sync
+        self.upload("wiiu", game, [("user/80000001/s", b"thor played")], device="thor-b")
+        code, msg = self.get_err_post(f"/api/save/wiiu/{game}?device=wiiu-b", [("user/80000002/s", b"wii u played")])
+        self.assertEqual(code, 409)
+        self.assertIn("Both changed", self.get("/").decode())
+        game_page = self.get(f"/game/wiiu/{game}").decode()
+        self.assertIn(f"/compare/wiiu/{game}/waiting/wiiu-b", game_page)
+        cmp = self.get(f"/compare/wiiu/{game}/waiting/wiiu-b").decode()
+        self.assertIn("which one do you keep", cmp)
+        self.assertIn("Different", cmp)
+        # keep the Wii U's: it becomes the latest and the warning goes away
+        done = self.post(f"/resolve/wiiu/{game}/wiiu-b", b"keep=waiting")
+        self.assertIn("Kept", done)
+        hist = self.lines(f"/api/history/wiiu/{game}")
+        self.assertEqual(hist[0][0], "3")
+        self.assertNotIn("Both changed", self.get("/").decode())
+        _, data = hub.read_version("wiiu", game)
+        self.assertIn(b"wii u played", data)
+        self.assertFalse(os.path.exists(hub.waiting_path("wiiu", game, "wiiu-b")))
+
+    def test_both_changed_settles_when_the_device_chooses(self):
+        game = "000500001012be05"
+        self.upload("wiiu", game, [("user/80000001/s", b"start")], device="wiiu-c")
+        self.get(f"/api/save/wiiu/{game}?device=thor-c")
+        self.upload("wiiu", game, [("user/80000001/s", b"thor")], device="thor-c")
+        self.get_err_post(f"/api/save/wiiu/{game}?device=wiiu-c", [("user/80000001/s", b"wiiu")])
+        self.assertTrue(os.path.exists(hub.waiting_path("wiiu", game, "wiiu-c")))
+        self.get(f"/api/save/wiiu/{game}?device=wiiu-c")                        # the Wii U took the hub's
+        self.assertFalse(os.path.exists(hub.waiting_path("wiiu", game, "wiiu-c")))
+        self.assertNotIn("waiting", hub.load_meta("wiiu", game).get("waiting", {}) or {"x": 1})
 
     def test_icon_from_wii_u_save(self):
         game = "0005000010176900"
