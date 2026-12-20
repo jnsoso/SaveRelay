@@ -356,6 +356,67 @@ class HubTest(unittest.TestCase):
         self.assertFalse(os.path.exists(hub.waiting_path("wiiu", game, "wiiu-c")))
         self.assertNotIn("waiting", hub.load_meta("wiiu", game).get("waiting", {}) or {"x": 1})
 
+    def test_nightly_backup_and_restore(self):
+        import zipfile
+        dest = tempfile.mkdtemp(prefix="saverelay-backup-")
+        try:
+            game = "000500001012be06"
+            self.upload("wiiu", game, [("user/80000001/s", b"backup me")], label="Before boss")
+            hub.backup_settings()["keep"] = 2
+            # add the folder from the page: the first backup runs right away
+            self.post("/backup", urllib.parse.urlencode({"act": "add", "dir": dest}).encode())
+            for _ in range(50):
+                if hub.backup_list(dest):
+                    break
+                time.sleep(0.1)
+            zips = hub.backup_list(dest)
+            self.assertEqual(len(zips), 1)
+            with zipfile.ZipFile(zips[0][1]) as z:
+                self.assertIn(f"wiiu/{game}/meta.json", z.namelist())
+                self.assertIn(f"wiiu/{game}/1.tar", z.namelist())
+            # nothing changed: no new zip
+            self.assertEqual(hub.run_backup(dest), (True, "Nothing changed since the last backup"))
+            self.assertEqual(len(hub.backup_list(dest)), 1)
+            # it's due again a day later, at or after the chosen hour, or anytime after 36 hours
+            last = hub.backup_settings()["log"][dest]["last_ok"]
+            self.assertFalse(hub.backup_due(dest, last + 3600))
+            self.assertTrue(hub.backup_due(dest, last + 37 * 3600))
+            # keeps only the newest few
+            for i in range(3):
+                os.utime(os.path.join(hub.game_dir("wiiu", game), "meta.json"), (time.time() + 100 * (i + 1),) * 2)
+                time.sleep(0.01)
+                ok, _ = hub.run_backup(dest, force=True)
+                self.assertTrue(ok)
+                newest = hub.backup_list(dest)[0][1]
+                os.rename(newest, newest.replace(".zip", f"-{i}.zip"))   # different minute
+            self.assertEqual(len(hub.backup_list(dest)), 2)
+            # the home page shows the folder and its state
+            home = self.get("/").decode()
+            self.assertIn("Nightly backup", home)
+            self.assertIn("Last backup", home)
+            # restore: a game that's gone comes back with its history and name
+            zip_path = hub.backup_list(dest)[0][1]
+            shutil.rmtree(hub.game_dir("wiiu", game))
+            self.assertIn("Restore from a backup", self.get("/backup/restore?dir=" + urllib.parse.quote(dest)).decode())
+            done = self.post("/backup/restore", urllib.parse.urlencode({"dir": dest, "file": zip_path}).encode())
+            self.assertIn("Brought back 1 game", done)
+            self.assertEqual(self.lines(f"/api/history/wiiu/{game}")[0][4], "Before boss")
+            # games already here are left alone
+            self.assertEqual(hub.restore_from_backup(zip_path), 0)
+            # an unplugged drive is reported, not crashed on
+            gone = os.path.join(dest, "unplugged")
+            hub.backup_settings()["dirs"].append(gone)
+            ok, msg = hub.run_backup(gone)
+            self.assertFalse(ok)
+            self.assertIn("plugged in", msg)
+            hub.backup_settings()["dirs"].remove(gone)
+            # removing the folder stops backups but keeps the files
+            self.post("/backup", urllib.parse.urlencode({"act": "remove", "dir": dest}).encode())
+            self.assertNotIn(dest, hub.backup_settings()["dirs"])
+            self.assertTrue(hub.backup_list(dest))
+        finally:
+            shutil.rmtree(dest, ignore_errors=True)
+
     def test_icon_from_wii_u_save(self):
         game = "0005000010176900"
         self.upload("wiiu", game, [("user/80000001/s", b"1"), ("meta/iconTex.tga", tga())])
