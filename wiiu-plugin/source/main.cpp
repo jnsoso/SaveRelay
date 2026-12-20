@@ -211,14 +211,25 @@ static void wait_for_worker(int max_seconds = 8) {
 }
 
 
+static void finish_app_update();
+
 INITIALIZE_PLUGIN() {
     g_notify_ok = NotificationModule_InitLibrary() == NOTIFICATION_MODULE_RESULT_SUCCESS;
+    finish_app_update();   // at power-on, before the Wii U Menu has SaveRelay's file open
 }
 
 // The SaveRelay app can't overwrite its own .wuhb while it's running, so an update is
 // saved next to it as "saverelay.wuhb.new". Swap it in as soon as SaveRelay closes: the
 // Wii U Menu starting right after is our cue, so no restart is needed.
 #define APP_PATH "fs:/vol/external01/wiiu/apps/saverelay.wuhb"
+// One line per try in SD:/wiiu/saverelay/update_log.txt, so a stuck update can be explained.
+static void update_log(const char *what) {
+    FILE *f = fopen("fs:/vol/external01/wiiu/saverelay/update_log.txt", "a");
+    if (!f) return;
+    fprintf(f, "%ld %s\n", (long)time(nullptr), what);
+    fclose(f);
+}
+
 static void finish_app_update() {
     const char *fresh = APP_PATH ".new", *old = APP_PATH ".old";
     FILE *f = fopen(fresh, "rb");
@@ -228,10 +239,12 @@ static void finish_app_update() {
     FILE *cur = fopen(APP_PATH, "rb");
     if (cur) {
         fclose(cur);
-        if (rename(APP_PATH, old) != 0) return;          // still in use - try next time
+        if (rename(APP_PATH, old) != 0) { update_log("app file busy, will try again"); return; }
     }
-    if (rename(fresh, APP_PATH) != 0) { rename(old, APP_PATH); return; }
+    if (rename(fresh, APP_PATH) != 0) { rename(old, APP_PATH); update_log("couldn't put the new app in place"); return; }
     remove(old);
+    remove(APP_PATH ".download");      // left behind by early versions
+    update_log("update installed");
 }
 
 DEINITIALIZE_PLUGIN() {
