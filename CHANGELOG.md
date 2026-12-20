@@ -7,6 +7,19 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.31 - Nightly backup
+
+### New
+- **Nightly backup.** Under **Nightly backup** on the PC app's home page, add a USB drive, an
+  external disk, or your Google Drive or OneDrive folder (those upload to the cloud by themselves).
+  Every night SaveRelay copies all your saves into each one, with every version, name, pin, theme and
+  setting. It keeps the last 7 backups, skips nights when nothing changed, and catches up if the PC
+  was off at backup time. Each folder shows when it last worked, and the home page warns you if
+  backups have stopped, for example when the drive isn't plugged in.
+- **Restore from a backup.** Brings back every game this PC doesn't have, with its whole history.
+  Games already on the PC are never replaced. On a new PC it brings back everything, themes and
+  device names included.
+
 ## 1.0.0-beta.30 - Wii U at 60 fps
 
 ### Improved
