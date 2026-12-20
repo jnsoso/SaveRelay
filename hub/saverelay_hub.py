@@ -1438,7 +1438,7 @@ def render_game(platform, game, addr, notice=""):
         pin = (f"<form method='post' action='/pin/{quote(platform)}/{quote(game)}/{v['id']}' style='display:inline'>"
                f"<input type='hidden' name='on' value='{0 if pinned else 1}'>"
                f"<button class='btn pin{' on' if pinned else ''}' title='{'Unpin' if pinned else 'Pin: never clear this version out'}'"
-               f" aria-label='{'Unpin' if pinned else 'Pin'} v{v['id']}' style='cursor:pointer'>&#128204;</button></form>")
+               f" aria-label='{'Unpin' if pinned else 'Pin'} v{v['id']}' style='cursor:pointer'>&#128204; {'Pinned' if pinned else 'Pin'}</button></form>")
         pin_badge = ' <span class="badge" style="--c:#fbbf24">pinned</span>' if pinned else ""
         compare = ("" if v is meta["versions"][-1] else
                    f" <a class='btn' href='/compare/{quote(platform)}/{quote(game)}/{v['id']}' "
@@ -1465,7 +1465,7 @@ def render_game(platform, game, addr, notice=""):
 <b>Pin</b> (&#128204;) a version to keep it without naming it. Named and pinned saves are kept forever.
 <b>Compare</b> shows what going back to an older version would change before you do it. <b>Share</b> makes a file a friend can import into their own hub.<br><b>Roll back or send:</b> pick where a version should go and press Send.
 It becomes the latest version and that device sees it as "Sent to you". The hub keeps the last {KEEP_VERSIONS} versions.</p></div>"""
-    style = "<style>.btn.pin{opacity:.45;filter:grayscale(1)}.btn.pin.on{opacity:1;filter:none;border-color:#fbbf24}</style>"
+    style = "<style>.btn.pin.on{border-color:#fbbf24;color:#fbbf24!important}</style>"
     return page(f"{meta['name']} - SaveRelay Hub", style + body, addr)
 
 
