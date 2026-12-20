@@ -612,6 +612,11 @@ def load_meta(platform, game):
 def save_meta(platform, game, meta):
     d = game_dir(platform, game)
     os.makedirs(d, exist_ok=True)
+    for dev in meta.pop("_settled", []):
+        try:
+            os.remove(os.path.join(d, f"waiting-{dev}.tar"))
+        except OSError:
+            pass
     tmp = os.path.join(d, "meta.json.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
@@ -640,6 +645,10 @@ def store_save(platform, game, data, name="", device="", extra=None, target="", 
         raise ValueError(f"upload is not a valid tar: {e}")
     if nfiles == 0:
         raise ValueError("save archive contains no save files")
+    problem = save_problem(data, platform)
+    if problem:
+        raise Unhealthy(f"This save looks broken ({problem}), so it wasn't uploaded. "
+                        "The save already on the hub is safe.")
 
     with lock:
         meta = load_meta(platform, game)
@@ -657,6 +666,8 @@ def store_save(platform, game, data, name="", device="", extra=None, target="", 
             latest = meta["versions"][-1]
             base = meta.get("synced", {}).get(device, {}).get("id", 0)
             if latest["device"] != device and latest["id"] > base:
+                park_waiting(platform, game, meta, device, data, chash, nfiles)
+                save_meta(platform, game, meta)
                 raise Conflict(latest)
         vid = (meta["versions"][-1]["id"] + 1) if meta["versions"] else 1
         d = game_dir(platform, game)
@@ -671,6 +682,9 @@ def store_save(platform, game, data, name="", device="", extra=None, target="", 
             entry["label"] = label[:60]
         if extra:
             entry.update(extra)
+        warn = save_warning(meta["versions"][-1] if meta["versions"] else None, entry)
+        if warn:
+            entry["warn"] = warn
         meta["versions"].append(entry)
         mark_synced(meta, device, entry)
         if target:
@@ -720,6 +734,10 @@ def compare_versions(platform, game, vid):
     old, old_data = read_version(platform, game, vid)
     if not cur or not old:
         return None
+    return cur, old, diff_saves(platform, cur_data, old_data)
+
+
+def diff_saves(platform, cur_data, old_data):
     now = dict(save_entries(cur_data, platform))
     then = dict(save_entries(old_data, platform))
     rows = []
@@ -730,7 +748,7 @@ def compare_versions(platform, game, vid):
                      len(b) if b is not None else -1))
     order = {"changed": 0, "new": 1, "gone": 2, "same": 3}
     rows.sort(key=lambda r: (order[r[0]], r[1]))
-    return cur, old, rows
+    return rows
 
 
 def list_platform(platform):
@@ -863,6 +881,8 @@ def mark_synced(meta, device, version):
     """Remember which version a device has, so we can tell when two devices both changed a save."""
     if device and device not in ("unknown", "shared"):
         meta.setdefault("synced", {})[device] = {"id": version["id"], "hash": version.get("hash", "")}
+        if meta.get("waiting", {}).pop(device, None) is not None:   # its "both changed" save is settled now
+            meta.setdefault("_settled", []).append(device)
 
 
 def set_synced(platform, game, device, version):
@@ -870,6 +890,72 @@ def set_synced(platform, game, device, version):
         meta = load_meta(platform, game)
         mark_synced(meta, device, version)
         save_meta(platform, game, meta)
+
+
+class Unhealthy(ValueError):
+    """The upload looks broken, so it isn't stored and the good save on the hub stays the latest."""
+
+
+def save_problem(tar_bytes, platform):
+    """Why a save is clearly broken, or "". Only for sure cases, so a real save is never turned away:
+    every file empty, or every byte of every file the same blank value (0x00 or 0xFF), which is what a
+    save looks like when it was never written or the card/SD read failed."""
+    entries = save_entries(tar_bytes, platform)
+    datas = [d for _, d in entries]
+    if not any(datas):
+        return "every file in it is empty"
+    if all(d.count(0) == len(d) for d in datas) or all(d.count(255) == len(d) for d in datas):
+        return "every file in it is blank (all zeros), so it was probably never written"
+    return ""
+
+
+def save_warning(prev, entry):
+    """A note when a save looks unusual next to the one before, or "". It's still stored."""
+    if not prev:
+        return ""
+    if prev.get("files", 0) >= 4 and entry["files"] * 2 < prev["files"]:
+        return f"Has {entry['files']} files, the one before had {prev['files']}. Some may be missing."
+    if prev.get("size", 0) >= 16384 and entry["size"] * 4 < prev["size"]:
+        return (f"Much smaller than the one before ({entry['size'] / 1024:.0f} KB, was "
+                f"{prev['size'] / 1024:.0f} KB). Check it loads before you rely on it.")
+    return ""
+
+
+def waiting_path(platform, game, device):
+    return os.path.join(game_dir(platform, game), f"waiting-{device}.tar")
+
+
+def park_waiting(platform, game, meta, device, data, chash, nfiles):
+    """Keep a device's save that clashed with a newer one, so you can compare and pick on the PC."""
+    d = game_dir(platform, game)
+    os.makedirs(d, exist_ok=True)
+    with open(waiting_path(platform, game, device), "wb") as f:
+        f.write(data)
+    meta.setdefault("waiting", {})[device] = {"time": int(time.time()), "size": len(data), "hash": chash,
+                                              "files": nfiles, "against": meta["versions"][-1]["id"]}
+
+
+def read_waiting(platform, game, device):
+    meta = load_meta(platform, game)
+    w = meta.get("waiting", {}).get(device)
+    if not w:
+        return None, None
+    try:
+        with open(waiting_path(platform, game, device), "rb") as f:
+            return w, f.read()
+    except OSError:
+        return None, None
+
+
+def drop_waiting(platform, game, device):
+    with lock:
+        meta = load_meta(platform, game)
+        if meta.get("waiting", {}).pop(device, None) is not None:
+            save_meta(platform, game, meta)
+    try:
+        os.remove(waiting_path(platform, game, device))
+    except OSError:
+        pass
 
 
 class Conflict(Exception):
@@ -894,8 +980,13 @@ def all_games():
             continue
         for game, meta in list_platform(platform):
             result.append({"platform": platform, "game": game, "name": meta["name"],
-                           "latest": meta["versions"][-1], "version_count": len(meta["versions"])})
+                           "latest": meta["versions"][-1], "version_count": len(meta["versions"]),
+                           "waiting": len(meta.get("waiting", {}))})
     return result
+
+
+def both_badge(g):
+    return '<span class="badge" style="--c:#f87171">Both changed</span> ' if g.get("waiting") else ""
 
 
 def tar_members(data):
@@ -1364,7 +1455,7 @@ def render_index(addr):
 {tile_html(g['platform'], g['game'], g['name'])}
 <div class="grow"><div class="name trunc">{html.escape(g['name'])}</div>
 <div class="meta">v{l['id']} &middot; {ago(l['time'])} from {html.escape(device_label(l['device']))}{played(g)}{waiting(g)}</div></div>
-<span class="badge" style="--c:{pcol}">{html.escape(pname)}</span>
+{both_badge(g)}<span class="badge" style="--c:{pcol}">{html.escape(pname)}</span>
 <span class="btn hide-sm">History</span></a>""")
     if rows:
         listing = '<div class="list">' + "".join(rows) + "</div>"
@@ -1445,7 +1536,7 @@ def render_game(platform, game, addr, notice=""):
                    f"title='See what restoring this version would change'>Compare</a>")
         rows.append(f"<tr><td><b>v{v['id']}</b>{latest}{pin_badge}{name_form}</td><td>{when}<div class='meta'>{ago(v['time'])}</div></td>"
                     f"<td class='hide-sm'>{html.escape(device_label(v['device']))}</td><td class='hide-sm'>{v.get('files', '?')} file{'' if v.get('files') == 1 else 's'}, "
-                    f"{v['size'] / 1024:.0f} KB</td><td style='white-space:nowrap'>"
+                    f"{v['size'] / 1024:.0f} KB{warn_html(v)}</td><td style='white-space:nowrap'>"
                     f"<form method='post' action='/send/{quote(platform)}/{quote(game)}/{v['id']}' style='display:inline-flex;gap:6px'>"
                     f"<select name='target' class='btn' style='color:var(--t)'>{opts}</select>"
                     f"<button class='btn p' style='cursor:pointer'>Send</button></form>{compare} {pin} "
@@ -1454,6 +1545,7 @@ def render_game(platform, game, addr, notice=""):
                     + (f" <a class='btn' href='/x360/{quote(game)}/{v['id']}' title='Look inside, make it yours'>Inside</a>"
                        if platform == "x360" else "") + "</td></tr>")
     note = f'<div class="card" style="border-color:#34d399;margin-bottom:14px">{html.escape(notice)}</div>' if notice else ""
+    note += waiting_banner(platform, game, meta)
     body = note + f"""<a class="back" href="/">&larr; All saves</a>
 <div class="card"><div style="display:flex;gap:16px;align-items:center;margin-bottom:18px">
 {tile_html(platform, game, meta['name'], 64, 16, 22)}
@@ -1467,6 +1559,95 @@ def render_game(platform, game, addr, notice=""):
 It becomes the latest version and that device sees it as "Sent to you". The hub keeps the last {KEEP_VERSIONS} versions.</p></div>"""
     style = "<style>.btn.pin.on{border-color:#fbbf24;color:#fbbf24!important}</style>"
     return page(f"{meta['name']} - SaveRelay Hub", style + body, addr)
+
+
+def files_text(n):
+    return "? files" if n is None else ("1 file" if n == 1 else f"{n} files")
+
+
+def warn_html(v):
+    w = v.get("warn")
+    return (f'<div style="color:#fbbf24;font-size:13px;margin-top:4px">&#9888; {html.escape(w)}</div>' if w else "")
+
+
+def waiting_banner(platform, game, meta):
+    out = []
+    latest = meta["versions"][-1] if meta["versions"] else None
+    for dev, w in sorted(meta.get("waiting", {}).items()):
+        if not latest:
+            break
+        out.append(f"""<div class="card" style="border-color:#f87171;margin-bottom:14px"><b>&#9888; Both changed</b>
+<p style="margin:6px 0 12px">{html.escape(device_label(dev))} tried to upload its save {ago(w['time'])}, but
+{html.escape(device_label(latest['device']))} had already uploaded a different one (v{latest['id']}, {ago(latest['time'])}).
+Nothing was lost: both saves are here. Compare them and pick the one to keep.</p>
+<a class="btn p" href="/compare/{quote(platform)}/{quote(game)}/waiting/{quote(dev)}">Compare and choose</a></div>""")
+    return "".join(out)
+
+
+def render_waiting(platform, game, device, addr):
+    meta = load_meta(platform, game)
+    w, wdata = read_waiting(platform, game, device)
+    cur, cur_data = read_version(platform, game)
+    if not w or not cur:
+        return None
+    rows = diff_saves(platform, cur_data, wdata)
+    looks = {"changed": ("Different", "#fbbf24"), "new": ("Only theirs", "#34d399"),
+             "gone": ("Only on hub", "#f87171"), "same": ("Same", "#94a3b8")}
+    count = {k: sum(1 for r in rows if r[0] == k) for k in looks}
+
+    def size(n):
+        return "&mdash;" if n < 0 else (f"{n} B" if n < 1024 else f"{n / 1024:.1f} KB")
+
+    def side(title, who, t, nfiles, nbytes, newer):
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
+        tag = ' <span class="badge" style="--c:#34d399">newer</span>' if newer else ""
+        return (f'<div class="card" style="flex:1;min-width:220px"><div class="meta">{title}</div>'
+                f'<div class="name" style="font-size:20px;margin:4px 0">{html.escape(device_label(who))}{tag}</div>'
+                f'<div>{when} <span class="meta">({ago(t)})</span></div>'
+                f'<div class="meta">{files_text(nfiles)}, {nbytes / 1024:.0f} KB</div></div>')
+
+    trs = []
+    for status, fname, a, b in rows:
+        label, col = looks[status]
+        note = ' <span class="meta">(same size, different contents)</span>' if status == "changed" and a == b else ""
+        trs.append(f'<tr{" class=same" if status == "same" else ""}><td><span class="badge" style="--c:{col}">{label}</span></td>'
+                   f'<td style="word-break:break-all">{html.escape(fname)}</td><td>{size(a)}</td><td>{size(b)}{note}</td></tr>')
+    same_toggle = (f'<label class="meta" style="display:block;margin-top:10px;cursor:pointer"><input type="checkbox" '
+                   f'onchange="document.querySelectorAll(\'tr.same\').forEach(r=>r.style.display=this.checked?\'\':\'none\')"> '
+                   f'Show the {count["same"]} matching file{"s" * (count["same"] != 1)}</label>') if count["same"] else ""
+    dev_l, hub_l = html.escape(device_label(device)), html.escape(device_label(cur["device"]))
+    act = f"/resolve/{quote(platform)}/{quote(game)}/{quote(device)}"
+    body = f"""<a class="back" href="/game/{quote(platform)}/{quote(game)}">&larr; {html.escape(meta['name'])}</a>
+<h2 style="font-size:22px;margin:4px 0 6px">Both changed: which one do you keep?</h2>
+<p class="meta" style="margin:0 0 16px">You played on both since they last synced, so the saves went different ways.
+Whichever you don't keep stays in the history, so you can still get it back.</p>
+<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px">
+{side("ON THE HUB NOW (v%d)" % cur["id"], cur["device"], cur["time"], cur.get("files"), cur["size"], cur["time"] >= w["time"])}
+{side("WAITING", device, w["time"], w.get("files"), w["size"], w["time"] > cur["time"])}</div>
+<div class="card"><table><tr><th></th><th>FILE</th><th>{hub_l.upper()}</th><th>{dev_l.upper()}</th></tr>{''.join(trs)}</table>{same_toggle}
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:18px">
+<form method="post" action="{act}"><input type="hidden" name="keep" value="waiting"><button class="btn p" style="cursor:pointer">Keep {dev_l}'s</button></form>
+<form method="post" action="{act}"><input type="hidden" name="keep" value="hub"><button class="btn" style="cursor:pointer">Keep {hub_l}'s</button></form></div>
+<p class="meta" style="margin-top:10px">Keeping {dev_l}'s makes it the latest, and your other devices download it next.
+Keeping {hub_l}'s means {dev_l} should download it next time.</p></div>
+<style>tr.same{{display:none}}</style>"""
+    return page(f"Both changed - {meta['name']} - SaveRelay Hub", body, addr)
+
+
+def resolve_waiting(platform, game, device, keep):
+    """Settle a "both changed": keep the waiting save (it becomes the latest) or the hub's."""
+    w, data = read_waiting(platform, game, device)
+    if not w:
+        return None
+    if keep == "waiting":
+        vid, _ = store_save(platform, game, data, "", device, always_new=True)
+    else:
+        vid = None
+    drop_waiting(platform, game, device)
+    gn = game_title(platform, game)
+    log_event("send", f"Both changed: kept {device_label(device)}'s {gn}" if vid else
+              f"Both changed: kept the hub's {gn}, not {device_label(device)}'s", "", platform, game, gn)
+    return vid if vid else 0
 
 
 def render_compare(platform, game, vid, addr):
@@ -1489,19 +1670,21 @@ def render_compare(platform, game, vid, addr):
         return (f'<div class="card" style="flex:1;min-width:220px"><div class="meta">{title}</div>'
                 f'<div class="name" style="font-size:20px;margin:4px 0">v{v["id"]}</div>'
                 f'<div>{when} <span class="meta">({ago(v["time"])})</span></div>'
-                f'<div class="meta">From {html.escape(device_label(v["device"]))} &middot; {v.get("files", "?")} files, '
-                f'{v["size"] / 1024:.0f} KB</div>{lab}</div>')
+                f'<div class="meta">From {html.escape(device_label(v["device"]))} &middot; {files_text(v.get("files"))}, '
+                f'{v["size"] / 1024:.0f} KB</div>{lab}{warn_html(v)}</div>')
 
     if cur["id"] == old["id"] or not any(r[0] != "same" for r in rows):
         summary = "This version is the same as your current save. Restoring it wouldn't change anything."
     else:
         bits = []
         if count["changed"]:
-            bits.append(f'{count["changed"]} file{"s" * (count["changed"] != 1)} go back to how they were')
+            bits.append("1 file goes back to how it was" if count["changed"] == 1
+                        else f'{count["changed"]} files go back to how they were')
         if count["new"]:
-            bits.append(f'{count["new"]} file{"s" * (count["new"] != 1)} come back')
+            bits.append("1 file comes back" if count["new"] == 1 else f'{count["new"]} files come back')
         if count["gone"]:
-            bits.append(f'{count["gone"]} file{"s" * (count["gone"] != 1)} that only your current save has are removed')
+            bits.append("1 file that only your current save has is removed" if count["gone"] == 1
+                        else f'{count["gone"]} files that only your current save has are removed')
         summary = "Restoring v%d: %s. Your current save (v%d) stays in the history, so you can always come back to it." % (
             old["id"], "; ".join(bits), cur["id"])
     trs = []
@@ -1509,7 +1692,10 @@ def render_compare(platform, game, vid, addr):
         label, col = looks[status]
         delta = ""
         if status == "changed" and a != b:
-            delta = f' <span class="meta">({"+" if b > a else ""}{(b - a) / 1024:.1f} KB)</span>'
+            dd = b - a
+            delta = f' <span class="meta">({"+" if dd > 0 else "-"}{size(abs(dd))})</span>'
+        elif status == "changed":
+            delta = ' <span class="meta">(same size, different contents)</span>'
         trs.append(f'<tr{" class=same" if status == "same" else ""}><td><span class="badge" style="--c:{col}">{label}</span></td>'
                    f'<td style="word-break:break-all">{html.escape(fname)}</td><td>{size(a)}</td><td>{size(b)}{delta}</td></tr>')
     dests = [("", "Just make it the latest")] + [(n, l) for n, l, _, _ in destinations(platform)]
@@ -3404,6 +3590,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, f.read(), BG_MIME[ext], {"Cache-Control": "max-age=31536000, immutable"})
         if p[0] == "game" and len(p) == 3 and self.ids_ok(p[1], p[2]):
             return self.send(200, render_game(p[1], p[2], self.addr), "text/html; charset=utf-8")
+        if p[0] == "compare" and len(p) == 5 and p[3] == "waiting" and self.ids_ok(p[1], p[2]) and ID_RE.match(p[4]):
+            body = render_waiting(p[1], p[2], p[4], self.addr)
+            if not body:
+                return self.send(303, b"", "text/plain", {"Location": f"/game/{quote(p[1])}/{quote(p[2])}"})
+            return self.send(200, body, "text/html; charset=utf-8")
         if p[0] == "compare" and len(p) == 4 and self.ids_ok(p[1], p[2]) and p[3].isdigit():
             body = render_compare(p[1], p[2], int(p[3]), self.addr)
             if not body:
@@ -3811,6 +4002,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if len(p) == 4 and p[0] == "resolve" and self.ids_ok(p[1], p[2]) and ID_RE.match(p[3]):
+            form = parse_qs((self.read_body(4096) or b"").decode("utf-8", "ignore"))
+            keep = form.get("keep", [""])[0]
+            try:
+                res = resolve_waiting(p[1], p[2], p[3], keep) if keep in ("waiting", "hub") else None
+            except (OSError, ValueError, tarfile.TarError) as e:
+                return self.send(200, render_game(p[1], p[2], self.addr, f"Couldn't keep it: {e}"), "text/html; charset=utf-8")
+            notice = ("" if res is None else f"Kept {device_label(p[3])}'s save. It's now the latest (v{res})." if res
+                      else f"Kept the save that was already on the hub. {device_label(p[3])} should download it next time.")
+            return self.send(200, render_game(p[1], p[2], self.addr, notice), "text/html; charset=utf-8")
         if len(p) == 4 and p[0] == "pin" and self.ids_ok(p[1], p[2]) and p[3].isdigit():
             form = parse_qs((self.read_body(4096) or b"").decode("utf-8", "ignore"))
             set_pinned(p[1], p[2], int(p[3]), form.get("on", ["1"])[0] != "0")
