@@ -762,7 +762,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val time = f.getOrElse(3) { "0" }.toLongOrNull() ?: 0L
                 confirm = Confirm("Both changed",
                     "$who uploaded a different ${row.name} save (v$ver, ${formatAgo(time)}) since this device last synced.\n" +
-                        "Keep this device's save? The other one stays on the hub - you can restore it from the history.",
+                        "Keep this device's save? The other one stays on the hub - you can restore it from the history.\n\n" +
+                        "Not sure? Open the hub on your PC to compare both side by side and pick one.",
                     "Keep this one") { upload(row, dest, label, force = true) }
                 return@launch
             }
