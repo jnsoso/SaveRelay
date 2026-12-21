@@ -7,6 +7,19 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.32 - Send diagnostics
+
+### New
+- **Send diagnostics.** **Report a problem** at the bottom of the PC app now opens a page where you
+  pick the device and say what happened, then **Send diagnostics** opens a bug report on GitHub with a
+  short report already filled in: versions, your devices, how many saves you have, backups, and the
+  recent activity and problems. It has no saves, passwords or personal files, and you can read all of
+  it before anything is sent. **Copy report** puts it on your clipboard instead.
+
+### Fixed
+- **Buttons are easy to read everywhere.** Some buttons on the PC app's pages (like the Nightly
+  backup folder suggestions and the pin) had dark text on a dark background.
+
 ## 1.0.0-beta.31 - Nightly backup
 
 ### New
