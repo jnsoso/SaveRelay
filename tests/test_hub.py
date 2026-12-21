@@ -417,6 +417,20 @@ class HubTest(unittest.TestCase):
         finally:
             shutil.rmtree(dest, ignore_errors=True)
 
+    def test_report_a_problem_with_diagnostics(self):
+        hub.log_event("error", "Upload failed: test problem")
+        text = self.get("/api/diagnostics").decode()
+        self.assertIn("SaveRelay Hub", text)
+        self.assertIn("Devices (", text)
+        self.assertIn("Upload failed: test problem", text)
+        self.assertNotIn(hub.CONFIG.get("x360_ftp_pass", "xboxftp") + "\n", text)   # no passwords
+        page = self.get("/report").decode()
+        self.assertIn("Send diagnostics", page)
+        self.assertIn("no saves, no passwords", page)
+        self.assertIn('href="/report"', self.get("/").decode())   # the footer link goes here
+        # buttons always get the page's text colour, so they're readable on every theme
+        self.assertIn("button.btn{color:var(--t)", page)
+
     def test_icon_from_wii_u_save(self):
         game = "0005000010176900"
         self.upload("wiiu", game, [("user/80000001/s", b"1"), ("meta/iconTex.tga", tga())])
