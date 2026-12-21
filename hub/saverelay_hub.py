@@ -1373,6 +1373,7 @@ h1{font-size:29px;margin:0;font-weight:700;letter-spacing:-.02em}.sub{color:var(
 .name{font-weight:600}.meta{color:var(--m);font-size:14px}
 .badge{font-size:12px;font-weight:600;padding:4px 10px;border-radius:99px;background:color-mix(in srgb,var(--c) 18%,transparent);color:var(--c)}
 .grow{flex:1;min-width:0}.trunc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button.btn{color:var(--t);font-family:inherit}button.btn.p{color:#fff}
 .btn{padding:9px 15px;border-radius:12px;background:var(--s2);border:1px solid var(--b);font-weight:600;font-size:14px;white-space:nowrap;
   cursor:pointer;transition:transform .15s var(--ease),background .15s,border-color .15s,box-shadow .15s}
 .btn:hover{border-color:#3a4150;transform:translateY(-1px)}.btn:active{transform:translateY(0) scale(.98)}
@@ -1446,7 +1447,7 @@ def _page(title, body, addr):
 <header><div class="logo">{LOGO_SVG}</div><h1>SaveRelay <span class="sub">Hub</span></h1>
 <nav style="display:flex;gap:6px;margin-left:18px"><a class="tab" href="/">Saves</a><a class="tab" href="/stats">Play time</a><a class="tab" href="/activity">Activity</a><a class="tab" href="/themes">Themes</a><a class="tab" href="/whats-new">What's new</a></nav>
 <div class="pill"><span class="dot"></span>Running at {html.escape(addr)}</div></header>
-{body}<p class="meta" style="margin-top:40px;text-align:center">SaveRelay Hub {HUB_VERSION} &middot; <a href="https://github.com/{UPDATE_REPO}/issues/new?template=bug_report.yml&amp;device=PC%20app&amp;version={HUB_VERSION}" target="_blank" rel="noopener" style="text-decoration:underline">Report a problem</a> &middot; <a href="/welcome" style="text-decoration:underline">Welcome tour</a></p></div></body></html>"""
+{body}<p class="meta" style="margin-top:40px;text-align:center">SaveRelay Hub {HUB_VERSION} &middot; <a href="/report" style="text-decoration:underline">Report a problem</a> &middot; <a href="/welcome" style="text-decoration:underline">Welcome tour</a></p></div></body></html>"""
 
 
 # ------------------------------------------------------------ what's new (from CHANGELOG.md)
@@ -1714,6 +1715,88 @@ def backup_banner():
     return (f'<div class="card" style="border-color:#fbbf24;margin-bottom:16px">&#9888; <b>Your saves haven\'t been backed up in a while.</b> '
             f'<span class="meta">{html.escape(stale[0])}: {html.escape(b["log"][stale[0]].get("msg", ""))}</span> '
             f'<a class="btn" style="margin-left:8px" href="#backup">Check it</a></div>')
+
+
+HUB_STARTED = time.time()
+REPORT_ISSUE_URL = "https://github.com/{repo}/issues/new?template=bug_report.yml"
+
+
+def diagnostics_text():
+    """A plain-text summary that helps explain a problem: versions, devices, what's stored, the
+    recent activity and errors. No saves, passwords, or names of people, and the user sees all of it
+    before anything leaves the PC."""
+    import platform as _pf
+    import sys as _sys
+    lines = [f"SaveRelay Hub {HUB_VERSION} ({'PC app' if is_pc_app() else 'Python hub'})",
+             f"Windows/OS: {_pf.platform()}",
+             f"Python: {_sys.version.split()[0]}",
+             f"Running for: {int((time.time() - HUB_STARTED) // 60)} min",
+             f"Latest release seen: {UPDATE.get('version') or 'not checked yet'}" + (f" (check failed: {UPDATE['error']})" if UPDATE.get("error") else ""),
+             ""]
+    devs = load_devices()
+    lines.append(f"Devices ({len(devs)}):")
+    for name, d in sorted(devs.items(), key=lambda x: -x[1].get("seen", 0)):
+        lines.append(f"  - {d.get('label', name)} [{', '.join(d.get('platforms', []))}] last seen {ago(d.get('seen', 0))}"
+                     + (f", app {d['version']}" if d.get("version") else ""))
+    games = all_games()
+    by_plat = {}
+    for g in games:
+        by_plat[g["platform"]] = by_plat.get(g["platform"], 0) + 1
+    lines += ["", f"Games on the hub: {len(games)}" + (" (" + ", ".join(f"{p}: {n}" for p, n in sorted(by_plat.items())) + ")" if by_plat else ""),
+              f"Save versions kept: {sum(g['version_count'] for g in games)}",
+              f"Both changed, waiting: {sum(1 for g in games if g.get('waiting'))}"]
+    b = backup_settings()
+    lines += ["", f"Nightly backup: {len(b['dirs'])} folder(s), at {int(b['hour'])}:00"]
+    for dest in b["dirs"]:
+        log = b["log"].get(dest, {})
+        kind = "OneDrive" if "onedrive" in dest.lower() else "Google Drive" if "drive" in dest.lower() and "my drive" in dest.lower() else "folder"
+        lines.append(f"  - {kind}: {'ok' if log.get('ok') else 'PROBLEM'} - {log.get('msg', 'not run yet')}"
+                     + (f", last good {ago(log['last_ok'])}" if log.get("last_ok") else ""))
+    lines += ["", f"Cemu on this PC: {'set' if CONFIG.get('pc_cemu_mlc') else 'not set'}", ""]
+    events = load_activity(200)
+    errors = [e for e in events if e.get("kind") == "error"][:15]
+    lines.append(f"Recent problems ({len(errors)}):")
+    for e in errors:
+        lines.append(f"  {time.strftime('%m-%d %H:%M', time.localtime(e['t']))} {e.get('text', '')}")
+    lines += ["", "Recent activity:"]
+    for e in events[:25]:
+        lines.append(f"  {time.strftime('%m-%d %H:%M', time.localtime(e['t']))} [{e.get('kind', '')}] {e.get('text', '')}")
+    text = "\n".join(lines)
+    # never let a home folder's user name or a file path to it slip out
+    home = os.path.expanduser("~")
+    if home and len(home) > 3:
+        text = text.replace(home, "~")
+    return text
+
+
+def render_report(addr, device=""):
+    text = diagnostics_text()
+    devs = load_devices()
+    opts = '<option value="PC app">PC app</option>' + "".join(
+        f'<option value="{html.escape(d.get("label", n), quote=True)}"{" selected" if n == device else ""}>{html.escape(d.get("label", n))}</option>'
+        for n, d in sorted(devs.items()))
+    url = REPORT_ISSUE_URL.format(repo=UPDATE_REPO)
+    body = f"""<a class="back" href="/">&larr; All saves</a>
+<h2 style="font-size:22px;margin:4px 0 6px">Report a problem</h2>
+<p class="meta" style="margin:0 0 16px">Tell us what went wrong. The report below goes with it, so we can see what SaveRelay was doing.
+It has versions, your devices, how many saves you have and the recent activity. It has <b>no saves, no passwords and
+no personal files</b>. Read it first if you like: nothing is sent until you press the button, and you can edit it on GitHub before posting.</p>
+<div class="card"><div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+<label class="meta" style="flex:1;min-width:200px">Which device?<br><select id="rdev" class="btn" style="color:var(--t);width:100%;margin-top:6px">{opts}</select></label>
+<label class="meta" style="flex:2;min-width:240px">What happened?<br><input id="rwhat" placeholder="e.g. the Wii U said the upload failed" style="width:100%;margin-top:6px;
+background:var(--s2);border:1px solid var(--b);border-radius:12px;padding:10px 14px;color:var(--t);font:inherit"></label></div>
+<details style="margin-bottom:14px"><summary class="meta" style="cursor:pointer">See the report ({len(text.splitlines())} lines)</summary>
+<pre id="rtext" style="white-space:pre-wrap;font-size:12px;background:var(--s2);border:1px solid var(--b);border-radius:12px;padding:12px;max-height:360px;overflow:auto">{html.escape(text)}</pre></details>
+<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn p" id="rsend" style="cursor:pointer">Send diagnostics</button>
+<button class="btn" id="rcopy" style="cursor:pointer">Copy report</button><span id="rmsg" class="meta" style="align-self:center"></span></div>
+<p class="meta" style="margin:12px 0 0">Send diagnostics opens a new bug report on GitHub with all of this filled in. You'll need to be signed in to GitHub to post it.</p></div>
+<script>(()=>{{const t=document.getElementById('rtext').textContent,m=document.getElementById('rmsg');
+document.getElementById('rcopy').onclick=async()=>{{try{{await navigator.clipboard.writeText(t);m.textContent='Copied'}}catch(e){{m.textContent='Couldn\'t copy'}}}};
+document.getElementById('rsend').onclick=()=>{{let log=t;const max=5500;if(log.length>max)log=log.slice(0,max)+'\n(cut short to fit; press Copy report and paste the rest)';
+const q=new URLSearchParams({{device:document.getElementById('rdev').value,version:'{HUB_VERSION}',
+what:document.getElementById('rwhat').value,extra:'Diagnostics:\n```\n'+log+'\n```'}});
+window.open('{url}&'+q.toString(),'_blank','noopener');m.textContent='Opened GitHub in your browser'}}}})()</script>"""
+    return page("Report a problem - SaveRelay Hub", body, addr)
 
 
 def render_index(addr):
@@ -3870,6 +3953,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, f.read(), BG_MIME[ext], {"Cache-Control": "max-age=31536000, immutable"})
         if p[0] == "game" and len(p) == 3 and self.ids_ok(p[1], p[2]):
             return self.send(200, render_game(p[1], p[2], self.addr), "text/html; charset=utf-8")
+        if p == ["report"]:
+            return self.send(200, render_report(self.addr, qv("device")), "text/html; charset=utf-8")
+        if p == ["api", "diagnostics"]:
+            return self.send(200, diagnostics_text() + "\n")
         if p == ["backup", "restore"]:
             dest = qv("dir")
             if dest not in backup_settings()["dirs"]:
