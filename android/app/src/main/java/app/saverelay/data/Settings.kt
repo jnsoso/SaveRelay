@@ -57,6 +57,15 @@ class Settings(ctx: Context) {
         get() = p.getBoolean("xendroid", false)
         set(v) = p.edit().putBoolean("xendroid", v).apply()
 
+    /** Dolphin and PPSSPP through Shizuku (their folders are in Android/data), no folder to pick. */
+    var dolphinShizuku: Boolean
+        get() = p.getBoolean("dolphin_shizuku", false)
+        set(v) = p.edit().putBoolean("dolphin_shizuku", v).apply()
+
+    var ppssppShizuku: Boolean
+        get() = p.getBoolean("ppsspp_shizuku", false)
+        set(v) = p.edit().putBoolean("ppsspp_shizuku", v).apply()
+
     /** How much the background picture is dimmed, 0..85 (the picture itself is a file: see AppViewModel). */
     var pictureDim: Int
         get() = p.getInt("picture_dim", 40)
@@ -89,9 +98,9 @@ class Settings(ctx: Context) {
 
 /** Systems people can pick for a simple save folder. */
 val FOLDER_SYSTEMS = listOf(
-    "gc" to "GameCube (Dolphin)",
-    "wii" to "Wii (Dolphin)",
-    "psp" to "PSP (PPSSPP)",
+    "gc" to "GameCube (Dolphin folder)",
+    "wii" to "Wii (Dolphin folder)",
+    "psp" to "PSP (PPSSPP folder)",
     "ps1" to "PS1 memory cards",
     "ps2" to "PS2 memory cards",
     "n64" to "N64",
