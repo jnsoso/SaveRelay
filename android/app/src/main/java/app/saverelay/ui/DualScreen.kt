@@ -199,31 +199,21 @@ fun BottomScreen(vm: AppViewModel) {
             } else {
                 UpdateBanner(vm)
                 val rows = vm.visibleRows()
+                val groups = vm.groups()
                 val state = rememberLazyListState()
-                val selIndex = rows.indexOfFirst { it.key == vm.selected?.key }
+                // where the selected game is in the list, counting the console headings above it
+                val selIndex = if (groups == null) rows.indexOfFirst { it.key == vm.selected?.key } else {
+                    var i = 0; var found = -1
+                    for (g in groups) { i++; val k = g.rows.indexOfFirst { it.key == vm.selected?.key }
+                        if (k >= 0) { found = i + k; break }; i += g.rows.size }
+                    found
+                }
                 LaunchedEffect(selIndex) { if (selIndex >= 0) state.animateScrollToItem(maxOf(0, selIndex - 1)) }
                 LazyColumn(Modifier.weight(1f), state = state, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(rows, key = { it.key }) { row ->
-                        val on = row.key == vm.selected?.key
-                        val shape = rc(14)
-                        val bg by animateColorAsState(if (on) C.Surface2 else C.Surface.copy(alpha = 0.92f), tween(180), label = "row")
-                        val tint by animateFloatAsState(if (on) 0.16f else 0f, tween(220), label = "tint")
-                        val grow by animateFloatAsState(if (on) 1.1f else 1f, spring(dampingRatio = 0.55f, stiffness = 500f), label = "grow")
-                        Row(
-                            Modifier.fillMaxWidth().clip(shape).background(bg)
-                                .background(Brush.horizontalGradient(listOf(C.Accent.copy(alpha = tint), Color.Transparent)))
-                                .focusRing(shape, on).clickable { vm.select(row) }.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.scale(grow)) { GameTile(row.name, row.gameId, row.icon, 38.dp) }
-                            Spacer(Modifier.width(12.dp))
-                            Text(row.name, style = T.body.copy(fontWeight = FontWeight.SemiBold), maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            val (label, color) = stateLabel(row.state)
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(color))
-                            Spacer(Modifier.width(6.dp))
-                            Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
+                    if (groups == null) items(rows, key = { it.key }) { row -> BottomRow(vm, row) }
+                    else groups.forEach { g ->
+                        item(key = "group-${g.platform}") { GroupHeader(vm, g, compact = true) }
+                        items(g.rows, key = { it.key }) { row -> BottomRow(vm, row) }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -246,3 +236,27 @@ fun BottomScreen(vm: AppViewModel) {
 
 @Suppress("unused")
 private val unusedColor = Color.Unspecified
+
+@Composable
+private fun BottomRow(vm: AppViewModel, row: GameRow) {
+    val on = row.key == vm.selected?.key
+    val shape = rc(14)
+    val bg by animateColorAsState(if (on) C.Surface2 else C.Surface.copy(alpha = 0.92f), tween(180), label = "row")
+    val tint by animateFloatAsState(if (on) 0.16f else 0f, tween(220), label = "tint")
+    val grow by animateFloatAsState(if (on) 1.1f else 1f, spring(dampingRatio = 0.55f, stiffness = 500f), label = "grow")
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(bg)
+            .background(Brush.horizontalGradient(listOf(C.Accent.copy(alpha = tint), Color.Transparent)))
+            .focusRing(shape, on).clickable { vm.select(row) }.padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.scale(grow)) { GameTile(row.name, row.gameId, row.icon, 38.dp) }
+        Spacer(Modifier.width(12.dp))
+        Text(row.name, style = T.body.copy(fontWeight = FontWeight.SemiBold), maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        val (label, color) = stateLabel(row.state)
+        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+}

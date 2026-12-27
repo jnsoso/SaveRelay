@@ -97,7 +97,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val selected: GameRow? get() = rows.firstOrNull { it.key == selectedKey } ?: visibleRows().firstOrNull()
 
-    fun visibleRows(): List<GameRow> = if (filter == "all") rows else rows.filter { it.platform == filter }
+    /** One console's games in the list. A folded console keeps its heading but shows no games. */
+    data class Group(val platform: String, val count: Int, val rows: List<GameRow>)
+
+    var folded by mutableStateOf(settings.folded); private set
+
+    fun toggleFold(platform: String) {
+        folded = if (platform in folded) folded - platform else folded + platform
+        settings.folded = folded
+    }
+
+    /** With All picked and games from 2+ consoles: the list grouped by console, the most recent
+     *  console first (rows are newest first). Otherwise null, for a plain list. */
+    fun groups(): List<Group>? {
+        if (filter != "all") return null
+        val platforms = rows.map { it.platform }.distinct()
+        if (platforms.size < 2) return null
+        return platforms.map { p ->
+            val list = rows.filter { it.platform == p }
+            Group(p, list.size, if (p in folded) emptyList() else list)
+        }
+    }
+
+    /** The games you can move between with the D-pad, in the order they're shown. */
+    fun visibleRows(): List<GameRow> = groups()?.flatMap { it.rows }
+        ?: if (filter == "all") rows else rows.filter { it.platform == filter }
 
     fun connectors(): List<Connector> {
         val ctx = getApplication<Application>()

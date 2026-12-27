@@ -204,7 +204,7 @@ private fun FilterChip(text: String, on: Boolean, onClick: () -> Unit) {
 @Composable
 internal fun GameList(vm: AppViewModel, modifier: Modifier, onPick: (GameRow) -> Unit) {
     val rows = vm.visibleRows()
-    if (rows.isEmpty()) {
+    if (vm.rows.isEmpty() || (rows.isEmpty() && vm.groups() == null)) {
         Box(modifier.clip(rc(20)).background(C.Surface), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 if (vm.loading) CircularProgressIndicator(color = C.Accent)
@@ -219,35 +219,73 @@ internal fun GameList(vm: AppViewModel, modifier: Modifier, onPick: (GameRow) ->
         }
         return
     }
+    val groups = vm.groups()
     LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(rows, key = { it.key }) { row ->
-            val selected = row.key == vm.selected?.key
-            val shape = rc(16)
-            // The selected row lights up smoothly and its game art grows a little.
-            val bg by animateColorAsState(if (selected) C.Surface2 else C.Surface.copy(alpha = 0.92f), tween(180), label = "row")
-            val tint by animateFloatAsState(if (selected) 0.16f else 0f, tween(220), label = "tint")
-            val grow by animateFloatAsState(if (selected) 1.1f else 1f, spring(dampingRatio = 0.55f, stiffness = 500f), label = "grow")
-            Row(
-                Modifier.fillMaxWidth().clip(shape).background(bg)
-                    .background(Brush.horizontalGradient(listOf(C.Accent.copy(alpha = tint), Color.Transparent)))
-                    .focusRing(shape, selected).clickable { onPick(row) }.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.scale(grow)) { GameTile(row.name, row.gameId, row.icon, 48.dp) }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(row.name, style = T.body.copy(fontWeight = FontWeight.SemiBold, fontSize = 17.sp),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val where = (PLATFORM_NAMES[row.platform] ?: row.platform) + "  -  " +
-                        (row.local?.let { "saved ${formatAgo(it.lastModified)}" } ?: "not on this device yet")
-                    Text(where, style = T.small, maxLines = 1)
-                }
-                Spacer(Modifier.width(10.dp))
-                val (label, color) = stateLabel(row.state)
-                Chip(label, color)
-            }
+        if (groups == null) items(rows, key = { it.key }) { row -> GameListRow(vm, row, onPick) }
+        else groups.forEach { g ->
+            item(key = "group-${g.platform}") { GroupHeader(vm, g) }
+            items(g.rows, key = { it.key }) { row -> GameListRow(vm, row, onPick) }
         }
         item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun GameListRow(vm: AppViewModel, row: GameRow, onPick: (GameRow) -> Unit) {
+    val selected = row.key == vm.selected?.key
+    val shape = rc(16)
+    // The selected row lights up smoothly and its game art grows a little.
+    val bg by animateColorAsState(if (selected) C.Surface2 else C.Surface.copy(alpha = 0.92f), tween(180), label = "row")
+    val tint by animateFloatAsState(if (selected) 0.16f else 0f, tween(220), label = "tint")
+    val grow by animateFloatAsState(if (selected) 1.1f else 1f, spring(dampingRatio = 0.55f, stiffness = 500f), label = "grow")
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(bg)
+            .background(Brush.horizontalGradient(listOf(C.Accent.copy(alpha = tint), Color.Transparent)))
+            .focusRing(shape, selected).clickable { onPick(row) }.padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.scale(grow)) { GameTile(row.name, row.gameId, row.icon, 48.dp) }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(row.name, style = T.body.copy(fontWeight = FontWeight.SemiBold, fontSize = 17.sp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val where = (PLATFORM_NAMES[row.platform] ?: row.platform) + "  -  " +
+                (row.local?.let { "saved ${formatAgo(it.lastModified)}" } ?: "not on this device yet")
+            Text(where, style = T.small, maxLines = 1)
+        }
+        Spacer(Modifier.width(10.dp))
+        val (label, color) = stateLabel(row.state)
+        Chip(label, color)
+    }
+}
+
+/** Each console's colour, the same as on the hub. */
+internal val PLATFORM_COLOURS = mapOf(
+    "wiiu" to Color(0xFF38BDF8), "x360" to Color(0xFF4ADE80), "ps3" to Color(0xFFA78BFA), "ps4" to Color(0xFF60A5FA),
+    "gc" to Color(0xFFC084FC), "wii" to Color(0xFFE2E8F0), "psp" to Color(0xFF94A3B8), "3ds" to Color(0xFFF87171),
+    "switch" to Color(0xFFFB7185), "pc" to Color(0xFFFBBF24), "retroarch" to Color(0xFFF472B6),
+)
+
+/** A console's heading in the game list: tap it to fold that console's games away. */
+@Composable
+internal fun GroupHeader(vm: AppViewModel, g: AppViewModel.Group, compact: Boolean = false) {
+    val colour = PLATFORM_COLOURS[g.platform] ?: C.Accent
+    val open = g.platform !in vm.folded
+    val turn by animateFloatAsState(if (open) 0f else -90f, tween(200), label = "chev")
+    val shape = rc(12)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).focusRing(shape).clickable { vm.toggleFold(g.platform) }
+            .padding(horizontal = 6.dp, vertical = if (compact) 4.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(colour))
+        Spacer(Modifier.width(10.dp))
+        Text(PLATFORM_NAMES[g.platform] ?: g.platform,
+            style = T.body.copy(fontWeight = FontWeight.Bold, fontSize = if (compact) 15.sp else 17.sp))
+        Spacer(Modifier.width(8.dp))
+        Text(if (g.count == 1) "1 game" else "${g.count} games", style = T.small)
+        Spacer(Modifier.weight(1f))
+        Text("\u25BE", color = C.Muted, fontSize = 16.sp, modifier = Modifier.graphicsLayer { rotationZ = turn })
     }
 }
 
