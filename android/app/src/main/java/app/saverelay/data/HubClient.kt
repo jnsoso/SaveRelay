@@ -89,6 +89,13 @@ class HubClient(private val address: String) {
                 f[4].toLongOrNull() ?: 0, f[5], f.getOrElse(6) { "" }, f.getOrElse(7) { "0" } == "1", f.getOrElse(8) { "" })
         }
 
+    /** Game names the hub knows for a system (the Xbox 360 shares Aurora's whole game list). */
+    fun names(platform: String): Map<String, String> =
+        String(request("/api/names/${enc(platform)}")).lines().mapNotNull { line ->
+            val i = line.indexOf('|')
+            if (i <= 0) null else line.substring(0, i).uppercase() to line.substring(i + 1)
+        }.toMap()
+
     /** Other places a save for this system can be sent to. */
     fun destinations(platform: String, exclude: String): List<Destination> =
         String(request("/api/devices?platform=${enc(platform)}&exclude=${enc(exclude)}")).lines().mapNotNull { line ->
