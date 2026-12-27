@@ -567,7 +567,7 @@ private fun ConnectorRow(name: String, system: String, folder: String?, onPick: 
 /** Emulators that keep saves in Android/data (XenDroid+, Dolphin, PPSSPP's newer builds): no folder to
  * pick, since Android 13 hides those from apps, so SaveRelay goes through Shizuku. */
 @Composable
-private fun ShizukuAppRow(vm: AppViewModel, title: String, app: String, on: Boolean, onToggle: (Boolean) -> Unit) {
+private fun ShizukuAppRow(vm: AppViewModel, title: String, appName: String, on: Boolean, onToggle: (Boolean) -> Unit) {
     val uri = LocalUriHandler.current
     val state = vm.shizukuState
     Column(
@@ -592,7 +592,7 @@ private fun ShizukuAppRow(vm: AppViewModel, title: String, app: String, on: Bool
         if (on && state != app.saverelay.data.ShizukuFiles.State.READY) {
             Spacer(Modifier.height(10.dp))
             Text(
-                "Android 13 hides $app's saves from other apps. Shizuku is a free app that lets SaveRelay " +
+                "Android 13 hides $appName's saves from other apps. Shizuku is a free app that lets SaveRelay " +
                     "reach them. After each restart of this device, open Shizuku and tap Start once.",
                 style = T.small,
             )
