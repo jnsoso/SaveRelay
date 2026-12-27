@@ -263,7 +263,7 @@ private fun GameListRow(vm: AppViewModel, row: GameRow, onPick: (GameRow) -> Uni
 internal val PLATFORM_COLOURS = mapOf(
     "wiiu" to Color(0xFF38BDF8), "x360" to Color(0xFF4ADE80), "ps3" to Color(0xFFA78BFA), "ps4" to Color(0xFF60A5FA),
     "gc" to Color(0xFFC084FC), "wii" to Color(0xFFE2E8F0), "psp" to Color(0xFF94A3B8), "3ds" to Color(0xFFF87171),
-    "switch" to Color(0xFFFB7185), "pc" to Color(0xFFFBBF24), "retroarch" to Color(0xFFF472B6),
+    "switch" to Color(0xFFFB7185), "pc" to Color(0xFFFBBF24), "retroarch" to Color(0xFFF472B6), "vita" to Color(0xFF818CF8),
 )
 
 /** A console's heading in the game list: tap it to fold that console's games away. */
