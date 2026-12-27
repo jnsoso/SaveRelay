@@ -7,6 +7,28 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.37 - PS Vita app, and a much better Xbox 360 menu
+
+### New
+- **SaveRelay for PS Vita.** Install SaveRelay-Vita.vpk with VitaShell. It finds the hub on your Wi-Fi by itself.
+  PSP saves from Adrenaline sync with PPSSPP on the Thor or PC. Vita game saves sync too with the free reSavedata
+  plugin, which keeps them unlocked the way Vita3K does (the app explains how under Settings). Every game shows
+  whether it's synced, changed here or newer on the hub. Open one to upload, download, send it to another device
+  or pick an older version. Triangle syncs everything, and touch works everywhere.
+- **Xbox 360: a page for every game.** Open a game to upload it, send it to another device (like the Thor),
+  download the newest copy or pick an older version.
+- **Xbox 360: Sync everything.** Back up every save on the Xbox, get everything that's new for you, or both, in one go.
+- **Xbox 360: games that are only on the hub.** Saves from another Xbox or the Thor show up in the list, ready to download.
+- **Real Xbox 360 game names on the Thor.** The Xbox tells the hub the names in Aurora's game list, so XenDroid+
+  saves show "Killer Is Dead" instead of "Xbox 360 game 4E4D07F0".
+
+### Improved
+- **Xbox 360: you can see where each game stands.** The list shows if a save was sent to you, is newer on the hub,
+  is synced or isn't backed up yet, with the ones that need you at the top.
+- **Xbox 360: a friendlier first run and Settings.** The welcome screen explains SaveRelay and checks the hub
+  address before going on. In Settings you can give this Xbox a name for your other devices.
+- **The hub's setup steps include the PS Vita.**
+
 ## 1.0.0-beta.36 - Games grouped by console on the Thor
 
 ### New
