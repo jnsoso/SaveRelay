@@ -57,6 +57,7 @@ PLATFORMS = {
     "gc": ("GameCube", "#c084fc"),
     "wii": ("Wii", "#e2e8f0"),
     "psp": ("PSP", "#94a3b8"),
+    "vita": ("PS Vita", "#818cf8"),
     "3ds": ("3DS", "#f87171"),
     "switch": ("Switch", "#fb7185"),
     "pc": ("PC", "#fbbf24"),
@@ -466,6 +467,7 @@ UPDATE_TARGETS = {
     "x360": ("SaveRelay-Xbox360-Aurora.zip", "SaveRelay/main.lua"),
     "hub": ("SaveRelay-Hub.zip", "saverelay_hub.py"),
     "pc": ("SaveRelay.exe", None),
+    "vita": ("SaveRelay-Vita.vpk", None),
 }
 
 # Set by the PC app: how to restart into a freshly downloaded SaveRelay.exe.
@@ -3556,7 +3558,7 @@ def render_activity(addr):
 # ------------------------------------------------------------ welcome tour (first start of the PC app)
 
 GET_FILES = {"wiiu": "saverelay.wuhb", "x360": "SaveRelay-Xbox360-Aurora.zip",
-             "android": "SaveRelay-Android.apk", "plugin": "SaveRelayAutoBackup.wps"}
+             "android": "SaveRelay-Android.apk", "plugin": "SaveRelayAutoBackup.wps", "vita": "SaveRelay-Vita.vpk"}
 
 
 def welcome_status():
@@ -3781,6 +3783,7 @@ const I={
  x360:'<circle cx="12" cy="12" r="8.5"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7"/>',
  android:'<rect x="1.5" y="5" width="21" height="14" rx="3.5"/><rect x="7" y="7.5" width="10" height="9" rx="1"/><path d="M3.8 12h2.4M5 10.8v2.4"/><circle cx="19" cy="10.8" r=".7"/><circle cx="19" cy="13.4" r=".7"/>',
  cemu:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+ vita:'<path d="M6 6.5h12a4.5 4.5 0 0 1 0 11H6a4.5 4.5 0 0 1 0-11z"/><rect x="7.5" y="9" width="9" height="6" rx=".8"/><path d="M3.6 11.2h1.8M4.5 10.3v1.8"/><circle cx="19.6" cy="11" r=".6"/><circle cx="19.6" cy="13.4" r=".6"/>',
  pad:'<path d="M7 8h10a4.5 4.5 0 0 1 4.5 4.5v1.2a3 3 0 0 1-5.5 1.7L14.8 14H9.2L8 15.4a3 3 0 0 1-5.5-1.7v-1.2A4.5 4.5 0 0 1 7 8z"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="16" cy="11" r=".6"/><circle cx="17.6" cy="12.7" r=".6"/>'};
 const ico=(k,sw)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw||1.8}" stroke-linecap="round" stroke-linejoin="round">${I[k]}</svg>`;
 const CK='<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
@@ -3831,7 +3834,8 @@ setInterval(()=>{if(cur)return;rls[rl].classList.remove('on');rl=(rl+1)%rls.leng
 
 // ---- what do you play on
 const KINDS=[{k:'wiiu',n:'Wii U',s:'With Aroma'},{k:'x360',n:'Xbox 360',s:'With Aurora'},
- {k:'android',n:'Ayn Thor & Android',s:'Cemu, Dolphin, PPSSPP, RetroArch and more'},{k:'cemu',n:'Cemu on this PC',s:'Saves go straight into Cemu'}];
+ {k:'android',n:'Ayn Thor & Android',s:'Cemu, Dolphin, PPSSPP, RetroArch and more'},{k:'vita',n:'PS Vita',s:'PSP and Vita saves'},
+ {k:'cemu',n:'Cemu on this PC',s:'Saves go straight into Cemu'}];
 let picked=new Set(JSON.parse(store('sr_wz_picked')||'[]'));
 $('#kinds').innerHTML=KINDS.map(x=>`<div class="tile" role="checkbox" tabindex="0" data-k="${x.k}"><span class="ck">${CK}</span><div class="ic">${ico(x.k)}</div><b>${x.n}</b><span>${x.s}</span></div>`).join('');
 $('#soon').innerHTML=['PS3','PS4','3DS','Switch'].map(n=>`<div class="tile soon"><div class="ic">${ico('pad')}</div><b style="font-size:15px">${n}</b><span class="tag">Soon</span></div>`).join('');
@@ -3844,6 +3848,7 @@ const CARD={
  wiiu:{n:'Wii U',steps:['Download <b>saverelay.wuhb</b>.','Copy it to <code>SD:/wiiu/apps/</code> on your Wii U\u2019s SD card.','Open <b>SaveRelay</b> from the Wii U Menu. It finds this PC by itself.'],dl:'wiiu'},
  x360:{n:'Xbox 360',steps:['Download the Aurora script and unzip it.','Copy the <b>SaveRelay</b> folder to <code>Hdd1:\\Aurora\\User\\Scripts\\Utility\\</code> (FileZilla works great).','In Aurora press <b>Back</b>, then <b>Scripts \u2192 Utility Scripts \u2192 SaveRelay</b>, and type the address above.'],dl:'x360'},
  android:{n:'Ayn Thor & Android',steps:[`On the device, open its browser and go to <code>${esc(D.addr)}/get/android</code> to download the app.`,'Install and open <b>SaveRelay</b>. It finds this PC by itself.','Pick your emulator folders, like Cemu, and you\u2019re done.'],dl:'android'},
+ vita:{n:'PS Vita',steps:['Download <b>SaveRelay-Vita.vpk</b>.','Copy it to your Vita (VitaShell\u2019s FTP or USB works) and install it with VitaShell.','Open <b>SaveRelay</b> on the Vita. It finds this PC by itself.'],dl:'vita'},
  cemu:{n:'Cemu on this PC',cemu:1}};
 function cards(){const ks=KINDS.map(x=>x.k).filter(k=>picked.has(k));
  $('#cards').innerHTML=ks.map(k=>{const c=CARD[k];return `<div class="cc" data-k="${k}"><div class="hd"><div class="ic">${ico(k)}</div><b>${c.n}</b></div>`+
@@ -4134,7 +4139,7 @@ class Handler(BaseHTTPRequestHandler):
         # the update file itself, fetched from GitHub by the hub
         if len(p) == 2 and p[0] == "update" and p[1] in UPDATE_TARGETS:
             names = {"wiiu": "Wii U app", "wiiu-plugin": "Wii U auto-backup plugin", "android": "Android app",
-                     "x360": "Xbox 360 script", "hub": "hub", "pc": "PC app"}
+                     "x360": "Xbox 360 script", "hub": "hub", "pc": "PC app", "vita": "PS Vita app"}
             try:
                 data = update_file(p[1])
             except Exception as e:
