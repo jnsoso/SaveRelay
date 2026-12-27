@@ -450,14 +450,17 @@ internal fun SettingsScreen(vm: AppViewModel) {
             Spacer(Modifier.height(12.dp))
             ConnectorRow("Cemu", "Wii U", vm.settings.cemuRoot?.lastPathSegment,
                 onPick = { cemuPicker.launch(null) }, onRemove = { vm.removeCemu() })
-            XenDroidRow(vm)
+            ShizukuAppRow(vm, "XenDroid+  -  Xbox 360", "XenDroid+", vm.settings.xendroid) { vm.setXenDroid(it) }
+            ShizukuAppRow(vm, "Dolphin  -  GameCube + Wii", "Dolphin", vm.settings.dolphinShizuku) { vm.setDolphin(it) }
+            ShizukuAppRow(vm, "PPSSPP  -  PSP", "PPSSPP", vm.settings.ppssppShizuku) { vm.setPpsspp(it) }
             vm.settings.folders.forEach { f ->
                 ConnectorRow(f.label, PLATFORM_NAMES[f.platform] ?: f.platform, Uri.parse(f.uri).lastPathSegment,
                     onPick = { pendingSystem = f.platform to f.label; folderPicker.launch(null) },
                     onRemove = { vm.removeFolder(f.platform) })
             }
             SectionLabel("Add a save folder")
-            Text("For emulators that keep one save file per game (Dolphin GC cards, PPSSPP...). For RetroArch, pick " +
+            Text("For emulators that keep one save file per game (mGBA, DuckStation memory cards...). Dolphin and PPSSPP " +
+                "work with Set up above, or pick their folder here if you moved it. For RetroArch, pick " +
                 "its saves folder (usually RetroArch/saves): every system works, sorted by core or not.", style = T.small)
             Spacer(Modifier.height(10.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -561,18 +564,18 @@ private fun ConnectorRow(name: String, system: String, folder: String?, onPick: 
     }
 }
 
-/** XenDroid+ has no folder to pick: Android 13 hides its saves, so SaveRelay goes through Shizuku. */
+/** Emulators that keep saves in Android/data (XenDroid+, Dolphin, PPSSPP's newer builds): no folder to
+ * pick, since Android 13 hides those from apps, so SaveRelay goes through Shizuku. */
 @Composable
-private fun XenDroidRow(vm: AppViewModel) {
+private fun ShizukuAppRow(vm: AppViewModel, title: String, app: String, on: Boolean, onToggle: (Boolean) -> Unit) {
     val uri = LocalUriHandler.current
-    val on = vm.settings.xendroid
     val state = vm.shizukuState
     Column(
         Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(rc(14)).background(C.Surface2).padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("XenDroid+  -  Xbox 360", style = T.body.copy(fontWeight = FontWeight.SemiBold))
+                Text(title, style = T.body.copy(fontWeight = FontWeight.SemiBold))
                 Text(
                     when {
                         !on -> "Not set up"
@@ -584,12 +587,12 @@ private fun XenDroidRow(vm: AppViewModel) {
                     style = T.small,
                 )
             }
-            Btn(if (on) "Remove" else "Set up", primary = !on) { vm.setXenDroid(!on) }
+            Btn(if (on) "Remove" else "Set up", primary = !on) { onToggle(!on) }
         }
         if (on && state != app.saverelay.data.ShizukuFiles.State.READY) {
             Spacer(Modifier.height(10.dp))
             Text(
-                "Android 13 hides XenDroid+'s saves from other apps. Shizuku is a free app that lets SaveRelay " +
+                "Android 13 hides $app's saves from other apps. Shizuku is a free app that lets SaveRelay " +
                     "reach them. After each restart of this device, open Shizuku and tap Start once.",
                 style = T.small,
             )

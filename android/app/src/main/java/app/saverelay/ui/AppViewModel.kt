@@ -104,14 +104,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val list = ArrayList<Connector>()
         settings.cemuRoot?.let { list.add(CemuConnector(ctx, it)) }
         settings.folders.forEach {
-            list.add(if (it.platform == "retroarch") RetroArchConnector(ctx, Uri.parse(it.uri))
-                     else FolderConnector(ctx, Uri.parse(it.uri), it.platform, it.label))
+            val uri = Uri.parse(it.uri)
+            list.add(when (it.platform) {
+                "retroarch" -> RetroArchConnector(ctx, uri)
+                "gc", "wii" -> app.saverelay.data.DolphinConnector(ctx, app.saverelay.data.SafFiles(ctx, uri), it.platform, "folder:${it.platform}")
+                "psp" -> app.saverelay.data.PpssppConnector(ctx, app.saverelay.data.SafFiles(ctx, uri), "folder:psp")
+                else -> FolderConnector(ctx, uri, it.platform, it.label)
+            })
         }
         if (settings.xendroid) list.add(XenDroidConnector(ctx))
+        if (settings.dolphinShizuku) {
+            val files = dolphinFiles ?: app.saverelay.data.ShellFiles(ctx, app.saverelay.data.DolphinConnector.SHIZUKU_FOLDERS).also { dolphinFiles = it }
+            list.add(app.saverelay.data.DolphinConnector(ctx, files, "gc", "dolphin:gc"))
+            list.add(app.saverelay.data.DolphinConnector(ctx, files, "wii", "dolphin:wii"))
+        }
+        if (settings.ppssppShizuku) {
+            val files = ppssppFiles ?: app.saverelay.data.ShellFiles(ctx, app.saverelay.data.PpssppConnector.SHIZUKU_FOLDERS).also { ppssppFiles = it }
+            list.add(app.saverelay.data.PpssppConnector(ctx, files, "ppsspp:psp"))
+        }
         return list
     }
 
-    val hasConnectors get() = settings.cemuRoot != null || settings.folders.isNotEmpty() || settings.xendroid
+    private var dolphinFiles: app.saverelay.data.ShellFiles? = null
+    private var ppssppFiles: app.saverelay.data.ShellFiles? = null
+
+    val hasConnectors get() = settings.cemuRoot != null || settings.folders.isNotEmpty() || settings.xendroid ||
+        settings.dolphinShizuku || settings.ppssppShizuku
 
     // ------------------------------------------------------------ XenDroid+ (through Shizuku)
 
@@ -129,6 +147,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun allowShizuku() = ShizukuFiles.requestPermission()
+
+    fun setDolphin(on: Boolean) {
+        settings.dolphinShizuku = on; dolphinFiles = null
+        checkShizuku()
+        if (on && shizukuState == ShizukuFiles.State.NEEDS_PERMISSION) ShizukuFiles.requestPermission()
+        refresh()
+    }
+
+    fun setPpsspp(on: Boolean) {
+        settings.ppssppShizuku = on; ppssppFiles = null
+        checkShizuku()
+        if (on && shizukuState == ShizukuFiles.State.NEEDS_PERMISSION) ShizukuFiles.requestPermission()
+        refresh()
+    }
 
     fun openApp(pkg: String) {
         getApplication<Application>().packageManager.getLaunchIntentForPackage(pkg)?.let { launch(it) }
@@ -164,7 +196,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 hubState = HubState.CHECKING
                 withContext(Dispatchers.IO) { HubClient.discover() }?.let { setHub(it, refreshAfter = false) }
             }
-            if (settings.xendroid) checkShizuku()
+            if (settings.xendroid || settings.dolphinShizuku || settings.ppssppShizuku) checkShizuku()
             val conns = connectors()
             val platforms = (conns.map { it.platform } + listOf("wiiu")).distinct()
             // Talk to the hub first, so a slow save scan can't make it look offline.

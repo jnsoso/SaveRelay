@@ -136,9 +136,10 @@ fun TopScreen(vm: AppViewModel) {
         Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(26.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Hint("↕", "Choose game")
-            Hint("A", primaryAction(row))
-            Hint("X", "Upload")
-            Hint("Y", "Download")
+            val main = primaryAction(row)
+            Hint("A", main)
+            if (main != "Upload") Hint("X", "Upload")        // don't show the same thing twice
+            if (main != "Download") Hint("Y", "Download")
             if (vm.canPlay(row)) Hint("+", "Play")
             Spacer(Modifier.weight(1f))
             Text("Touch controls on the bottom screen", style = T.small.copy(color = C.Faint))
