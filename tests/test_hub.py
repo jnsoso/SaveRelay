@@ -430,6 +430,28 @@ class HubTest(unittest.TestCase):
         self.assertIn('href="/report"', self.get("/").decode())   # the footer link goes here
         # buttons always get the page's text colour, so they're readable on every theme
         self.assertIn("button.btn{color:var(--t)", page)
+        # the PC app opens the report in the normal browser; nothing but the report form is allowed
+        opened = []
+        import webbrowser
+        real = webbrowser.open
+        webbrowser.open = lambda link: opened.append(link) or True
+        try:
+            link = hub.REPORT_ISSUE_URL.format(repo=hub.UPDATE_REPO) + "&device=PC%20app"
+            self.assertEqual(self.post("/report/open", link.encode()), "OK\n")
+            self.assertEqual(opened, [link])
+            with self.assertRaises(urllib.error.HTTPError):
+                self.post("/report/open", b"https://example.com/evil")
+        finally:
+            webbrowser.open = real
+
+    def test_first_setup_is_remembered(self):
+        hub.CONFIG.pop("first_setup", None)
+        hub.note_first_setup()
+        first = hub.CONFIG["first_setup"]
+        self.assertLessEqual(first, time.time())
+        hub.note_first_setup()                       # never changes once set
+        self.assertEqual(hub.CONFIG["first_setup"], first)
+        self.assertIn("Set up: ", hub.diagnostics_text())
 
     def test_icon_from_wii_u_save(self):
         game = "0005000010176900"
