@@ -7,6 +7,19 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.33 - RetroArch on the Thor
+
+### New
+- **RetroArch on the Thor and other Android devices.** In the app's Settings, under Emulators, add
+  **RetroArch (all systems)** and pick its saves folder (usually `RetroArch/saves`). Every system's
+  saves show up with the system next to the name (GBA, SNES, PS1, N64...), whether RetroArch sorts
+  saves into a folder per core or not. A game's files travel together, like a Pokemon save
+  and its clock file, and save states are left alone. The Play button opens RetroArch.
+
+### Fixed
+- **Send diagnostics opens GitHub.** In the PC app the button did nothing; it now opens the bug
+  report in your normal web browser.
+
 ## 1.0.0-beta.32 - Send diagnostics
 
 ### New
