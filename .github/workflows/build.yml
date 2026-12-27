@@ -112,6 +112,50 @@ jobs:
             SaveRelay-Hub.zip
             SaveRelay-Xbox360-Aurora.zip
 
+  vita:
+    name: PS Vita app (.vpk)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the release's version number
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python3 tools/set_version.py "${GITHUB_REF_NAME}"
+      - name: Get VitaSDK and vita2d
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/vitasdk/autobuilds/releases?per_page=20" | python3 -c "
+          import json, sys
+          for r in json.load(sys.stdin):
+              if 'softfp' in r['tag_name']:
+                  continue
+              a = [x for x in r['assets'] if x['name'].startswith('vitasdk-x86_64-linux-gnu') and x['name'].endswith('.tar.bz2')]
+              if a:
+                  print(a[0]['browser_download_url']); break")
+          echo "VitaSDK: $url"
+          curl -sL "$url" | tar xj -C "$HOME"
+          for p in zlib libpng libjpeg-turbo libvita2d; do
+            curl -sL "https://github.com/vitasdk/packages/releases/download/master/$p.tar.xz" | tar xJ -C "$HOME/vitasdk/arm-vita-eabi"
+          done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Draw the bubble and LiveArea art
+        run: |
+          sudo apt-get install -y fonts-lato >/dev/null
+          pip install pillow
+          python vita/make_art.py
+      - name: Build
+        run: |
+          export VITASDK="$HOME/vitasdk" PATH="$HOME/vitasdk/bin:$PATH"
+          cmake -S vita -B vita/build
+          cmake --build vita/build -j4
+          cp vita/build/SaveRelay.vpk SaveRelay-Vita.vpk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SaveRelay-Vita
+          path: SaveRelay-Vita.vpk
+
   pc:
     name: PC app (.exe)
     runs-on: windows-latest
@@ -146,7 +190,7 @@ jobs:
   release:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [tests, wiiu, plugin, android, bundles, pc]
+    needs: [tests, wiiu, plugin, android, bundles, pc, vita]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -167,3 +211,4 @@ jobs:
             dist/SaveRelay-PC.exe
             dist/SaveRelay-Hub.zip
             dist/SaveRelay-Xbox360-Aurora.zip
+            dist/SaveRelay-Vita.vpk
