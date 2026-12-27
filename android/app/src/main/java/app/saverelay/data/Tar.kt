@@ -103,6 +103,7 @@ object SaveHash {
     fun of(entries: List<Tar.Entry>, platform: String): String {
         val list = entries.mapNotNull { e ->
             var p = e.path
+            if (platform == "retroarch") p = p.substringAfterLast('/')   // per-core folders don't matter
             if (platform == "wiiu") {
                 if (!p.startsWith("user/")) return@mapNotNull null
                 account.find(p)?.let { p = "user/*" + it.groupValues[1] }

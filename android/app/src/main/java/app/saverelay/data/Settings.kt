@@ -98,7 +98,7 @@ val FOLDER_SYSTEMS = listOf(
     "gba" to "Game Boy Advance",
     "nds" to "Nintendo DS",
     "snes" to "SNES",
-    "retroarch" to "RetroArch saves (mixed)",
+    "retroarch" to "RetroArch (all systems)",
 )
 
 val PLATFORM_NAMES = mapOf(
