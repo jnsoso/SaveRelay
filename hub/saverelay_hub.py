@@ -1289,7 +1289,7 @@ def build_tar(files):
 
 # ============================================================ Xbox 360 (Aurora FTP)
 
-def x360_pull(ip, title, xuid, files, name, device, force=True):
+def x360_pull(ip, title, xuid, files, name, device, force=True, target=""):
     """Aurora can't upload big binary files itself, so the script asks the hub to
     fetch them from the console's built-in FTP server."""
     if not re.match(r"^\d{1,3}(\.\d{1,3}){3}$", ip):
@@ -1324,7 +1324,8 @@ def x360_pull(ip, title, xuid, files, name, device, force=True):
             if t:
                 name = t
                 break
-    return store_save("x360", title, build_tar(got), name or title, device, {"xuid": xuid}, check_conflict=not force)
+    return store_save("x360", title, build_tar(got), name or known_name("x360", title) or title, device, {"xuid": xuid},
+                      target=target, check_conflict=not force)
 
 
 # ============================================================ web page
@@ -3377,9 +3378,58 @@ def activity_path():
 
 def game_title(platform, game):
     try:
-        return load_meta(platform, game).get("name") or game
+        n = load_meta(platform, game).get("name")
+        if n and n != game:
+            return n
     except Exception:
-        return game
+        pass
+    return known_name(platform, game) or game
+
+
+# ------------------------------------------------------------ game names
+# Consoles tell the hub the names of every game they have, saved or not (the Xbox 360 reads
+# them from Aurora's game list). Then an emulator save that carries no name, like XenDroid+'s
+# "4E4D07F0", still shows up as "Killer Is Dead" on the Thor.
+
+NAMES_FILE = "game_names.json"
+_names_cache = None
+
+
+def _names():
+    global _names_cache
+    if _names_cache is None:
+        try:
+            with open(os.path.join(DATA_DIR, NAMES_FILE), encoding="utf-8") as f:
+                _names_cache = json.load(f)
+        except (OSError, ValueError):
+            _names_cache = {}
+    return _names_cache
+
+
+def known_name(platform, game):
+    return _names().get(platform, {}).get(str(game).upper(), "")
+
+
+def learn_names(platform, pairs):
+    """pairs: [(id, name)]. Returns how many were new or changed."""
+    changed = 0
+    with lock:
+        table = _names().setdefault(platform, {})
+        for gid, name in pairs:
+            gid, name = str(gid).upper()[:32], " ".join(str(name).split())[:80]
+            if not ID_RE.match(gid) or not name or name.upper() == gid or table.get(gid) == name:
+                continue
+            table[gid] = name
+            changed += 1
+        if changed:
+            try:
+                tmp = os.path.join(DATA_DIR, NAMES_FILE + ".part")
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(_names(), f, ensure_ascii=False, indent=0)
+                os.replace(tmp, os.path.join(DATA_DIR, NAMES_FILE))
+            except OSError:
+                pass
+    return changed
 
 
 def log_event(kind, text, device="", platform="", game="", gname=""):
@@ -4112,6 +4162,18 @@ class Handler(BaseHTTPRequestHandler):
                 lines.append(f"{game}|{name}|{l['id']}|{l['time']}|{l['size']}|{device_label(l['device'], devs)}|{l.get('hash', '')}|{mine}|{base}")
             return self.send(200, "".join(x + "\n" for x in lines))
 
+        # game names a console knows:  /api/names/x360?set=4D5307E6:Killer%20Is%20Dead;...  (set is optional)
+        # answers id|name lines for every name the hub knows for that system
+        if len(p) == 2 and p[0] == "names" and self.ids_ok(p[1]):
+            pairs = [x.split(":", 1) for x in qv("set").split(";") if ":" in x]
+            if pairs:
+                learn_names(p[1], pairs)
+            table = dict(_names().get(p[1], {}))
+            for game, meta in list_platform(p[1]):
+                if meta.get("name") and meta["name"] != game:
+                    table.setdefault(game.upper(), meta["name"])
+            return self.send(200, "".join(f"{k}|{v.replace('|', '/')}\n" for k, v in sorted(table.items())))
+
         # apps say hello:  /api/hello?device=ayn-thor&platforms=wiiu,gc&label=Ayn%20Thor
         if p == ["hello"]:
             dev = qv("device")
@@ -4299,8 +4361,11 @@ class Handler(BaseHTTPRequestHandler):
         if p == ["x360", "pull"]:
             files = [f for f in qv("files").split(",") if f]
             try:
+                target = qv("target")
+                if target and not ID_RE.match(target):
+                    return self.err(400, "bad target")
                 vid, new = x360_pull(qv("ip"), qv("title"), qv("xuid"), files, qv("name"),
-                                     qv("device", "xbox360"), force=bool(qv("force")))
+                                     qv("device", "xbox360"), force=bool(qv("force")), target=target)
             except Conflict as c:
                 l = c.latest
                 gn = game_title("x360", qv("title").upper())
@@ -4312,7 +4377,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.err(502, f"couldn't fetch from the Xbox: {e}")
             print(f"  stored x360/{qv('title').upper()} v{vid}" + ("" if new else " (unchanged)"))
             gn = game_title("x360", qv("title").upper())
-            log_event("upload", f"Uploaded {gn} (v{vid})" + ("" if new else ", same as before"),
+            to = dict((n, l) for n, l, _, _ in destinations("x360")).get(target, "") if target else ""
+            log_event("send" if to else "upload", (f"Sent {gn} (v{vid}) to {to}" if to else
+                      f"Uploaded {gn} (v{vid})" + ("" if new else ", same as before")),
                       qv("device", "xbox360"), "x360", qv("title").upper(), gn)
             return self.send(200, f"OK {vid}\n")
 
