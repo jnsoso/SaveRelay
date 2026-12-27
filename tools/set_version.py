@@ -15,6 +15,7 @@ SPOTS = [
     ("wiiu/source/main.c", r'#define APP_VERSION  "[^"]*"', '#define APP_VERSION  "v{v}"'),
     ("wiiu-plugin/source/main.cpp", r'WUPS_PLUGIN_VERSION\("[^"]*"\)', 'WUPS_PLUGIN_VERSION("v{v}")'),
     ("xbox360/SaveRelay/main.lua", r'local APP_VERSION = "[^"]*"', 'local APP_VERSION = "{v}"'),
+    ("vita/source/main.c", r'#define APP_VERSION "[^"]*"', '#define APP_VERSION "{v}"'),
 ]
 
 def main():
