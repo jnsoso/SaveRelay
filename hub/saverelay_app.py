@@ -144,6 +144,35 @@ def set_autostart(on):
                 pass
 
 
+# ---------------------------------------------------------------- Start menu
+
+def start_menu_shortcut():
+    """Put "SaveRelay" in the Start menu (never on the Desktop), so Windows search finds it by
+    that name instead of "SaveRelay.exe". Redone only when the .exe has moved."""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False) or not os.environ.get("APPDATA"):
+        return
+    lnk = os.path.join(os.environ["APPDATA"], "Microsoft", "Windows", "Start Menu", "Programs", APP_NAME + ".lnk")
+    marker = os.path.join(data_dir(), ".start_menu")
+    exe = sys.executable
+    try:
+        if os.path.exists(lnk) and open(marker, encoding="utf-8").read() == exe:
+            return
+    except OSError:
+        pass
+    q = lambda v: v.replace("'", "''")
+    ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%s');$s.TargetPath='%s';"
+          "$s.WorkingDirectory='%s';$s.IconLocation='%s,0';$s.Description='SaveRelay';$s.Save()"
+          % (q(lnk), q(exe), q(os.path.dirname(exe)), q(exe)))
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], timeout=30,
+                       creationflags=0x08000000, capture_output=True)    # CREATE_NO_WINDOW
+        if os.path.exists(lnk):
+            with open(marker, "w", encoding="utf-8") as f:
+                f.write(exe)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 # ---------------------------------------------------------------- tray app
 
 def main():
@@ -174,6 +203,7 @@ def main():
             olds[:] = left
             time.sleep(2)
     threading.Thread(target=tidy, daemon=True).start()
+    threading.Thread(target=start_menu_shortcut, daemon=True).start()
     # "Start with Windows" points at the .exe by name: keep it pointing at this one.
     try:
         if getattr(sys, "frozen", False) and autostart_enabled():

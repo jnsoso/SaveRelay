@@ -56,6 +56,7 @@ PLATFORMS = {
     "ps4": ("PS4", "#60a5fa"),
     "gc": ("GameCube", "#c084fc"),
     "wii": ("Wii", "#e2e8f0"),
+    "psp": ("PSP", "#94a3b8"),
     "3ds": ("3DS", "#f87171"),
     "switch": ("Switch", "#fb7185"),
     "pc": ("PC", "#fbbf24"),
@@ -101,8 +102,8 @@ def save_entries(tar_bytes, platform):
                 continue
             name = m.name.lstrip("./")
             data = t.extractfile(m).read()
-            if platform == "retroarch":
-                name = name.rsplit("/", 1)[-1]           # per-core folders don't matter
+            if platform in ("retroarch", "gc"):
+                name = name.rsplit("/", 1)[-1]           # per-core / memory card folders don't matter
             if platform == "wiiu":
                 if not name.startswith("user/"):
                     continue
