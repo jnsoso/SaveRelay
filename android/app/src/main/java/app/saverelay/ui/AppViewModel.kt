@@ -263,6 +263,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val byKey = LinkedHashMap<String, GameRow>()
             fun simple(n: String) = n.lowercase().replace(Regex("[^a-z0-9]"), "")
             val localIds = locals.map { "${it.first.platform}/${it.first.gameId.lowercase()}" }.toSet()
+            // Names for emulator saves that carry none (XenDroid+), from the games the Xbox 360 told the hub about.
+            val knownNames = if (hubState == HubState.ONLINE && locals.any { it.first.platform == "x360" })
+                withContext(Dispatchers.IO) { runCatching { HubClient(settings.hub).names("x360") }.getOrDefault(emptyMap()) }
+            else emptyMap()
             for ((l, c) in locals) {
                 val h = hubSaves.firstOrNull { it.platform == l.platform && it.gameId.equals(l.gameId, true) }
                     // Same game from another region (e.g. a US Wii U and a European copy in Cemu):
@@ -272,7 +276,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             simple(it.name) == simple(l.name) && "${it.platform}/${it.gameId.lowercase()}" !in localIds
                     }
                 // XenDroid+ saves don't carry the game's name; the hub's copy (from the 360) does.
-                val name = if (l.platform == "x360" && h != null) h.name else l.name
+                val name = if (l.platform == "x360") h?.name?.takeIf { !it.equals(l.gameId, true) }
+                    ?: knownNames[l.gameId.uppercase()] ?: l.name else l.name
                 byKey["${l.platform}/${l.gameId.lowercase()}"] = GameRow(l.platform, l.gameId, name, l, h, c)
             }
             // Saves on the hub that this device can take (it has a connector for that system).
