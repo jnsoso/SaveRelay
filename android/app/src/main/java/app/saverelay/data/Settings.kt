@@ -118,5 +118,5 @@ val FOLDER_SYSTEMS = listOf(
 val PLATFORM_NAMES = mapOf(
     "wiiu" to "Wii U", "x360" to "Xbox 360", "ps3" to "PS3", "ps4" to "PS4", "gc" to "GameCube",
     "wii" to "Wii", "psp" to "PSP", "ps1" to "PS1", "ps2" to "PS2", "n64" to "N64", "gba" to "GBA",
-    "nds" to "DS", "snes" to "SNES", "3ds" to "3DS", "switch" to "Switch", "retroarch" to "RetroArch", "pc" to "PC",
+    "nds" to "DS", "snes" to "SNES", "3ds" to "3DS", "switch" to "Switch", "retroarch" to "RetroArch", "vita" to "PS Vita", "pc" to "PC",
 )
