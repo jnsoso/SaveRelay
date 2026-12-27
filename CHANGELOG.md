@@ -7,6 +7,18 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.34 - A better Themes screen
+
+### Improved
+- **Themes on the Thor and other Android devices.** Themes now opens as a full page instead of a
+  cramped pop-up, on the top screen, the bottom screen and in single-screen mode. The themes fill the
+  screen in a grid that fits as many per row as there's room for. Pasting a theme code and choosing
+  a background picture moved to two buttons in the top bar, so they only take up space when you use them.
+
+### Fixed
+- **Buttons on light themes.** Buttons in a light accent colour (like First Snow) had white text you
+  could barely read. Their text is now dark.
+
 ## 1.0.0-beta.33 - RetroArch on the Thor
 
 ### New
