@@ -7,6 +7,25 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.35 - Dolphin, PPSSPP and games grouped by console
+
+### New
+- **Dolphin on the Thor and other Android devices (GameCube and Wii).** In the app's Settings, under
+  Emulators, tap **Set up** next to Dolphin. It goes through Shizuku, like XenDroid+, because Android
+  hides Dolphin's folder. GameCube saves come from Dolphin's memory card folders, each game with all of
+  its files, plus whole memory card files if you use those. Wii saves come with their real names and icons.
+  If you moved Dolphin's folder, you can pick it under Add a save folder instead.
+- **PPSSPP (PSP).** Same place: **Set up** next to PPSSPP, or pick its PSP folder. Each game brings all
+  its save slots, with the name and icon from the save itself.
+- **Games grouped by console on the hub.** Under **All**, the home page lists your games under a heading
+  for each console, newest first. Tap a heading to fold that console away; it stays folded on that device.
+- **SaveRelay in the Start menu.** The PC app adds a Start menu shortcut called just "SaveRelay", so Windows
+  search finds it by that name. Nothing is put on the Desktop.
+
+### Fixed
+- **No doubled hint on the Thor's top screen.** When a game's main action is Upload or Download, that
+  button isn't listed a second time.
+
 ## 1.0.0-beta.34 - A better Themes screen
 
 ### Improved
