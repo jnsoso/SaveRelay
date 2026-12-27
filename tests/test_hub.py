@@ -754,6 +754,17 @@ class HubTest(unittest.TestCase):
         self.assertEqual(hub.device_id("Alex's Thor!"), "Alexs-Thor")
         self.assertEqual(hub.device_id("ayn-thor"), "ayn-thor")
 
+    def test_game_names_shared_by_consoles(self):
+        # the Xbox 360 tells the hub the names in Aurora's game list
+        body = self.get("/api/names/x360?set=" + urllib.parse.quote("4e4d07f0:Killer Is Dead;4D5307E6:Halo 3;bad id:x")).decode()
+        self.assertIn("4E4D07F0|Killer Is Dead\n", body)
+        self.assertIn("4D5307E6|Halo 3\n", body)
+        self.assertNotIn("bad", body)
+        self.assertEqual(hub.known_name("x360", "4e4d07f0"), "Killer Is Dead")
+        self.assertEqual(hub.game_title("x360", "4E4D07F0"), "Killer Is Dead")
+        # asking without set= just lists them
+        self.assertIn("Killer Is Dead", self.get("/api/names/x360").decode())
+
     def test_version_order(self):
         order = ["0.9.9", "1.0.0-beta.1", "1.0.0-beta.2", "1.0.0-beta.10", "1.0.0", "1.0.1", "1.1.0"]
         for a, b in zip(order, order[1:]):
