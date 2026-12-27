@@ -7,6 +7,14 @@ Newest first (there was no beta.3). Each version is split into **New**, **Improv
     ### New
     - **Short title.** One or two sentences about it.
 
+## 1.0.0-beta.36 - Games grouped by console on the Thor
+
+### New
+- **Games grouped by console in the app.** On the Thor and other Android devices, the game list shows
+  your games under a heading for each console when **All** is picked, on one screen or both. Tap a
+  heading to fold that console away; it stays folded next time. Moving through games with the D-pad
+  skips folded consoles.
+
 ## 1.0.0-beta.35 - Dolphin, PPSSPP and games grouped by console
 
 ### New
