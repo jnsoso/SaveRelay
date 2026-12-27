@@ -59,6 +59,7 @@ PLATFORMS = {
     "3ds": ("3DS", "#f87171"),
     "switch": ("Switch", "#fb7185"),
     "pc": ("PC", "#fbbf24"),
+    "retroarch": ("RetroArch", "#f472b6"),
 }
 
 # Where official releases come from. Forks: change this to your own "user/repo".
@@ -100,6 +101,8 @@ def save_entries(tar_bytes, platform):
                 continue
             name = m.name.lstrip("./")
             data = t.extractfile(m).read()
+            if platform == "retroarch":
+                name = name.rsplit("/", 1)[-1]           # per-core folders don't matter
             if platform == "wiiu":
                 if not name.startswith("user/"):
                     continue
@@ -1731,6 +1734,7 @@ def diagnostics_text():
              f"Windows/OS: {_pf.platform()}",
              f"Python: {_sys.version.split()[0]}",
              f"Running for: {int((time.time() - HUB_STARTED) // 60)} min",
+             f"Set up: {time.strftime('%Y-%m-%d', time.localtime(CONFIG['first_setup']))}" if CONFIG.get("first_setup") else "Set up: unknown",
              f"Latest release seen: {UPDATE.get('version') or 'not checked yet'}" + (f" (check failed: {UPDATE['error']})" if UPDATE.get("error") else ""),
              ""]
     devs = load_devices()
@@ -1795,7 +1799,9 @@ document.getElementById('rcopy').onclick=async()=>{{try{{await navigator.clipboa
 document.getElementById('rsend').onclick=()=>{{let log=t;const max=5500;if(log.length>max)log=log.slice(0,max)+'\n(cut short to fit; press Copy report and paste the rest)';
 const q=new URLSearchParams({{device:document.getElementById('rdev').value,version:'{HUB_VERSION}',
 what:document.getElementById('rwhat').value,extra:'Diagnostics:\n```\n'+log+'\n```'}});
-window.open('{url}&'+q.toString(),'_blank','noopener');m.textContent='Opened GitHub in your browser'}}}})()</script>"""
+const link='{url}&'+q.toString();
+fetch('/report/open',{{method:'POST',body:link}}).then(r=>r.text()).then(t=>{{if(t.startsWith('OK'))m.textContent='Opened GitHub in your browser';
+else{{window.open(link,'_blank','noopener');m.textContent='Opened GitHub'}}}}).catch(()=>{{window.open(link,'_blank','noopener')}})}}}})()</script>"""
     return page("Report a problem - SaveRelay Hub", body, addr)
 
 
@@ -4515,6 +4521,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if p == ["report", "open"]:
+            link = (self.read_body(16384) or b"").decode("utf-8", "ignore").strip()
+            # only ever the bug report form of SaveRelay's own repo
+            if not link.startswith(REPORT_ISSUE_URL.format(repo=UPDATE_REPO)) or any(c in link for c in "\r\n\"'<> "):
+                return self.err(400, "not a report link")
+            try:
+                import webbrowser
+                ok = webbrowser.open(link)
+            except Exception:
+                ok = False
+            return self.send(200, "OK\n" if ok else "ERR no browser\n")
         if p == ["backup", "restore"]:
             form = parse_qs((self.read_body(8192) or b"").decode("utf-8", "ignore"))
             dest, fpath = form.get("dir", [""])[0], form.get("file", [""])[0]
@@ -4648,6 +4665,29 @@ def lan_ip():
     return min(found, key=rank) if found else "127.0.0.1"
 
 
+def note_first_setup():
+    """Remember when this hub was first set up (the oldest save it has, or now). Used later for the
+    early supporter badge; it never leaves this PC."""
+    if CONFIG.get("first_setup"):
+        return
+    times = [g["first"] for g in all_games_first() if g.get("first")]
+    CONFIG["first_setup"] = int(min(times + [time.time()]))
+    save_config()
+
+
+def all_games_first():
+    out = []
+    pdir_root = DATA_DIR
+    if not os.path.isdir(pdir_root):
+        return out
+    for platform in os.listdir(pdir_root):
+        if not ID_RE.match(platform):
+            continue
+        for game, meta in list_platform(platform):
+            out.append({"first": min((v.get("time", 0) for v in meta["versions"]), default=0)})
+    return out
+
+
 def save_config():
     if CONFIG_PATH:
         with open(CONFIG_PATH, "w", encoding="utf-8") as f:
@@ -4671,6 +4711,7 @@ def start_server(port=DEFAULT_PORT, data=None):
     DATA_DIR = data or os.path.join(os.path.dirname(os.path.abspath(__file__)), "saverelay_data")
     os.makedirs(DATA_DIR, exist_ok=True)
     load_config(os.path.join(DATA_DIR, "hub_config.json"))
+    note_first_setup()
     srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     srv.public_ip = lan_ip()
     threading.Thread(target=discovery_loop, args=(port,), daemon=True).start()
