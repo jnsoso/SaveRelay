@@ -1358,6 +1358,12 @@ h1{font-size:29px;margin:0;font-weight:700;letter-spacing:-.02em}.sub{color:var(
 .stat:hover{transform:translateY(-2px);border-color:#2e3440}
 .stat b{display:block;font-size:30px;letter-spacing:-.02em}.stat span{color:var(--m);font-size:14px}
 .tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
+.grp{margin-bottom:18px}.grp-h{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;cursor:pointer;
+padding:6px 4px 10px;color:var(--t)}.grp-h:focus-visible{outline:2px solid var(--a);border-radius:10px}
+.grp-dot{width:10px;height:10px;border-radius:99px;background:var(--c);box-shadow:0 0 10px var(--c)}
+.grp-n{font-size:17px;font-weight:700}.grp-chev{margin-left:auto;color:var(--m);transition:transform .2s}
+.grp.shut .grp-chev{transform:rotate(-90deg)}.grp.shut .list{display:none}
+.grp.solo .grp-h{display:none}.grp.solo.shut .list{display:flex}
 .tab{padding:8px 15px;border-radius:99px;background:var(--s1);border:1px solid var(--b);color:var(--m);font-size:14px;cursor:pointer;
   transition:background .2s,color .2s,border-color .2s}
 .tab:hover{color:var(--t);border-color:#2e3440}
@@ -1827,7 +1833,23 @@ def render_index(addr):
 <div class="meta">v{l['id']} &middot; {ago(l['time'])} from {html.escape(device_label(l['device']))}{played(g)}{waiting(g)}</div></div>
 {both_badge(g)}<span class="badge" style="--c:{pcol}">{html.escape(pname)}</span>
 <span class="btn hide-sm">History</span></a>""")
-    if rows:
+    if rows and len(platforms) > 1:
+        # Grouped by console, the console you used most recently first. Tap a heading to fold it.
+        order, groups = [], {}
+        for g, row in zip(games, rows):
+            if g["platform"] not in groups:
+                order.append(g["platform"]); groups[g["platform"]] = []
+            groups[g["platform"]].append(row)
+        parts = []
+        for p in order:
+            pname, pcol = PLATFORMS.get(p, (p, "#94a3b8"))
+            n = len(groups[p])
+            parts.append(f'<section class="grp" data-p="{html.escape(p)}"><button class="grp-h" type="button" style="--c:{pcol}">'
+                         f'<span class="grp-dot"></span><span class="grp-n">{html.escape(pname)}</span>'
+                         f'<span class="meta">{n} game{"" if n == 1 else "s"}</span><span class="grp-chev">&#9662;</span></button>'
+                         f'<div class="list">' + "".join(groups[p]) + "</div></section>")
+        listing = "".join(parts)
+    elif rows:
         listing = '<div class="list">' + "".join(rows) + "</div>"
     else:
         listing = ('<div class="empty"><b>No saves yet.</b><br>Open SaveRelay on a console or your Android '
@@ -1868,7 +1890,14 @@ style="flex:1;background:var(--s2);border:1px solid var(--b);border-radius:12px;
 <button class="btn p" style="cursor:pointer">Save</button></div></form>""" + render_backup_section()
     script = """<script>document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
 document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
-document.querySelectorAll('.row[data-p]').forEach(r=>r.style.display=(t.dataset.p=='all'||r.dataset.p==t.dataset.p)?'':'none')});
+document.querySelectorAll('.row[data-p]').forEach(r=>r.style.display=(t.dataset.p=='all'||r.dataset.p==t.dataset.p)?'':'none');
+document.querySelectorAll('.grp').forEach(g=>{g.style.display=(t.dataset.p=='all'||g.dataset.p==t.dataset.p)?'':'none';
+g.classList.toggle('solo',t.dataset.p!='all')})});
+// folded console groups are remembered on this device
+(()=>{let shut=[];try{shut=JSON.parse(localStorage.getItem('sr_fold')||'[]')}catch(e){}
+document.querySelectorAll('.grp').forEach(g=>{if(shut.includes(g.dataset.p))g.classList.add('shut');
+g.querySelector('.grp-h').onclick=()=>{g.classList.toggle('shut');
+shut=[...document.querySelectorAll('.grp.shut')].map(x=>x.dataset.p);try{localStorage.setItem('sr_fold',JSON.stringify(shut))}catch(e){}}})})();
 // Keep the page fresh without flashing: check quietly every 20 seconds and only reload
 // when something on it actually changed (and you're not typing), keeping your place.
 (()=>{try{const y=sessionStorage.getItem('sr_y');if(y!==null){sessionStorage.removeItem('sr_y');scrollTo(0,+y)}}catch(e){}
