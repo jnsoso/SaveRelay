@@ -35,6 +35,11 @@ class Settings(ctx: Context) {
         get() = p.getBoolean("notifyNewSaves", true)
         set(v) = p.edit().putBoolean("notifyNewSaves", v).apply()
 
+    /** Consoles folded away in the game list (tap a console's heading to fold it). */
+    var folded: Set<String>
+        get() = p.getStringSet("folded", emptySet()) ?: emptySet()
+        set(v) = p.edit().putStringSet("folded", v.toSet()).apply()
+
     /** Saves we've already told you about ("platform/game/version"), so each one is announced once. */
     var notified: Set<String>
         get() = p.getStringSet("notified", emptySet()) ?: emptySet()
