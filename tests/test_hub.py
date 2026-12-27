@@ -782,6 +782,35 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class VitaSaveLogicTest(unittest.TestCase):
+    """Compiles the PS Vita app's save code (plain C) and runs it on this PC, then checks its
+    fingerprint matches the hub's."""
+
+    def test_vita_save_logic(self):
+        import subprocess
+        cc = shutil.which("gcc") or shutil.which("cc")
+        if not cc:
+            self.skipTest("no C compiler")
+        tmp = tempfile.mkdtemp(prefix="saverelay-vita-")
+        try:
+            shared = os.path.join(HERE, "..", "wiiu", "source", "shared")
+            vita = os.path.join(HERE, "..", "vita", "source")
+            exe = os.path.join(tmp, "test_vita_saves")
+            subprocess.run([cc, "-O1", "-w", "-I" + shared, "-I" + vita, os.path.join(HERE, "c", "test_vita_saves.c"),
+                            os.path.join(vita, "vsaves.c"), os.path.join(shared, "tar.c"), os.path.join(shared, "sha1.c"),
+                            "-o", exe], check=True)
+            work = os.path.join(tmp, "run")
+            os.makedirs(work)
+            out = subprocess.run([exe], cwd=work, capture_output=True, text=True, timeout=60)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertIn("ALL PASSED", out.stdout)
+            want = [l.split()[3] for l in out.stdout.splitlines() if l.startswith("HASH psp ULUS10041")][0]
+            with open(os.path.join(work, "racer.tar"), "rb") as f:
+                self.assertEqual(hub.content_hash(f.read(), "psp")[0], want, "the Vita and the hub agree on a save's fingerprint")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class WiiUSaveLogicTest(unittest.TestCase):
     """Compiles the Wii U app's save code (plain C) and runs it against a real hub."""
 
