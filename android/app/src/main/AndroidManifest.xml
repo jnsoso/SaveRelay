@@ -13,6 +13,9 @@
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="xendroid.compose.fork" />
+        <package android:name="com.retroarch" />
+        <package android:name="com.retroarch.aarch64" />
+        <package android:name="com.retroarch.ra32" />
     </queries>
 
     <application
