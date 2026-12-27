@@ -698,51 +698,91 @@ private fun MessageDialog(m: Message, onDismiss: () -> Unit) {
 
 @Composable
 private fun ThemesDialog(vm: AppViewModel, list: List<app.saverelay.data.Themes.Theme>) {
+    // A full page (not a pop-up), so the themes get the whole screen - top screen, bottom
+    // screen or single screen. A slim bar on top; the code box and picture tools only open
+    // when you ask for them.
     val close = { vm.themes = null }
-    BackHandler(onBack = close)
+    var tool by remember { mutableStateOf("") }          // "", "code" or "picture"
+    BackHandler { if (tool.isNotEmpty()) tool = "" else close() }
     var code by remember { mutableStateOf("") }
     var bad by remember { mutableStateOf(false) }
-    Scrim(close) {
-        Column(
-            Modifier.widthIn(max = 820.dp).fillMaxHeight(0.92f).clip(rc(24)).background(C.Surface)
-                .border(1.dp, C.Border, rc(24)),
-        ) {
-            Column(
+    val appear = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { appear.animateTo(1f, tween(200)) }
+    Box(
+        Modifier.fillMaxSize().graphicsLayer { alpha = appear.value }.background(C.Bg)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+    ) {
+        Column(Modifier.fillMaxSize().systemBarsPadding()) {
+            // top bar: one row on a wide screen, two on a narrow one (the Thor's bottom screen)
+            androidx.compose.foundation.layout.BoxWithConstraints(
                 Modifier.fillMaxWidth()
-                    .background(Brush.horizontalGradient(listOf(C.Accent.copy(alpha = 0.28f), C.Accent2.copy(alpha = 0.12f), Color.Transparent)))
-                    .padding(start = 24.dp, end = 16.dp, top = 18.dp, bottom = 16.dp),
+                    .background(Brush.horizontalGradient(listOf(C.Accent.copy(alpha = 0.22f), C.Accent2.copy(alpha = 0.08f), Color.Transparent))),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Themes", style = T.title)
-                        Text("Only this device changes. Make your own on the hub's Themes page.", style = T.small)
-                    }
-                    Btn("Done", onClick = close)
+                val narrow = maxWidth < 600.dp
+                val chips: @Composable () -> Unit = {
+                    ToolChip("Paste code", tool == "code") { tool = if (tool == "code") "" else "code" }
+                    ToolChip(if (C.Picture == null) "Picture" else "Picture ✓", tool == "picture") { tool = if (tool == "picture") "" else "picture" }
                 }
-                Spacer(Modifier.height(12.dp))
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Themes", style = T.title, maxLines = 1)
+                            Text("Tap one to use it on this device", style = T.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (!narrow) chips()
+                        Btn("Done", primary = true, onClick = close)
+                    }
+                    if (narrow) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { chips() }
+                }
+            }
+            // the tool you opened, just under the bar
+            if (tool == "code") Column(Modifier.fillMaxWidth().background(C.Surface).padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Field(code, { code = it; bad = false }, "Paste a theme code (SR1-...)", Modifier.weight(1f), KeyboardType.Ascii)
-                    Btn("Use code", primary = true) { bad = !vm.useThemeCode(code); if (!bad) code = "" }
+                    Btn("Use code", primary = true) { bad = !vm.useThemeCode(code); if (!bad) { code = ""; tool = "" } }
                 }
-                if (bad) Text("That isn't a SaveRelay theme code. They start with SR1-", style = T.small.copy(color = C.Amber))
+                Text(if (bad) "That isn't a SaveRelay theme code. They start with SR1-"
+                     else "Make your own on the hub's Themes page, then paste its code here.",
+                    style = T.small.copy(color = if (bad) C.Amber else C.Muted), modifier = Modifier.padding(top = 6.dp))
+            }
+            if (tool == "picture") Box(Modifier.fillMaxWidth().background(C.Surface).padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                 PicturePicker(vm)
             }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(C.Border))
+            // every theme, as many per row as fit
             val groups = listOf("mine" to "My themes", "code" to "Pasted in", "gallery" to "Community gallery", "builtin" to "Built in")
-            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp)) {
+            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(168.dp),
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 groups.forEach { (src, title) ->
                     val group = list.filter { it.source == src }
                     if (group.isEmpty()) return@forEach
-                    item(key = "h-$src") { Text(title.uppercase(), style = T.label, modifier = Modifier.padding(top = 10.dp, bottom = 8.dp)) }
-                    items(group.chunked(3)) { row ->
-                        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            row.forEach { t -> ThemeCard(t, t.name == vm.themeName, Modifier.weight(1f)) { vm.useTheme(t) } }
-                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    item(key = "h-$src", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        Text(title.uppercase(), style = T.label, modifier = Modifier.padding(top = 4.dp))
+                    }
+                    group.forEach { t ->
+                        item(key = "$src-${t.name}-${t.author}") {
+                            ThemeCard(t, t.name == vm.themeName, Modifier.fillMaxWidth()) { vm.useTheme(t) }
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ToolChip(text: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.height(40.dp).clip(CircleShape).background(if (on) C.Accent.copy(alpha = 0.22f) else C.Surface2)
+            .border(1.dp, if (on) C.Accent else C.Border, CircleShape)
+            .focusRing(CircleShape).clickable(onClick = onClick).padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, style = T.small.copy(color = C.Text, fontWeight = FontWeight.SemiBold), maxLines = 1) }
 }
 
 // Your own background picture, from the gallery: choose or remove it, and how much it's dimmed.
@@ -759,7 +799,7 @@ private fun PicturePicker(vm: AppViewModel) {
             else Text("No picture", style = T.small.copy(fontSize = 11.sp))
         }
         Column(Modifier.weight(1f)) {
-            Text("Background picture", style = T.body)
+            Text("Background picture", style = T.body, maxLines = 1)
             if (C.Picture != null) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Dim", style = T.small)
                 androidx.compose.material3.Slider(
@@ -769,7 +809,8 @@ private fun PicturePicker(vm: AppViewModel) {
                         inactiveTrackColor = C.Surface2),
                 )
                 Text("${C.PictureDim}%", style = T.small, modifier = Modifier.width(40.dp))
-            } else Text("A picture from your gallery, behind SaveRelay on this device.", style = T.small)
+            } else Text("A picture from your gallery, behind SaveRelay on this device.", style = T.small, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
         }
         Btn(if (C.Picture == null) "Choose picture" else "Change", primary = C.Picture == null) {
             pick.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -789,7 +830,7 @@ private fun ThemeCard(t: app.saverelay.data.Themes.Theme, on: Boolean, modifier:
             .clickable(onClick = onClick).padding(10.dp),
     ) {
         // a tiny SaveRelay in this theme's colours
-        Box(Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape((10 * r).dp)).background(c[0])) {
+        Box(Modifier.fillMaxWidth().height(88.dp).clip(RoundedCornerShape((10 * r).dp)).background(c[0])) {
             ThemePattern(t.pattern, c[7], c[8], 0.6f)
             ThemeEffect(t.effect, c[7], c[8], c[4], 0.6f)
             Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {

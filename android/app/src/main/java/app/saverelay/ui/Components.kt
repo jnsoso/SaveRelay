@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 
 /** Highlights whatever has focus, so the app is easy to use with the Thor's D-pad. */
@@ -154,7 +155,8 @@ fun Btn(
     }
     val fg = when {
         !enabled -> C.Faint
-        primary -> Color.White
+        // light accents (First Snow, Paper's blue is fine) get dark text so the label stays readable
+        primary -> if (C.Accent.luminance() > 0.45f) Color(0xFF0B0D12) else Color.White
         else -> C.Text
     }
     Box(
