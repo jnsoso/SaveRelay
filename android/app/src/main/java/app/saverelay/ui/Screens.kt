@@ -457,7 +457,8 @@ internal fun SettingsScreen(vm: AppViewModel) {
                     onRemove = { vm.removeFolder(f.platform) })
             }
             SectionLabel("Add a save folder")
-            Text("For emulators that keep one save file per game (Dolphin GC cards, PPSSPP, RetroArch .srm...).", style = T.small)
+            Text("For emulators that keep one save file per game (Dolphin GC cards, PPSSPP...). For RetroArch, pick " +
+                "its saves folder (usually RetroArch/saves): every system works, sorted by core or not.", style = T.small)
             Spacer(Modifier.height(10.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FOLDER_SYSTEMS.filter { s -> vm.settings.folders.none { it.platform == s.first } }.forEach { s ->

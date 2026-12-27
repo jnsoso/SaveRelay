@@ -14,6 +14,7 @@ import app.saverelay.data.CemuConnector
 import app.saverelay.data.Destination
 import app.saverelay.data.Connector
 import app.saverelay.data.FolderConnector
+import app.saverelay.data.RetroArchConnector
 import app.saverelay.data.ShizukuFiles
 import app.saverelay.data.XenDroidConnector
 import app.saverelay.data.FolderSetup
@@ -102,7 +103,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ctx = getApplication<Application>()
         val list = ArrayList<Connector>()
         settings.cemuRoot?.let { list.add(CemuConnector(ctx, it)) }
-        settings.folders.forEach { list.add(FolderConnector(ctx, Uri.parse(it.uri), it.platform, it.label)) }
+        settings.folders.forEach {
+            list.add(if (it.platform == "retroarch") RetroArchConnector(ctx, Uri.parse(it.uri))
+                     else FolderConnector(ctx, Uri.parse(it.uri), it.platform, it.label))
+        }
         if (settings.xendroid) list.add(XenDroidConnector(ctx))
         return list
     }
